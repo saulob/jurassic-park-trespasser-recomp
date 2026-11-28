@@ -954,6 +954,7 @@ static uint64_t ensure_surface_vk_texture_untimed(dd_surface_t* s, const char** 
     }
 
     note_untracked_writes(s);
+    if (e->vk_tex_id) fm_count(FM_TEXTURE_HITS, 1);
     if (fmt == D3DT_FMT_PAL8 && e->palette_sum != palette_sum && e->vk_tex_id) {
         e->dirty = 1;
         V.tex_palette_refresh++;
@@ -1592,7 +1593,14 @@ static void feed_frame_metrics(void) {
     fm_count(FM_TEXTURE_MISSES, grew(now.textures_created, prev.textures_created));
     fm_count(FM_READBACKS, grew(now.scene_readbacks, prev.scene_readbacks) + grew(now.last_frame_readbacks, prev.last_frame_readbacks));
     fm_count(FM_READBACK_BYTES, grew(now.scene_readback_pixels, prev.scene_readback_pixels) * 2u);
-    fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies));
+    fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies) +
+                            grew(now.water_scene_copies, prev.water_scene_copies) + grew(now.msaa_resolves, prev.msaa_resolves));
+    fm_count(FM_COPY_BYTES, grew(now.copy_bytes_history, prev.copy_bytes_history) +
+                                grew(now.copy_bytes_water, prev.copy_bytes_water) +
+                                grew(now.copy_bytes_resolve, prev.copy_bytes_resolve));
+    fm_count(FM_COPY_HISTORY_BYTES, grew(now.copy_bytes_history, prev.copy_bytes_history));
+    fm_count(FM_COPY_WATER_BYTES, grew(now.copy_bytes_water, prev.copy_bytes_water));
+    fm_count(FM_COPY_RESOLVE_BYTES, grew(now.copy_bytes_resolve, prev.copy_bytes_resolve));
     fm_count(FM_PIPELINE_HITS, grew(now.pipeline_cache_hits, prev.pipeline_cache_hits));
     fm_count(FM_PIPELINE_MISSES, grew(now.pipelines_created, prev.pipelines_created));
     fm_count(FM_SHADER_BUILDS, grew(now.pipelines_created, prev.pipelines_created));
@@ -1602,6 +1610,7 @@ static void feed_frame_metrics(void) {
     fm_time(FM_T_UPLOAD, grew_ms(now.cpu_upload_ms, prev.cpu_upload_ms));
     fm_time(FM_T_READBACK, grew_ms(now.cpu_readback_ms, prev.cpu_readback_ms));
     fm_time(FM_T_SYNC, grew_ms(now.cpu_sync_ms, prev.cpu_sync_ms));
+    fm_note_swap_wait(grew_ms(now.cpu_acquire_ms, prev.cpu_acquire_ms));
     if (now.gpu_samples > prev.gpu_samples) {
         double n = (double)(now.gpu_samples - prev.gpu_samples);
         fm_gpu_sample(grew_ms(now.gpu_total_ms, prev.gpu_total_ms) / n);
@@ -1732,6 +1741,14 @@ static void vk_win_summary(void) {
              (unsigned long long)st.pipelines_created, (unsigned long long)st.pipeline_cache_hits,
              (unsigned long long)st.descriptor_updates, (unsigned long long)st.batch_flushes_texture_full,
              (unsigned long long)st.scene_passes, (unsigned long long)st.one_shot_submits, V.readbacks);
+    host_log("vulkan", "scene passes ended by: texture upload %llu, polygon upload %llu, layer upload %llu, frame sync "
+             "%llu, readback %llu, water %llu, CPU overlay composite %llu, frame end %llu, other %llu",
+             (unsigned long long)st.pass_breaks[JPT_VK_BREAK_TEXTURE_UPLOAD],
+             (unsigned long long)st.pass_breaks[JPT_VK_BREAK_POLY_UPLOAD],
+             (unsigned long long)st.pass_breaks[JPT_VK_BREAK_LAYER_UPLOAD],
+             (unsigned long long)st.pass_breaks[JPT_VK_BREAK_SYNC], (unsigned long long)st.pass_breaks[JPT_VK_BREAK_READBACK],
+             (unsigned long long)st.pass_breaks[JPT_VK_BREAK_WATER], (unsigned long long)st.pass_breaks[JPT_VK_BREAK_OVERLAY],
+             (unsigned long long)st.pass_breaks[JPT_VK_BREAK_FRAME_END], (unsigned long long)st.pass_breaks[JPT_VK_BREAK_OTHER]);
     log_evidence_summary(&st);
     host_log("vulkan", "pipelines: %llu taken from the list of earlier sessions, %llu created at their first draw inside "
              "a frame (%.1f ms)", (unsigned long long)st.pipelines_prewarmed, (unsigned long long)st.pipelines_first_use,

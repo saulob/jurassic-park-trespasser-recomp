@@ -2,7 +2,8 @@
 
 This page covers what the port measures about frame pacing and renderer work, how to compare two builds on the same
 scene, what Lot 1 of the Graphics & Performance update found and changed, what Lot 2 (render thread, frame queue,
-low-latency presentation, frame rate limit) implements, and Lot 3 (resource workers, shader cache, copy accounting).
+low-latency presentation, frame rate limit) implements, Lot 3 (resource workers, shader cache, copy accounting), and
+Lot 4 (the Vulkan build and metric corrections, resource job accounting and admission, the geometry pipeline analysis).
 
 ## What is measured
 
@@ -455,6 +456,174 @@ preparation on the guest thread against on the workers, jobs used, waited and st
 `batches ended by ... 16 texture arrays full`, and `address space ... (peak ...)`. A difference smaller than the spread
 between the runs of one configuration is not a result; no gain is claimed before such runs exist.
 
+## Lot 4: Vulkan performance, resource waste and the geometry pipeline
+
+### Reference runs (logs 449 and 451)
+
+Release, clang-cl x86, RTX 4070, English 1.0.116, Beach, 2560x1440 internal, VSync On, Nearest, MSAA 1x, AO Off, water
+refraction and enhanced sky On, Threaded rendering On (Frame queue 2), Async resource preparation On, Shader cache On.
+Observational runs with a moving player, not controlled benchmarks; the routes differ. Copies in
+`build\perf-reference\lot3_d3d11_trespasser_recomp_449.log` and `lot3_vulkan_trespasser_recomp_451.log`.
+
+| `[perf] gameplay` | 449 (Direct3D 11) | 451 (Vulkan 1.4.357, bindless 4096) |
+|---|---|---|
+| Frames / seconds | 5983 / 102.0 | 3903 / 91.0 |
+| FPS / average | 58.6 / 17.05 ms | 42.9 / 23.33 ms |
+| p99 / 1% low / 0.1% low | 31.64 ms / 29.6 / 22.2 FPS | 50.87 ms / 15.2 / 6.3 FPS |
+| CPU (guest thread) | 13.70 ms | 23.33 ms (includes swap-chain waits, below) |
+| Present wait | 15.42 ms (render thread) | 0.11 ms (render thread) |
+| GPU | elapsed 14.26 ms | execution 6.26 ms |
+| Texture uploads | 6.84 (1.029 MB), 0.13 ms | 11.84 (2.012 MB), 1.93 ms |
+| CPU polygons (section) | 3.00 ms | 4.59 ms |
+| Texture jobs / used | 23.02 / 1.74 | 34.69 / 1.47 |
+| Workers / guest snapshot | 4.140 ms / 0.303 ms | 6.666 ms / 0.381 ms |
+| Render thread busy | 15.45 ms | 0.17 ms |
+
+Log 451 also reports 17,268,666 legacy draws through the bindless set, no descriptor-capacity fallback, no texture-full
+batch flush, no failed D3D call and a normal exit.
+
+### Why Vulkan was slower
+
+1. **The Vulkan renderer was compiled without optimisation.** `CMakeLists.txt` strips `/O*` from
+   `CMAKE_C_FLAGS_<CONFIG>` for the whole top directory so the lifted sources take `TRESPASSER_GEN_OPT` alone, and gives
+   the options back per host source. The C libraries of the same directory got nothing, and a C source without `/O`
+   compiles at `/Od`: `jpt_vulkan` (all of `src/vulkan`, 7 files), `jpt_common` (40 files: render queue, worker pool,
+   hashes, blob cache), `jpt_lzma` and `jpt_miniz`, in Release and RelWithDebInfo alike. `vk_win_renderer.c` is a host
+   source and was optimised; everything it calls in `vk_renderer.c` was not. Evidence from log 451 and the Release
+   binary: the hottest port block (+0x49953E0, 1.9%) disassembles to the RGB565 texel conversion loop with every
+   value kept on the stack; port code takes 26.9% of the guest thread against 12.5% in 449, `vcruntime140.dll` 8.4%
+   against 2.3% (calls a `/Od` build never inlines); a hardware polygon costs 1.15 us in `DrawPolygon` against 0.80 us
+   (session totals: 14,280,223 polygons in 16,491 ms against 19,539,601 in 15,701 ms), and uploads 1.93 ms against 0.13.
+   The four libraries now take the configuration's options (`/O2 /Ob1`), and `test_compile_commands.py` fails when a
+   library linked into the game compiles without optimisation. The Linux build uses CMake's own `-O2` and was not
+   affected. Direct3D 11's own sources were optimised, but the shared worker pool and render queue it uses were `/Od`
+   too.
+2. **Swap-chain waits were counted as CPU.** With the render thread, the guest thread itself waits for the frame slot's
+   fence, for the render thread's Present and in `vkAcquireNextImageKHR`; with FIFO that is where VSync blocks. Log
+   451's "CPU 23.33 ms" includes it. These waits (`cpu_acquire_ms`) are now taken out of CPU time on both hosts and
+   shown as `swap-chain and frame-slot wait` at the end of the timing line (only when non-zero, so Direct3D 11 lines
+   keep their shape). Log 451's CPU value is therefore not comparable with later Vulkan logs.
+3. **Counters that read zero but were not measured.** Vulkan never counted texture cache hits (0.0%: misses only),
+   counted the presented-picture copy without its bytes, and never counted the water scene copy or MSAA resolves. All
+   three are now measured on both hosts with Direct3D 11's definitions; texture recreations (resize, dynamic demotion)
+   count as misses on Vulkan. "Recorded upload data" exists only for threaded Direct3D 11 command lists and now reads
+   `n/a` elsewhere instead of 0.000 MB.
+4. **Not measured in log 451:** the 39.1 scene passes per frame (164,991 over 4,223 hardware frames). Every texture or
+   polygon upload inside a frame ends the render pass; the split by reason was logged only in the `JPT_VULKAN_STATS=1`
+   windows, which log 451 does not contain. The Windows Vulkan exit summary now always has a `scene passes ended by`
+   line. Moving uploads ahead of the pass would reorder them against earlier draws that sample the old texels, so it is
+   not done without that split.
+
+No FPS change is claimed for any of these before new logs.
+
+### Resource preparation waste
+
+Every Unlock, Blt or Load of a non-dynamic mipmapped texture started a whole preparation (snapshot, conversion,
+mipmaps, hash). A result was dropped without being counted when the game wrote the texture again before its upload,
+when its slot was taken for a newer job, when the texture was released or became dynamic, and at device or level
+resets; only "used", "stale" and "refused" were reported, which left 33 of 34.69 jobs per frame unexplained in 451
+(21 of 23 in 449).
+
+- **Lifecycle accounting.** Each job now ends exactly once: used, stale, cancelled before start, or discarded after
+  preparation (written again before the upload, evicted, released or reset); "completed" counts jobs whose work ran.
+  `resource_tests` checks that submitted equals the sum of those ends.
+- **Admission by observed behaviour** (`texture_prep.c`, a 1,024-entry advisory table per texture). A texture written k
+  times between its last two uploads is prepared from its k-th write on; a texture whose results were evicted before
+  any upload asked for them skips 1, 3, 7 ... 63 writes, and an upload that finds nothing prepared admits its next
+  write again. Writes left to the upload are counted as "not admitted". A wrong prediction only moves work back to the
+  synchronous path the renderer always had; the 24 MB budget, the 32 slots and the byte-for-byte check at upload are
+  unchanged.
+- Dedup across different surfaces with equal contents was not added: it needs a content hash at submit, the cost the
+  workers exist to remove.
+
+### The original geometry pipeline
+
+Analysed in the English 1.0.116 image (`guest.img`); every function below has a counterpart in Spanish 1.1.117 that
+differs only in relocated addresses (Russian 1.0.116 shares the English lift; Brazilian Portuguese the Spanish one).
+Shares are of guest-thread samples in log 451.
+
+| Function (es-117) | Share | Role | Class |
+|---|---|---|---|
+| `sub_00526100` (0x50C100) | 3.1% | global depth sort: binary tree of polygons, splits a polygon by another's plane | polygon sorting |
+| `sub_0051B550` (0x5014E0) | 1.9% | per-mesh render body (`CMesh::Render` slot 0x6C via 0x5194F0): object-space backface cull, outcodes, occlusion, CPU lighting, clipping through the camera, `CRenderPolygon` building, depth buckets | polygon building |
+| `sub_0053A4A0` (0x5203F0) | 1.3% | screen rectangle and depth range of a render polygon | sorting support |
+| `sub_0055B560` (0x541620) | 1.1% | D3D submission: lazy state, D3DTLVERTEX build with fog, one `DrawPrimitive(TRIANGLEFAN)` per polygon (the only call site) | submission |
+| `sub_004CDF40` (0x4B3AB0) | 1.0% | presence (quaternion, scale, position) times transform | transform math |
+| `sub_00519B20` (0x4FFAB0) | 1.0% | recursive partition traversal: LOD and shape choice, bounding volume against the camera, occlusion, impostor cache, then the shape's render slot | traversal, visibility |
+| `sub_00539190` (0x51F0E0) | 1.0% | per-vertex or per-polygon lighting over three light lists | lighting |
+| `sub_0048F760` (0x46E010) | 0.9% | object-space points to camera space with outcodes (mesh points at mesh+0x34, stride 12) | vertex transform |
+| `sub_00633720` (0x634900) | 0.9% | perspective outcode of one point (vtable 0x651DDC slot 0x78) | clipping |
+| `sub_004A7B10` (0x48A8E0) | 0.7% | plane against oriented box | visibility |
+| `sub_0049CE90` (0x47B9A0) | 0.7% | terrain quadtree traversal and triangle backface test | terrain |
+| `sub_004CE3C0` (0x4B3F30) | 0.6% | presence times point (47 call sites: physics, AI, renderer) | transform math |
+
+The earliest point where object-space vertices, polygon indices and the object-to-camera transform are together is
+the entry of `sub_0051B550`: the mesh (`[ebp+8]`: points +0x34/+0x30, polygons +0x1C/+0x18 stride 0x28) and the 0x30-byte
+transform (`[ebp+0x18]`, built by `sub_004CDF40` in `sub_00519B20`).
+
+### GPU geometry, static geometry cache and instancing: not implemented
+
+What reaches the legacy Direct3D interface carries no geometry to cache or instance: about 4,400 `DrawPrimitive` calls
+a frame, each one polygon as a pre-transformed, pre-lit, pre-fogged D3DTLVERTEX triangle fan (format 0x1C4). Capturing
+at `sub_0051B550` instead is blocked by what the engine does on the CPU between that point and the draw:
+
+- Lighting per vertex or per polygon through virtual light classes, folded into colour ramps; bump-mapped polygons
+  light in tangent space for the software bump maps.
+- Culling per polygon (backface, outcodes, occlusion) and clipping through a camera virtual call, so the polygon set
+  differs every frame.
+- A global depth sort across all objects that splits polygons by each other's planes (`sub_00526100`): draw order
+  depends on other objects, and translucent polygons need that order.
+- LOD, shape and impostor decisions in `sub_00519B20`; impostors and terrain textures rendered into memory rasters.
+- Fog computed per vertex at submission.
+
+Moving transformation to a vertex shader would need the lit colours, the clip results and the sorted order the CPU
+still has to produce, so no CPU work would be removed; a static mesh would have to bypass the sort, which changes
+draw order. No setting is exposed for GPU geometry, the static geometry cache or instancing. The upstream
+implementations agree: RT64 transforms on the GPU because the N64 display list carries model-space vertices and
+matrices; UnleashedRecomp caches guest vertex buffers because the Xbox 360 game owns them and only mirrors the
+guest's own instancing; neither merges ordinary draws.
+
+### Native and SIMD functions: candidates, not installed
+
+The lifted code evaluates each x87 expression in double precision in the original operand order and rounds at every
+store (for `sub_0048F760`: `(m3*y + x*m0) + m6*z + t`, then `(float)`), so an SSE2 double-precision kernel with the
+same order is bit-exact; a single-precision one is not, and outcodes and sort keys test sign bits and float ordering.
+Candidates by cost and certainty: `sub_0048F760` with `sub_00633720` inlined when the clip object's vtable is 0x651DDC
+(1.8%), `sub_0053A4A0` (1.3%), `sub_004CDF40`, `sub_004CE3C0`, `sub_004A7B10` (2.3% together). Together they bound the
+saving at a few tenths of a millisecond per frame. They are not installed in this lot: a new override needs a stable
+entry, and `tools/run_lift.py` renames the lifted body only when the lifts are generated, so each one means new lift
+artifacts for all three lifts. No CPU feature detection or setting was added for code that does not exist.
+
+### CPU polygons
+
+The `memory_raster` fallbacks of log 451 (5,220 perspective-textured, 3,341 bump, about 0.1 per frame) are polygons
+drawn into non-screen rasters (impostors, textures): their output is guest-visible memory and stays on the CPU. The
+4.59 ms "CPU polygons" section is mostly the per-polygon `DrawPolygon` cost of the hardware path (above), not software
+rasterisation: the two largest screen families took about 0.35 ms per frame (`sub_0057B7B0` 309,616 polygons in
+1,190 ms and `sub_005D3340` 39,273 in 328 ms over the 4,318-frame session).
+
+### Temporal rendering
+
+No interface was added: the renderer has no captured object or camera transform to put behind one. The hook points
+are known (`sub_00519B20` builds each instance's object-to-camera transform at 0x519EAD; `sub_0051B550` receives it
+with the mesh), and the D3DTLVERTEX stream keeps no identity, so motion vectors would need those hooks first.
+
+### Comparing Lot 3 and Lot 4
+
+Build `.\tools\build.ps1 -Config Release` (rebuilds `jpt_vulkan`, `jpt_common`, `jpt_lzma`, `jpt_miniz` optimised).
+Every run: `--perf-log`, the same save, the same route (or standing still for 60 s), the same Graphics page (1440p,
+MSAA Off, AO Off, Nearest, water refraction and enhanced sky On, Threaded rendering On, Frame queue 2, Low latency Off),
+**VSync Off and Frame rate limit Unlimited**, quit from the menu; three runs per configuration.
+
+1. Direct3D 11 and Vulkan separately, Async resource preparation Off and On.
+2. Vulkan only: Bindless textures Off and On.
+3. Compare the `[perf] gameplay` timing line (FPS, average, p99, lows, CPU, and on Vulkan the swap-chain wait), the
+   resources line (jobs, used, discarded by reason, not admitted, workers and guest snapshot time), the profile lines
+   (port code share, `vcruntime140.dll`), the `DrawPolygon` per-polygon cost, and on Vulkan the `scene passes ended by`
+   exit line.
+
+A difference smaller than the spread between runs of one configuration is not a result.
+
 ## Upstream references
 
 These were read for ideas only; no code was copied.
@@ -464,7 +633,8 @@ These were read for ideas only; no code was copied.
 | hedge-dev/UnleashedRecomp | `700bbd2c0d33` | GPL-3.0 | `UnleashedRecomp/gpu/video.cpp`: render queue and thread, dirty-state flush, XXH3 pipeline cache, copy bypass, `WaitOnSwapChain`, GPU timestamp profiler. Lot 3: commit `aaad10d` (copy bypass: a render-target copy deferred until its source is written again), `11d0fd2` (copies and resolves as draws), the shipped pipeline-key list precompiled on threads, per-frame retirement of resources and bindless indices, the copy-queue texture uploads |
 | renderbag/plume | `230c502dfe9c` | MIT | swap-chain present wait (DXGI waitable object, Vulkan present ID); Lot 3: queue-family selection for copy queues, descriptor-indexing feature detection and flags |
 | rt64/rt64 | `d9817c68ffd7` | MIT | `rt64_workload_queue`, `rt64_buffer_uploader`, `rt64_texture_cache` (hash dedup, deferred deletion), `rt64_framebuffer_renderer` (GPU tile copies instead of readbacks), `rt64_raster_shader_cache` (ubershader while specialised shaders compile); Lot 3: `rt64_render_worker`, the texture upload thread and its versioned descriptor slots, bounded compile thread counts |
-| Zelda64Recomp/Zelda64Recomp | `b65c482ed672` | GPL-3.0 | `patches/transform_ids.h`, actor and camera transform tagging, `input_latency.c`, `src/main/rt64_render_context.cpp` |
+| Zelda64Recomp/Zelda64Recomp | `b65c482ed672` | GPL-3.0 | `patches/transform_ids.h`, actor and camera transform tagging, `input_latency.c`, `src/main/rt64_render_context.cpp`; Lot 4: `actor_transform_tagging.c`, `camera_transform_tagging.c` (per-actor ids, skip flags on teleports, camera prediction error as a discontinuity) |
+| Lot 4 re-reads | rt64 `d9817c68ffd7`, plume `87ca1476b40d`, UnleashedRecomp `4d0ca156021e` | as above | RT64 `rt64_vertex_processor`, `rt64_transform_processor`, `rt64_buffer_uploader`, `rt64_render_worker`, `RSPProcessCS.hlsl` (model-space vertices transformed and lit in a compute shader, transform matching for interpolation, no instancing); plume buffer descriptors and suballocation by offset; UnleashedRecomp guest vertex and index buffer mirroring, fan and quad index patterns, the guest's own instancing |
 
 UnleashedRecomp and Zelda64Recomp are GPL-3.0. Their code must not be copied unless the project adopts GPL-3-compatible
 terms.

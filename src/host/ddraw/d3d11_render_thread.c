@@ -199,6 +199,7 @@ int d3d11rt_present(IDXGISwapChain* chain, UINT sync_interval, UINT flags) {
     if (!T.def) return 0;
     T.deferred_now = 1;
     submit_list(1, chain, sync_interval, flags);
+    fm_count(FM_REC_FRAMES, 1);
     fm_note_queue_depth(jpt_rq_pending(T.q));
     jpt_rq_poll(T.q);
     feed_metrics();

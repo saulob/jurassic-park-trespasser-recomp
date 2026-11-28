@@ -563,6 +563,11 @@ foreach(config Release RelWithDebInfo MinSizeRel)
     list(APPEND CONFIG_OPT "$<$<CONFIG:${config}>:${flag}>")
   endforeach()
 endforeach()
+# The strip applies to every C target of this directory, and a C source without an /O option compiles at /Od: the
+# game's C libraries (the Vulkan renderer, the render queue, the worker pool, the archive decoders) take it back here.
+foreach(lib jpt_common jpt_vulkan jpt_miniz jpt_lzma)
+  target_compile_options(${lib} PRIVATE ${CONFIG_OPT})
+endforeach()
 
 # Every lifted source runs during gameplay (the game loop and its windows, scene, terrain, physics, AI, the renderer and
 # the alias entries into them), so a /Od build compiles them optimised too. /Ob1 expands only the runtime's inline

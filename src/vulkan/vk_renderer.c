@@ -2841,6 +2841,11 @@ void jpt_vk_renderer_stats_add(jpt_vk_renderer_stats_t* total, const jpt_vk_rend
     ADD(scene_readback_pixels);
     ADD(frame_syncs);
     ADD(last_frame_copies);
+    ADD(water_scene_copies);
+    ADD(msaa_resolves);
+    ADD(copy_bytes_history);
+    ADD(copy_bytes_water);
+    ADD(copy_bytes_resolve);
     ADD(poly_draws);
     ADD(poly_uploads);
     ADD(poly_upload_bytes);
@@ -3626,6 +3631,8 @@ static void capture_scene_behind_for_water(jpt_vk_renderer_t* r) {
     cmd_image_barrier(vk, r->cmd, r->scene_behind, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
     r->scene_behind_copied = 1;
+    r->stats.water_scene_copies++;
+    r->stats.copy_bytes_water += (uint64_t)r->rt_w * r->rt_h * 4u;
     ensure_scene_pass(r, 0, NULL, 0.0f, 0);
 }
 
@@ -5978,6 +5985,7 @@ static void record_last_frame_copy(jpt_vk_renderer_t* r) {
     r->last_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     r->last_valid = 1;
     r->stats.last_frame_copies++;
+    r->stats.copy_bytes_history += (uint64_t)r->rt_w * r->rt_h * 4u;
 }
 
 /* The swap chain is externally synchronised: its image is acquired once the render thread has presented the frames before
@@ -6107,6 +6115,8 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &res);
         cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 1, 0, 1);
+        r->stats.msaa_resolves++;
+        r->stats.copy_bytes_resolve += (uint64_t)r->rt_w * r->rt_h * 4u;
     }
 
     if (r->collect_timings && !r->ts_invalid_frame) write_timestamp(r, 2);

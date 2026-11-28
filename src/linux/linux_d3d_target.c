@@ -732,6 +732,7 @@ static uint64_t texture_for(const lx_gpu_ops_t* gpu, int slot) {
         if (picture) return picture;
     }
     if (fmt == D3DT_FMT_PAL8) sum = palette_bgra(&v, palette);
+    if (e->id) fm_count(FM_TEXTURE_HITS, 1);
     if (!e->id) e->levels = levels_for(gpu, e, &v);
     full = e->stale || !e->id || e->format != fmt || e->keyed != v.has_src_key || e->palette_sum != sum ||
            (v.has_src_key && (e->key_low != v.src_key[0] || e->key_high != v.src_key[1]));

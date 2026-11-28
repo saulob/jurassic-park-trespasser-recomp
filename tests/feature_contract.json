@@ -3503,6 +3503,16 @@
      "suite": "resource_tests",
      "file": "tests/resource_tests.c",
      "pattern": "another driver, device or shader set is rejected"
+    },
+    {
+     "suite": "resource_tests",
+     "file": "tests/resource_tests.c",
+     "pattern": "every job ended once"
+    },
+    {
+     "suite": "resource_tests",
+     "file": "tests/resource_tests.c",
+     "pattern": "a texture written 3 times per upload is not prepared at its first two writes"
     }
    ],
    "windows": {

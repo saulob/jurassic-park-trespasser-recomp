@@ -32,6 +32,10 @@ JUSTIFIED = {("launcher/page_icons.cpp", "/wd4702"): "vendored nanosvg: C4702 is
 OUTSIDE = ("src/recomp/", "external/", "third_party/", "launcher/third_party/", "launcher/updater/third_party/")
 
 
+GAME_LIBRARIES = re.compile(r"[/\\](jpt_common|jpt_vulkan|jpt_lzma|jpt_miniz)\.dir[/\\]", re.I)
+OPTIMISED = re.compile(r"^[/-]O(1|2|x)$")
+
+
 def tokens(command):
     return [t.strip('"') for t in re.findall(r'"[^"]*"|\S+', command)]
 
@@ -64,6 +68,9 @@ def analyze(lines):
             values = sorted({t.lower() if family == "warning level" else t[1:] for t in parts[1:] if pattern.match(t)})
             if len(values) > 1:
                 problems.append(f"{name}: {family} flags contradict each other: {', '.join('/' + v for v in values)}")
+        objects = [t for t in parts[1:] if re.match(r"^[/-]Fo", t)]
+        if any(GAME_LIBRARIES.search(t) for t in objects) and not any(OPTIMISED.match(t) for t in parts[1:]):
+            problems.append(f"{name}: a library linked into the game compiles without optimisation")
         levels = [t for t in parts[1:] if FAMILIES["warning level"].match(t)]
         if levels and any(OVERRIDE.match(t) for t in parts[1:]) and not GENERATED.search(name):
             problems.append(f"{name}: /w overrides {' '.join(levels)} (cl D9025)")
@@ -120,6 +127,9 @@ class CompileCommands(unittest.TestCase):
         self.assertFalse(analyze([r"C:\vs\cl.exe /w /c " + str(ROOT / "launcher" / "updater" / "third_party" / "miniz" / "miniz.c")])[0])
         self.assertTrue(analyze([r"C:\vs\cl.exe /W4 /w /c " + str(ROOT / "launcher" / "updater" / "third_party" / "miniz" / "miniz.c")])[0])
         self.assertTrue(analyze([r"C:\vs\cl.exe /W4 /w /c " + str(ROOT / "launcher" / "updater" / "update_job.cpp")])[0])
+        vulkan = r"C:\vs\cl.exe /W3 %s /FoCMakeFiles\jpt_vulkan.dir\src\vulkan\vk_renderer.c.obj /c " + str(ROOT / "src" / "vulkan" / "vk_renderer.c")
+        self.assertTrue(analyze([vulkan % ""])[0])
+        self.assertFalse(analyze([vulkan % "/O2 /Ob1"])[0])
 
     def test_no_test_target_has_contradicting_or_muted_flags(self):
         problems, project, total = analyze(load_lines())

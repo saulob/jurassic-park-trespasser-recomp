@@ -325,8 +325,33 @@ static void test_detail_flag(void) {
     CHECK(!fm_detail(), "detail off");
 }
 
+/* Log 451 (Vulkan, render thread, FIFO): the guest thread blocked for a swap-chain image inside its frame, and that wait
+ * was reported as CPU time. */
+static void test_swap_chain_wait_is_not_cpu(void) {
+    fm_summary_t s;
+    char line[1600];
+    start();
+    fm_set_render_thread(1);
+    for (int i = 0; i < 10; i++) {
+        fm_note_swap_wait(7.0);
+        frame(23.0, 0);
+    }
+    fm_set_render_thread(0);
+    fm_summary(FM_SCOPE_SESSION, &s);
+    CHECK(close_to(s.cpu_ms, 16.0, 1e-9) && close_to(s.swap_wait_ms, 7.0, 1e-9), "CPU excludes the swap-chain wait (%.3f, %.3f)",
+          s.cpu_ms, s.swap_wait_ms);
+    fm_format_timing(&s, "session", line, sizeof line);
+    CHECK(strstr(line, "swap-chain and frame-slot wait 7.00 ms") != NULL, "timing line: %s", line);
+    start();
+    frame(16.0, 0);
+    fm_summary(FM_SCOPE_SESSION, &s);
+    fm_format_timing(&s, "session", line, sizeof line);
+    CHECK(!strstr(line, "swap-chain"), "a backend without that wait keeps the line it had: %s", line);
+}
+
 int main(void) {
     test_uniform_frames();
+    test_swap_chain_wait_is_not_cpu();
     test_percentiles_and_lows();
     test_cpu_present_and_rendered();
     test_counters_and_timers();

@@ -406,6 +406,79 @@ static void test_prep_budget_and_reuse(void) {
     free(bits);
 }
 
+static void wait_all_finished(void) {
+    tp_state_t st;
+    for (int i = 0; i < 5000; i++) {
+        tp_get_state(&st);
+        if (st.ready == st.in_flight) return;
+        sleep_ms(1);
+    }
+}
+
+static void session_counts(fm_summary_t* s) {
+    fm_frame_presented(16.0, 0);
+    fm_summary(FM_SCOPE_SESSION, s);
+}
+
+/* Every job ends exactly once: used, stale, cancelled before start, or discarded after preparation with a reason. */
+static void test_prep_lifecycle_and_admission(void) {
+    const tex_case_t c = { D3DT_FMT_RGB565, 16, 16, 32, 0, 0, 0 };
+    uint8_t bits[32 * 16];
+    int multi = 0, once = 0, idle[TP_SLOTS + 1];
+    tp_params_t p;
+    tp_result_t r;
+    fm_summary_t s;
+    const double* n = s.per_frame;
+    double ended;
+    fill_texture(bits, &c);
+    make_params(&c, &p);
+    tp_forget_all();
+    fm_reset();
+    fm_frame_presented(0.0, 0);
+
+    for (int w = 0; w < 3; w++) CHECK(tp_submit(&multi, &p, bits) == 1, "first cycle, write %d: no history, prepared", w);
+    CHECK(tp_take(&multi, &p, bits, &r) == 1, "the last write's result is used");
+    tp_finish(&multi);
+    CHECK(tp_submit(&multi, &p, bits) == 0 && tp_submit(&multi, &p, bits) == 0,
+          "a texture written 3 times per upload is not prepared at its first two writes");
+    CHECK(tp_submit(&multi, &p, bits) == 1 && tp_take(&multi, &p, bits, &r) == 1, "its third write is, and is used");
+    tp_finish(&multi);
+    CHECK(tp_submit(&multi, &p, bits) == 0 && tp_take(&multi, &p, bits, &r) == 0,
+          "an upload after fewer writes than predicted prepares on the guest thread");
+    CHECK(tp_submit(&multi, &p, bits) == 1, "and the prediction follows the new cycle (one write)");
+    CHECK(tp_take(&multi, &p, bits, &r) == 1, "used");
+    tp_finish(&multi);
+
+    for (unsigned i = 0; i <= TP_SLOTS; i++) {
+        CHECK(tp_submit(&idle[i], &p, bits) == 1, "idle texture %u prepared", i);
+        if (i + 1 == TP_SLOTS) wait_all_finished();
+    }
+    CHECK(tp_submit(&idle[0], &p, bits) == 0, "a texture whose result was evicted unused skips its next write");
+    CHECK(tp_take(&idle[0], &p, bits, &r) == 0, "its upload prepares on the guest thread");
+    CHECK(tp_submit(&idle[0], &p, bits) == 1, "an upload asking for it admits its next write");
+    CHECK(tp_take(&idle[0], &p, bits, &r) == 1, "used");
+    tp_finish(&idle[0]);
+
+    CHECK(tp_submit(&once, &p, bits) == 1, "released: submitted");
+    tp_forget(&once);
+    tp_forget_all();
+    session_counts(&s);
+    ended = n[FM_TP_READY] + n[FM_TP_WAITED] + n[FM_TP_RAN_HERE] + n[FM_TP_STALE] + n[FM_TP_CANCELLED] +
+            n[FM_TP_SUPERSEDED] + n[FM_TP_EVICTED] + n[FM_TP_RELEASED];
+    CHECK(n[FM_TP_SUBMITTED] == ended, "every job ended once: %.0f submitted, %.0f ended", n[FM_TP_SUBMITTED], ended);
+    CHECK(n[FM_TP_NOT_ADMITTED] == 4.0, "writes not admitted: %.0f", n[FM_TP_NOT_ADMITTED]);
+    CHECK(n[FM_TP_SUPERSEDED] + n[FM_TP_CANCELLED] >= 2.0, "first-cycle writes were superseded or cancelled");
+    CHECK(n[FM_TP_EVICTED] >= 1.0, "an unused result was evicted (%.0f)", n[FM_TP_EVICTED]);
+    CHECK(n[FM_TP_COMPLETED] <= n[FM_TP_SUBMITTED] && n[FM_TP_COMPLETED] >= n[FM_TP_READY] + n[FM_TP_WAITED],
+          "completed jobs (%.0f) lie between used and submitted", n[FM_TP_COMPLETED]);
+    {
+        char line[1600];
+        CHECK(fm_format_resources(&s, 2, line, sizeof line) && strstr(line, "not admitted 4.00") &&
+                  strstr(line, "discarded after preparation"),
+              "resources line: %s", line);
+    }
+}
+
 static void test_prep_without_workers(void) {
     const tex_case_t c = { D3DT_FMT_RGB565, 16, 16, 32, 0, 0, 0 };
     uint8_t bits[32 * 16];
@@ -559,12 +632,20 @@ static void test_resources_line(void) {
     fm_time(FM_T_TEX_PREP_WORKER, 0.4);
     fm_count(FM_COPY_HISTORY_BYTES, 1048576u * 14u);
     fm_count(FM_REC_GEOMETRY_BYTES, 1048576u / 2u);
+    fm_count(FM_REC_FRAMES, 1);
     fm_frame_presented(16.0, 0);
     fm_summary(FM_SCOPE_SESSION, &s);
     CHECK(fm_format_resources(&s, 3, line, sizeof line) == 1, "a frame with resource work has a resources line");
     CHECK(strstr(line, "on 3 workers") && strstr(line, "jobs 2.00, used 2.00") && strstr(line, "history 14.00 MB") &&
               strstr(line, "geometry 0.500 MB"),
           "resources line: %s", line);
+    fm_reset();
+    fm_frame_presented(0.0, 0);
+    fm_count(FM_COPY_WATER_BYTES, 1048576u);
+    fm_frame_presented(16.0, 0);
+    fm_summary(FM_SCOPE_SESSION, &s);
+    CHECK(fm_format_resources(&s, 0, line, sizeof line) == 1 && strstr(line, "recorded upload data: n/a"),
+          "a renderer that records no command lists reports the recorded bytes as unavailable, not zero: %s", line);
     fm_reset();
     fm_frame_presented(0.0, 0);
     fm_frame_presented(16.0, 0);
@@ -624,6 +705,7 @@ int main(void) {
     test_prep_equivalence();
     test_prep_changes_while_queued();
     test_prep_budget_and_reuse();
+    test_prep_lifecycle_and_admission();
     tp_forget_all();
     rw_stop();
     test_prep_without_workers();

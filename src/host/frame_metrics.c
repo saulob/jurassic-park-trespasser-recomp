@@ -17,7 +17,7 @@ typedef struct {
     fm_hist_t interval;
     unsigned long long rendered, stalls, gpu_n, elapsed_n, threaded;
     double cpu_sum, cpu_max, present_sum, present_max, gpu_sum, gpu_max, elapsed_sum, elapsed_max;
-    double producer_sum, pacing_sum;
+    double producer_sum, pacing_sum, swap_sum;
     unsigned depth_max;
     double counters[FM_COUNTERS];
     double timers[FM_TIMERS];
@@ -25,7 +25,7 @@ typedef struct {
 
 static struct {
     int started, detail, render_thread;
-    double last_now, window_start[2], pending_present, pending_producer, pending_pacing;
+    double last_now, window_start[2], pending_present, pending_producer, pending_pacing, pending_swap;
     unsigned depth;
     unsigned gameplay_run;
     uint64_t counters[FM_COUNTERS];
@@ -171,6 +171,10 @@ void fm_note_pacing(double ms) {
     if (ms > 0.0) F.pending_pacing += ms;
 }
 
+void fm_note_swap_wait(double ms) {
+    if (ms > 0.0) F.pending_swap += ms;
+}
+
 void fm_set_render_thread(int on) { F.render_thread = on != 0; }
 
 void fm_note_queue_depth(unsigned depth) {
@@ -197,6 +201,7 @@ static void frame_into(fm_acc_t* a, double interval, double cpu, double present,
     a->threaded += F.render_thread != 0;
     a->producer_sum += F.pending_producer;
     a->pacing_sum += F.pending_pacing;
+    a->swap_sum += F.pending_swap;
     if (F.depth > a->depth_max) a->depth_max = F.depth;
     a->stalls += stall != 0;
     a->cpu_sum += cpu;
@@ -214,6 +219,7 @@ static void clear_frame(void) {
     F.pending_present = 0.0;
     F.pending_producer = 0.0;
     F.pending_pacing = 0.0;
+    F.pending_swap = 0.0;
     F.depth = 0;
 }
 
@@ -233,7 +239,7 @@ unsigned fm_frame_presented(double now_ms, int gameplay) {
     F.last_now = now_ms;
     if (present > interval) present = interval;
     /* With a render thread the Present call runs beside the guest thread: what the guest waited for is a queue slot. */
-    waited = (F.render_thread ? F.pending_producer : present) + F.pending_pacing;
+    waited = (F.render_thread ? F.pending_producer : present) + F.pending_pacing + F.pending_swap;
     cpu = waited < interval ? interval - waited : 0.0;
     stall = interval >= FM_STALL_MS;
     frame_into(&F.open[FM_SCOPE_OVERLAY], interval, cpu, present, stall);
@@ -301,6 +307,7 @@ void fm_summary(fm_scope_t scope, fm_summary_t* out) {
     out->present_max_ms = a->present_max;
     out->producer_wait_ms = a->producer_sum / frames;
     out->pacing_ms = a->pacing_sum / frames;
+    out->swap_wait_ms = a->swap_sum / frames;
     out->threaded_frames = a->threaded;
     out->queue_high_water = a->depth_max;
     for (int i = 0; i < FM_COUNTERS; i++) out->per_frame[i] = a->counters[i] / frames;
@@ -319,6 +326,7 @@ static void gpu_text(double ms, double max, unsigned long long n, char* out, siz
 
 void fm_format_timing(const fm_summary_t* s, const char* label, char* out, size_t cap) {
     char gpu[64], elapsed[64];
+    size_t used;
     if (!cap) return;
     gpu_text(s->gpu_ms, s->gpu_max_ms, s->gpu_samples, gpu, sizeof gpu);
     gpu_text(s->gpu_elapsed_ms, s->gpu_elapsed_max_ms, s->gpu_elapsed_samples, elapsed, sizeof elapsed);
@@ -327,6 +335,9 @@ void fm_format_timing(const fm_summary_t* s, const char* label, char* out, size_
              "(max %.2f), present wait %.2f ms (max %.2f), GPU execution %s, GPU elapsed %s", label, s->frames, s->seconds, s->fps, s->rendered_fps,
              s->stalls, s->avg_ms, s->p50_ms, s->p95_ms, s->p99_ms, s->p999_ms, s->max_ms, s->low1_fps, s->low01_fps, s->cpu_ms,
              s->cpu_max_ms, s->present_ms, s->present_max_ms, gpu, elapsed);
+    used = strlen(out);
+    if (s->swap_wait_ms > 0.0 && used + 1 < cap)
+        snprintf(out + used, cap - used, ", swap-chain and frame-slot wait %.2f ms", s->swap_wait_ms);
 }
 
 void fm_format_work(const fm_summary_t* s, char* out, size_t cap) {
@@ -379,17 +390,20 @@ void fm_format_overlay(const fm_summary_t* s, char* out, size_t cap) {
 int fm_format_threading(const fm_summary_t* s, char* out, size_t cap) {
     const double* c = s->per_frame;
     const double* t = s->timer_ms;
+    char recorded[32];
     if (!cap) return 0;
     out[0] = 0;
     if (!s->frames || (!s->threaded_frames && s->pacing_ms <= 0.0)) return 0;
+    if (c[FM_REC_FRAMES] > 0.0) snprintf(recorded, sizeof recorded, "%.3f MB", c[FM_RT_SNAPSHOT_BYTES] / 1048576.0);
+    else snprintf(recorded, sizeof recorded, "n/a");
     snprintf(out, cap, "render thread %.0f%% of frames (%.2f executed there, %.2f on the guest thread) | guest thread %.2f ms, "
              "queue slot wait %.2f ms, pacing wait %.2f ms, waits for an idle render thread %.2f ms (%.2f) | recording "
              "closed %.2f ms, render thread busy %.2f ms (replay %.2f ms), idle %.2f ms | packets pending after a "
-             "frame's submission %.2f (high %u), packets %.2f (%.0f bytes), upload data recorded %.3f MB",
+             "frame's submission %.2f (high %u), packets %.2f (%.0f bytes), upload data recorded %s",
              100.0 * (double)s->threaded_frames / (double)s->frames, c[FM_RT_FRAMES_ASYNC], c[FM_RT_FRAMES_SYNC], s->cpu_ms,
              s->producer_wait_ms, s->pacing_ms, t[FM_T_BARRIER_WAIT], c[FM_RT_BARRIERS], t[FM_T_RECORD], t[FM_T_RENDER_EXEC],
              t[FM_T_REPLAY], t[FM_T_CONSUMER_WAIT], c[FM_RT_QUEUE_DEPTH], s->queue_high_water,
-             c[FM_RT_PACKETS], c[FM_RT_PAYLOAD_BYTES], c[FM_RT_SNAPSHOT_BYTES] / 1048576.0);
+             c[FM_RT_PACKETS], c[FM_RT_PAYLOAD_BYTES], recorded);
     return 1;
 }
 
@@ -402,27 +416,37 @@ int fm_format_resources(const fm_summary_t* s, unsigned workers, char* out, size
     const double* t = s->timer_ms;
     const double mb = 1048576.0;
     double used = c[FM_TP_READY] + c[FM_TP_WAITED] + c[FM_TP_RAN_HERE];
+    char recorded[160];
     if (!cap) return 0;
     out[0] = 0;
     if (!s->frames) return 0;
     if (t[FM_T_TEX_PREP_GUEST] <= 0.0 && t[FM_T_TEX_PREP_WORKER] <= 0.0 && c[FM_TP_SUBMITTED] <= 0.0 &&
+        c[FM_TP_NOT_ADMITTED] <= 0.0 &&
         c[FM_COPY_HISTORY_BYTES] + c[FM_COPY_WATER_BYTES] + c[FM_COPY_RESOLVE_BYTES] + c[FM_COPY_TEXTURE_BYTES] <= 0.0 &&
         c[FM_REC_GEOMETRY_BYTES] + c[FM_REC_TEXTURE_BYTES] + c[FM_REC_COMPOSITE_BYTES] + c[FM_REC_OTHER_BYTES] <= 0.0 &&
         c[FM_SHADER_BUILDS] <= 0.0)
         return 0;
+    if (c[FM_REC_FRAMES] > 0.0)
+        snprintf(recorded, sizeof recorded, "geometry %.3f MB, textures %.3f MB, CPU pixels %.3f MB, other %.3f MB",
+                 c[FM_REC_GEOMETRY_BYTES] / mb, c[FM_REC_TEXTURE_BYTES] / mb, c[FM_REC_COMPOSITE_BYTES] / mb,
+                 c[FM_REC_OTHER_BYTES] / mb);
+    else
+        snprintf(recorded, sizeof recorded, "n/a (no command lists recorded)");
     snprintf(out, cap, "resources per frame: texture preparation %.3f ms on the guest thread, %.3f ms on %u workers "
              "(conversion %.3f, mipmaps %.3f) | jobs %.2f, used %.2f (finished in time %.2f, waited %.2f for %.3f ms, run "
-             "on the guest thread %.2f), stale %.2f, refused %.2f, guest snapshot and check %.3f ms | buffers allocated "
+             "on the guest thread %.2f), stale %.2f, refused %.2f, completed %.2f, cancelled before start %.2f, "
+             "discarded after preparation %.2f (written again before the upload %.2f, evicted %.2f, released or reset "
+             "%.2f), not admitted %.2f, guest snapshot and check %.3f ms | buffers allocated "
              "%.2f, reused %.2f | GPU copies: presented-picture history %.2f MB, water scene %.2f MB, MSAA resolves %.2f "
-             "MB, texture moves %.2f MB | recorded upload data: geometry %.3f MB, textures %.3f MB, CPU pixels %.3f MB, "
-             "other %.3f MB | shader and pipeline builds %.3f (%.3f from a persistent cache), first use in a frame %.3f "
+             "MB, texture moves %.2f MB | recorded upload data: %s | shader and pipeline builds %.3f (%.3f from a persistent cache), first use in a frame %.3f "
              "(%.3f ms)",
              t[FM_T_TEX_PREP_GUEST], t[FM_T_TEX_PREP_WORKER], workers, t[FM_T_TEX_CONVERT], t[FM_T_TEX_MIPS],
              c[FM_TP_SUBMITTED], used, c[FM_TP_READY], c[FM_TP_WAITED], t[FM_T_TP_WAIT], c[FM_TP_RAN_HERE],
-             c[FM_TP_STALE], c[FM_TP_REJECTED], t[FM_T_TP_GUEST], c[FM_STAGING_ALLOCS], c[FM_STAGING_REUSES],
+             c[FM_TP_STALE], c[FM_TP_REJECTED], c[FM_TP_COMPLETED], c[FM_TP_CANCELLED],
+             c[FM_TP_SUPERSEDED] + c[FM_TP_EVICTED] + c[FM_TP_RELEASED], c[FM_TP_SUPERSEDED], c[FM_TP_EVICTED],
+             c[FM_TP_RELEASED], c[FM_TP_NOT_ADMITTED], t[FM_T_TP_GUEST], c[FM_STAGING_ALLOCS], c[FM_STAGING_REUSES],
              c[FM_COPY_HISTORY_BYTES] / mb, c[FM_COPY_WATER_BYTES] / mb, c[FM_COPY_RESOLVE_BYTES] / mb,
-             c[FM_COPY_TEXTURE_BYTES] / mb, c[FM_REC_GEOMETRY_BYTES] / mb, c[FM_REC_TEXTURE_BYTES] / mb,
-             c[FM_REC_COMPOSITE_BYTES] / mb, c[FM_REC_OTHER_BYTES] / mb, c[FM_SHADER_BUILDS], c[FM_SHADER_CACHE_HITS],
+             c[FM_COPY_TEXTURE_BYTES] / mb, recorded, c[FM_SHADER_BUILDS], c[FM_SHADER_CACHE_HITS],
              c[FM_FIRST_USE_BUILDS], t[FM_T_FIRST_USE_BUILD]);
     return 1;
 }

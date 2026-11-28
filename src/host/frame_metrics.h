@@ -45,6 +45,12 @@ typedef enum {
     FM_TP_RAN_HERE,         /* no worker had started it: the guest thread ran it at upload */
     FM_TP_STALE,            /* the texture changed after the job started: prepared again on the guest thread */
     FM_TP_REJECTED,         /* no job slot or memory budget: prepared on the guest thread */
+    FM_TP_COMPLETED,        /* jobs whose preparation ran, whatever became of the result */
+    FM_TP_CANCELLED,        /* jobs dropped before any worker started them */
+    FM_TP_SUPERSEDED,       /* prepared, then discarded: the game wrote the texture again before its upload */
+    FM_TP_EVICTED,          /* prepared, then discarded to make room before any upload asked for it */
+    FM_TP_RELEASED,         /* prepared, then discarded: texture released or made dynamic, device or level reset */
+    FM_TP_NOT_ADMITTED,     /* writes not prepared ahead: this texture's earlier results went unused */
     FM_STAGING_ALLOCS,      /* preparation buffers allocated */
     FM_STAGING_REUSES,      /* preparation buffers taken from the reuse list */
     FM_COPY_HISTORY_BYTES,  /* GPU copies of the presented picture kept for a later front-buffer read */
@@ -55,6 +61,7 @@ typedef enum {
     FM_REC_TEXTURE_BYTES,   /* texture texels given to recorded UpdateSubresource calls */
     FM_REC_COMPOSITE_BYTES, /* CPU-drawn pixels given to recorded uploads */
     FM_REC_OTHER_BYTES,     /* constant, UI, video and other uploads */
+    FM_REC_FRAMES,          /* frames recorded into command lists; none: the recorded bytes are not measured */
     FM_SHADER_BUILDS,       /* shaders compiled or pipelines created */
     FM_SHADER_CACHE_HITS,   /* of them, answered from a persistent cache */
     FM_FIRST_USE_BUILDS,    /* pipelines created at their first draw in a frame (a stall the prewarm missed) */
@@ -111,6 +118,8 @@ typedef struct {
      * slot instead) and minus the pacing wait. */
     double cpu_ms, cpu_max_ms, present_ms, present_max_ms;
     double producer_wait_ms, pacing_ms;
+    /* Vulkan: the guest thread blocked for a frame slot or a swap-chain image (VSync with FIFO); not CPU time. */
+    double swap_wait_ms;
     unsigned long long threaded_frames;
     unsigned queue_high_water;
     /* GPU execution: time the GPU spent on the frame's command buffers. GPU elapsed: the GPU timeline from the frame's
@@ -139,6 +148,8 @@ void fm_frame_rendered(void);
 void fm_note_producer_wait(double ms);
 /* The guest thread waited for the frame limit or the swap chain's latency object, before starting its next frame. */
 void fm_note_pacing(double ms);
+/* The guest thread waited for a frame slot's fence or a swap-chain image (Vulkan). */
+void fm_note_swap_wait(double ms);
 /* Frames from now on are executed by a render thread (1) or on the guest thread (0). */
 void fm_set_render_thread(int on);
 void fm_note_queue_depth(unsigned depth);

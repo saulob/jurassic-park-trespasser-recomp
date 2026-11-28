@@ -293,7 +293,14 @@ static void feed_frame_metrics(void) {
     fm_count(FM_TEXTURE_MISSES, grew(now.textures_created, prev.textures_created));
     fm_count(FM_READBACKS, grew(now.scene_readbacks, prev.scene_readbacks) + grew(now.last_frame_readbacks, prev.last_frame_readbacks));
     fm_count(FM_READBACK_BYTES, grew(now.scene_readback_pixels, prev.scene_readback_pixels) * 2u);
-    fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies));
+    fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies) +
+                            grew(now.water_scene_copies, prev.water_scene_copies) + grew(now.msaa_resolves, prev.msaa_resolves));
+    fm_count(FM_COPY_BYTES, grew(now.copy_bytes_history, prev.copy_bytes_history) +
+                                grew(now.copy_bytes_water, prev.copy_bytes_water) +
+                                grew(now.copy_bytes_resolve, prev.copy_bytes_resolve));
+    fm_count(FM_COPY_HISTORY_BYTES, grew(now.copy_bytes_history, prev.copy_bytes_history));
+    fm_count(FM_COPY_WATER_BYTES, grew(now.copy_bytes_water, prev.copy_bytes_water));
+    fm_count(FM_COPY_RESOLVE_BYTES, grew(now.copy_bytes_resolve, prev.copy_bytes_resolve));
     fm_count(FM_PIPELINE_HITS, grew(now.pipeline_cache_hits, prev.pipeline_cache_hits));
     fm_count(FM_PIPELINE_MISSES, grew(now.pipelines_created, prev.pipelines_created));
     fm_count(FM_SHADER_BUILDS, grew(now.pipelines_created, prev.pipelines_created));
@@ -303,6 +310,7 @@ static void feed_frame_metrics(void) {
     fm_time(FM_T_UPLOAD, grew_ms(now.cpu_upload_ms, prev.cpu_upload_ms));
     fm_time(FM_T_READBACK, grew_ms(now.cpu_readback_ms, prev.cpu_readback_ms));
     fm_time(FM_T_SYNC, grew_ms(now.cpu_sync_ms, prev.cpu_sync_ms));
+    fm_note_swap_wait(grew_ms(now.cpu_acquire_ms, prev.cpu_acquire_ms));
     if (now.gpu_samples > prev.gpu_samples) {
         double n = (double)(now.gpu_samples - prev.gpu_samples);
         fm_gpu_sample(grew_ms(now.gpu_total_ms, prev.gpu_total_ms) / n);
