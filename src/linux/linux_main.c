@@ -95,6 +95,9 @@ static const struct {
     { "--frame-queue", JPT_KEY_FRAME_QUEUE },
     { "--low-latency", JPT_KEY_LOW_LATENCY },
     { "--fps-limit", JPT_KEY_FPS_LIMIT },
+    { "--async-resources", JPT_KEY_ASYNC_RESOURCES },
+    { "--shader-cache", JPT_KEY_SHADER_CACHE },
+    { "--bindless-textures", JPT_KEY_BINDLESS_TEXTURES },
 };
 
 static void usage(void) {
@@ -117,7 +120,8 @@ static void usage(void) {
            "  --renderer NAME        select renderer: auto, vulkan, software (default: auto)\n"
            "  --graphics-card ID     select Vulkan GPU by label, stable vendor:device:uuid ID, or auto\n"
            "  --aspect-ratio, --msaa, --vsync, --display-mode, --monitor, --window-size, --presentation, --show-fps,\n"
-           "  --threaded-rendering, --frame-queue, --low-latency, --fps-limit,\n"
+           "  --threaded-rendering, --frame-queue, --low-latency, --fps-limit, --async-resources, --shader-cache,\n"
+           "  --bindless-textures,\n"
            "  --skip-intro, --video-subtitles, --ambient-occlusion VALUE   override that setting for this run\n"
            "  --build-info           print what this binary was built from (JSON), nothing else\n"
            "  --self-check           prove which features this binary holds (JSON); no window, no audio, no log, no guest code\n"

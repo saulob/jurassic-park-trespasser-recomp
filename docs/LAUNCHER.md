@@ -122,7 +122,7 @@ opening `https://github.com/sponsors/saulob` in the browser and nothing else), Q
 | Play | status card, Game version (with more than one installed), Game files (Import Disc Image, Import Existing Installation, Add the Disc's Folder for an incomplete one, Reinstall, progress and Cancel), Remove version, Show this launcher |
 | Custom Levels | Import ZIP / 7z / RAR, Import Folder, Link External Folder and their outcome (reason, Bug Report, Close), Installed levels (N) and their order (newest, oldest, name), listed off the UI thread behind `Loading custom levels...` (imports show their phase, percentage and Cancel in place of the import buttons), one row per level, the start level first: name, scene, where it comes from (Imported Archive, Imported Folder, External Folder and its path), status in its colour (Ready in green, Limited Compatibility in yellow, Invalid / Unsafe in red, Folder unavailable) and Compatibility details with each reason and its kind; Play when Ready, Play Anyway when Limited Compatibility or when a Ready level leads to such levels (Compatibility Warning: the reasons, Cancel by default, Play Anyway for that start alone; mouse, keyboard and controller), nothing that starts an Invalid / Unsafe level; Readme when it can be played; Bug Report, the compatibility report, when it is not Ready (this session's log, [CUSTOM_LEVELS](CUSTOM_LEVELS.md#compatibility-report-and-bug-report)), Readme (only with instructions; opens the original file in the system's application), Open Folder, Delete for an imported package; Rescan and Unlink for a linked one, Relocate Folder and Unlink when its folder is gone ([CUSTOM_LEVELS](CUSTOM_LEVELS.md#linked-folders)) |
 | Display | Display mode, Window size, Monitor, Aspect ratio, Presentation |
-| Graphics | Renderer, Graphics card, Render resolution, Field of view, Anti-aliasing, Ambient occlusion, Fog, Shadows, Water refraction, Enhanced sky, Maximum object detail, Texture filtering, VSync, Threaded rendering, Frame queue, Low latency mode, Frame rate limit |
+| Graphics | Renderer, Graphics card, Render resolution, Field of view, Anti-aliasing, Ambient occlusion, Fog, Shadows, Water refraction, Enhanced sky, Maximum object detail, Texture filtering, VSync, Threaded rendering, Frame queue, Low latency mode, Frame rate limit, Async resource preparation, Shader cache, Bindless textures |
 | Gameplay | Language, Enable Minimap, Enable Compass, Enable Waypoints, Skip Intro, Video subtitles, Frame rate in title, Frame counter, Render resolution in title; Trespasser CE: Dual stow, Active AI |
 | Controls | Gamepad (the controller connected now and its status, Controller glyphs, Look sensitivity X/Y, Invert look Y, Stick and Trigger deadzone); Gamepad controls (what every button does with the current bindings, in the shown glyph style); Gamepad bindings (one per action, Gamepad defaults); Keyboard & Mouse (Mouse sensitivity, Invert mouse, then every action with the keys the game loads from its `KeyMap`, including the mouse combinations for the hand); Port hotkeys (Quick Save and Quick Load, which can be changed, then the fixed ones; [CONTROLS](CONTROLS.md)) |
 | Cheats | Movement Speed, Jump Height, Invulnerability, Infinite Ammo, Freeze Dinosaurs, Super Health: what every session starts with ([Cheats](#cheats)) |
@@ -250,7 +250,7 @@ replaced in one step. Booleans are written `1`/`0` and read as `1`/`on`/`yes`/`t
 missing or invalid value is the default, in the launcher and the game alike. The command line overrides a setting
 for one run (`--renderer`, `--render-resolution`, `--aspect-ratio`, `--texture-filter`, `--msaa`, `--vsync`,
 `--display-mode`, `--monitor`, `--window-size`, `--presentation`, `--show-fps`, `--skip-intro`, `--threaded-rendering`,
-`--frame-queue`, `--low-latency`, `--fps-limit`).
+`--frame-queue`, `--low-latency`, `--fps-limit`, `--async-resources`, `--shader-cache`, `--bindless-textures`).
 
 | Key | Values | Default |
 |---|---|---|
@@ -280,6 +280,9 @@ for one run (`--renderer`, `--render-resolution`, `--aspect-ratio`, `--texture-f
 | `frame_queue` | 1, 2 | 1 |
 | `low_latency` | 1, 0 | 0 |
 | `fps_limit` | `unlimited`, `30`, `60`, `90`, `120`, `144`, `165`, `240`, `monitor` | `unlimited` |
+| `async_resources` | 1, 0 | 0 |
+| `shader_cache` | 1, 0 | 1 |
+| `bindless_textures` | 1, 0 | 0 |
 | `show_fps` | 1, 0 | 1 |
 | `show_frame_counter` | 1, 0 | 0 |
 | `show_resolution_title` | 1, 0 | 0 |
@@ -585,6 +588,22 @@ is not part of this work.
   presented and before the game samples input. Match monitor follows the refresh rate of the monitor showing the game.
   With VSync on, a limit at or above the refresh rate adds nothing. The game measures its own frame time, so the limit
   changes how often frames start, never the game's speed.
+- **Async resource preparation** (key `async_resources`, Off by default; experimental; greyed out with Software): up to
+  three worker threads (fewer on small CPUs, below the game's priority) convert a texture the game has finished writing,
+  classify its alpha and build its mipmaps while the game goes on; the upload uses that result only if the texture's
+  rows, size, format, palette and colour key are still exactly those it was made from, and otherwise prepares it on the
+  game thread as before. Direct3D 11 compiles its shaders side by side on them, and Vulkan creates the pipelines
+  remembered from earlier sessions on them. Nothing is ever drawn with a placeholder. docs\PERFORMANCE.md (Lot 3).
+- **Shader cache** (key `shader_cache`, On by default; the Software renderer's presentation uses it too): Direct3D 11
+  keeps its compiled shaders in `user_data\cache\d3d11_shaders.cache`; Vulkan keeps the driver's pipeline cache in
+  `user_data\cache\vulkan_pipeline.cache` and the list of pipelines it used in `vulkan_pipeline.cache.keys`. Each file
+  is checked against the graphics card, driver, shader set and port version, and a damaged, oversized (over 32 MB) or
+  foreign file is ignored and replaced. Off reads and writes none of them.
+- **Bindless textures** (key `bindless_textures`, Off by default; experimental; Vulkan only, greyed out with Direct3D 11
+  and Software): the world shaders read every texture from one update-after-bind descriptor set by a stable index, so
+  a batch no longer ends when it would need a 17th texture array. Used only when the device supports runtime descriptor
+  arrays, non-uniform sampled-image indexing, partially bound and update-after-bind descriptors; otherwise, and for a
+  texture when the set is full, the conventional per-batch descriptors draw as before. The log says which.
 - **Frame rate in title** and **Render resolution in title** (Gameplay, as in the other ports; keys `show_fps`, On by
   default, and `show_resolution_title`, Off by default): the title is always `Jurassic Park: Trespasser Recompiled | x86 |
   D3D11` (the renderer's name), then ` | 2560x1920` and ` | FPS: 60.0` when they are on and known, in that order, never

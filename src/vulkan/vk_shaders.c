@@ -27,6 +27,8 @@ int jpt_vk_shaders_create(jpt_vk_context_t* ctx, VkShaderModule out_modules[JPT_
     memset(out_modules, 0, sizeof(VkShaderModule) * JPT_VK_SH_COUNT);
     for (int i = 0; i < JPT_VK_SHADER_COUNT; i++) {
         VkShaderModuleCreateInfo ci;
+        /* The bindless modules use descriptor-indexing capabilities a device without them must not be given. */
+        if (i >= JPT_VK_SH_FIXED_BL_FRAG && i <= JPT_VK_SH_LIT_BL_FRAG && !ctx->bindless) continue;
         memset(&ci, 0, sizeof ci);
         ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         ci.codeSize = k_vk_spv_bundle[i].byte_size;

@@ -3,8 +3,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <time.h>
+#include <unistd.h>
+#endif
+
+#include "jpt_blob_cache.h"
 #include "jpt_config.h"
+#include "jpt_fs.h"
 #include "jpt_present_policy.h"
+#include "jpt_worker_pool.h"
 #include "vk_context.h"
 #include "vk_renderer.h"
 
@@ -1324,6 +1335,278 @@ static void run_threaded_fixture(void) {
     CHECK(!memcmp(pictures[0], pictures[1], sizeof pictures[0]), "the render thread draws the same pictures");
 }
 
+/* ---- bindless textures and the pipeline cache ---- */
+
+#define BL_W 160u
+#define BL_H 64u
+#define BL_TILES 40
+#define BL_STANDALONE 36
+
+typedef struct {
+    int active;
+    jpt_vk_renderer_stats_t st;
+    long validation_errors;
+} bl_run_t;
+
+/* 40 textures of 32 sizes (each size a texture array of its own: more than one batch's 16) and 4 standalone images. */
+static uint64_t bl_texture(jpt_vk_renderer_t* r, int i, int round) {
+    const uint32_t tw = (uint32_t)(2 + (i % 32) * 2 + round * 66), th = (uint32_t)(2 + ((i * 3) % 29) * 2);
+    const uint32_t pix = 0xFF000000u | (uint32_t)((40 + (i * 37 + round * 91) % 200) << 16) |
+                         (uint32_t)((40 + (i * 73 + round * 53) % 200) << 8) | (uint32_t)(40 + (i * 113 + round * 17) % 200);
+    uint32_t* bgra = (uint32_t*)malloc((size_t)tw * th * 4u);
+    jpt_render_tex_desc_t td;
+    uint64_t id;
+    if (!bgra) return 0;
+    for (size_t k = 0; k < (size_t)tw * th; k++) bgra[k] = pix;
+    memset(&td, 0, sizeof td);
+    td.width = tw;
+    td.height = th;
+    td.pitch = tw * 4u;
+    td.format = JPT_TEXFMT_BGRA8888_PREPARED;
+    td.standalone = i >= BL_STANDALONE;
+    id = jpt_vk_renderer_create_texture(r, &td, bgra);
+    free(bgra);
+    return id;
+}
+
+static void bl_frame(jpt_vk_renderer_t* r, const uint64_t* tex) {
+    CHECK(jpt_vk_renderer_begin_frame(r), "bindless fixture: begin_frame");
+    jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+    for (int i = 0; i < BL_TILES; i++) {
+        const float x0 = (float)((i % 10) * 16), y0 = (float)((i / 10) * 16);
+        jpt_render_vertex_t q[4] = {
+            make_v(x0, y0, 0.5f, 0xFFFFFFFFu, 0xFF000000u, 0, 0), make_v(x0 + 16, y0, 0.5f, 0xFFFFFFFFu, 0xFF000000u, 1, 0),
+            make_v(x0 + 16, y0 + 16, 0.5f, 0xFFFFFFFFu, 0xFF000000u, 1, 1), make_v(x0, y0 + 16, 0.5f, 0xFFFFFFFFu, 0xFF000000u, 0, 1),
+        };
+        jpt_render_state_t st = default_state();
+        st.has_texture = 1;
+        st.texture_id = tex[i];
+        CHECK(jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, q, 4, NULL, NULL, 0) == JPT_VK_DRAW_SUBMITTED,
+              "bindless fixture: tile %d drawn", i);
+    }
+    CHECK(jpt_vk_renderer_end_and_present(r), "bindless fixture: present");
+}
+
+/* Five frames; between the first and the second, every fourth texture is destroyed and made again at a new size, so the
+ * texture arrays it emptied and its standalone image give their descriptor indices back once those frames are done. */
+static void bl_render(int bindless, uint32_t limit, int threaded, uint8_t* out, bl_run_t* run) {
+    jpt_vk_renderer_desc_t desc;
+    char err[256] = { 0 };
+    uint64_t tex[BL_TILES];
+    uint32_t rw = 0, rh = 0;
+    jpt_vk_renderer_t* r;
+    memset(run, 0, sizeof *run);
+    memset(&desc, 0, sizeof desc);
+    desc.enable_validation = 1;
+    desc.log_fn = test_vk_log;
+    desc.bindless = bindless;
+    desc.bindless_limit = limit;
+    desc.cfg.guest_w = desc.cfg.internal_w = desc.cfg.window_w = BL_W;
+    desc.cfg.guest_h = desc.cfg.internal_h = desc.cfg.window_h = BL_H;
+    desc.cfg.msaa = 1;
+    desc.cfg.texture_filter = JPT_FILTER_ORIGINAL;
+    desc.cfg.vsync = 1;
+    r = jpt_vk_renderer_create(&desc, err, sizeof err);
+    CHECK(r != NULL, "bindless fixture: renderer (%s)", err);
+    if (!r) return;
+    if (threaded) CHECK(jpt_vk_renderer_set_threading(r, 1, NULL, NULL), "bindless fixture: render thread");
+    for (int i = 0; i < BL_TILES; i++) CHECK((tex[i] = bl_texture(r, i, 0)) != 0, "bindless fixture: texture %d", i);
+    bl_frame(r, tex);
+    for (int i = 0; i < BL_TILES; i += 4) {
+        jpt_vk_renderer_destroy_texture(r, tex[i]);
+        CHECK((tex[i] = bl_texture(r, i, 1)) != 0, "bindless fixture: texture %d again", i);
+    }
+    for (int f = 0; f < 4; f++) bl_frame(r, tex);
+    CHECK(jpt_vk_renderer_readback_rgba(r, out, &rw, &rh, BL_W * BL_H * 4u) && rw == BL_W && rh == BL_H,
+          "bindless fixture: readback");
+    run->active = jpt_vk_renderer_bindless(r);
+    jpt_vk_renderer_get_stats(r, &run->st);
+    run->validation_errors = jpt_vk_renderer_validation_enabled(r) ? jpt_vk_renderer_validation_errors(r) : 0;
+    for (int i = 0; i < BL_TILES; i++) jpt_vk_renderer_destroy_texture(r, tex[i]);
+    jpt_vk_renderer_destroy(r);
+}
+
+static void run_bindless_fixture(void) {
+    static uint8_t conventional[BL_W * BL_H * 4], bindless[BL_W * BL_H * 4], capped[BL_W * BL_H * 4],
+        threaded[BL_W * BL_H * 4];
+    bl_run_t a, b, c, d;
+    bl_render(0, 0, 0, conventional, &a);
+    CHECK(!a.active && a.st.bindless_draws == 0 && a.st.batch_flushes_texture_full >= 1,
+          "conventional descriptors: 16 arrays end a batch (%llu)", (unsigned long long)a.st.batch_flushes_texture_full);
+    bl_render(1, 0, 0, bindless, &b);
+    if (!b.active) {
+        printf("vulkan_render_tests: bindless textures not available on this device; the conventional path drew\n");
+        CHECK(!memcmp(conventional, bindless, sizeof bindless), "without descriptor indexing the setting changes nothing");
+        return;
+    }
+    CHECK(!memcmp(conventional, bindless, sizeof bindless), "bindless: the same pixels as conventional descriptors");
+    CHECK(b.st.bindless_draws == (uint64_t)BL_TILES * 5u && b.st.bindless_fallback_draws == 0,
+          "bindless: every draw read the bindless set (%llu)", (unsigned long long)b.st.bindless_draws);
+    CHECK(b.st.batch_flushes_texture_full == 0, "bindless: no batch ends for want of texture slots (%llu)",
+          (unsigned long long)b.st.batch_flushes_texture_full);
+    CHECK(b.st.bindless_retired >= 8, "bindless: the destroyed textures' indices retired after their frames (%llu)",
+          (unsigned long long)b.st.bindless_retired);
+    CHECK(b.validation_errors == 0, "bindless: no validation errors (%ld)", b.validation_errors);
+
+    bl_render(1, 8, 0, capped, &c);
+    CHECK(c.active && c.st.bindless_fallback_draws > 0 && c.st.bindless_slots_peak <= 8,
+          "bindless: a full set falls back to conventional descriptors (%llu draws, peak %llu)",
+          (unsigned long long)c.st.bindless_fallback_draws, (unsigned long long)c.st.bindless_slots_peak);
+    CHECK(!memcmp(conventional, capped, sizeof capped), "bindless with a full set: the same pixels");
+    CHECK(c.validation_errors == 0, "bindless with a full set: no validation errors (%ld)", c.validation_errors);
+
+    bl_render(1, 0, 1, threaded, &d);
+    CHECK(d.active && !memcmp(conventional, threaded, sizeof threaded) && d.validation_errors == 0,
+          "bindless with the render thread: the same pixels, no validation errors (%ld)", d.validation_errors);
+}
+
+static volatile long s_gate;
+
+static void gate_job(void* ctx) {
+    (void)ctx;
+#ifdef _WIN32
+    while (!InterlockedCompareExchange(&s_gate, 0, 0)) Sleep(1);
+#else
+    while (!__atomic_load_n(&s_gate, __ATOMIC_SEQ_CST)) {
+        struct timespec ts = { 0, 1000000L };
+        nanosleep(&ts, NULL);
+    }
+#endif
+}
+
+static void open_gate(void) {
+#ifdef _WIN32
+    InterlockedExchange(&s_gate, 1);
+#else
+    __atomic_store_n(&s_gate, 1, __ATOMIC_SEQ_CST);
+#endif
+}
+
+/* Opaque, blended and alpha-tested quads: three world pipelines. */
+static void pc_render(const char* cache, jpt_worker_pool_t* workers, uint8_t* out, int* status, size_t* bytes,
+                      jpt_vk_renderer_stats_t* st) {
+    jpt_vk_renderer_desc_t desc;
+    char err[256] = { 0 };
+    uint32_t rw = 0, rh = 0;
+    jpt_vk_renderer_t* r;
+    memset(&desc, 0, sizeof desc);
+    desc.enable_validation = 1;
+    desc.log_fn = test_vk_log;
+    desc.cache_path = cache;
+    desc.workers = workers;
+    desc.cfg.guest_w = desc.cfg.internal_w = desc.cfg.window_w = 64;
+    desc.cfg.guest_h = desc.cfg.internal_h = desc.cfg.window_h = 64;
+    desc.cfg.msaa = 1;
+    desc.cfg.texture_filter = JPT_FILTER_ORIGINAL;
+    desc.cfg.vsync = 1;
+    r = jpt_vk_renderer_create(&desc, err, sizeof err);
+    CHECK(r != NULL, "pipeline cache fixture: renderer (%s)", err);
+    if (!r) return;
+    jpt_vk_renderer_pipeline_cache_state(r, status, bytes);
+    CHECK(jpt_vk_renderer_begin_frame(r), "pipeline cache fixture: begin_frame");
+    jpt_vk_renderer_clear(r, 1, 0xFF203040u, 1, 0.0f, 1, 0);
+    for (int k = 0; k < 3; k++) {
+        jpt_render_vertex_t q[4];
+        jpt_render_state_t s = default_state();
+        set_quad(q, (float)(k * 16), 8, (float)(k * 16 + 32), 56, 0.5f, k == 1 ? 0x80FF8000u : 0xFF10C0F0u);
+        if (k == 1) {
+            s.alpha_blend = 1;
+            s.src_blend = 5; /* D3DBLEND_SRCALPHA */
+            s.dst_blend = 6; /* D3DBLEND_INVSRCALPHA */
+        }
+        if (k == 2) {
+            s.alpha_test = 1;
+            s.alpha_func = 7;
+            s.alpha_ref = 0x40;
+            s.z_func = 8;
+        }
+        CHECK(jpt_vk_renderer_draw(r, &s, JPT_PRIM_TRIANGLEFAN, q, 4, NULL, NULL, 0) == JPT_VK_DRAW_SUBMITTED,
+              "pipeline cache fixture: draw %d", k);
+    }
+    CHECK(jpt_vk_renderer_end_and_present(r), "pipeline cache fixture: present");
+    CHECK(jpt_vk_renderer_readback_rgba(r, out, &rw, &rh, 64u * 64u * 4u) && rw == 64, "pipeline cache fixture: readback");
+    jpt_vk_renderer_get_stats(r, st);
+    CHECK(!jpt_vk_renderer_validation_enabled(r) || jpt_vk_renderer_validation_errors(r) == 0,
+          "pipeline cache fixture: no validation errors (%ld)", jpt_vk_renderer_validation_errors(r));
+    jpt_vk_renderer_destroy(r);
+}
+
+static void run_pipeline_cache_fixture(void) {
+    static uint8_t cold[64 * 64 * 4], warm[64 * 64 * 4], damaged[64 * 64 * 4], off[64 * 64 * 4];
+    char dir[600], cache[700], keys[720], partial[720];
+    const char* base;
+    jpt_vk_renderer_stats_t st;
+    jpt_wp_config_t one = { 1, 0 };
+    jpt_worker_pool_t* pool;
+    jpt_wp_job_t* gate;
+    int status = -1;
+    size_t bytes = 0;
+    FILE* fp;
+#ifdef _WIN32
+    char tmp[MAX_PATH];
+    DWORD n = GetTempPathA(sizeof tmp, tmp);
+    if (!n || n >= sizeof tmp) return;
+    base = tmp;
+    snprintf(dir, sizeof dir, "%sjpt_vk_pipeline_cache_%lu", base, (unsigned long)GetCurrentProcessId());
+    snprintf(cache, sizeof cache, "%s\\vulkan_pipeline.cache", dir);
+#else
+    base = getenv("TMPDIR");
+    if (!base || !base[0]) base = "/tmp";
+    snprintf(dir, sizeof dir, "%s/jpt_vk_pipeline_cache_%ld", base, (long)getpid());
+    snprintf(cache, sizeof cache, "%s/vulkan_pipeline.cache", dir);
+#endif
+    snprintf(keys, sizeof keys, "%s.keys", cache);
+    snprintf(partial, sizeof partial, "%s.tmp", cache);
+    if (!strstr(dir, "jpt_vk_pipeline_cache_") || !jpt_fs_mkdir(dir)) {
+        CHECK(0, "pipeline cache fixture folder %s", dir);
+        return;
+    }
+
+    pc_render(cache, NULL, cold, &status, &bytes, &st);
+    CHECK(status == JPT_BLOB_CACHE_MISSING && bytes == 0, "a first session starts with a cold pipeline cache");
+    CHECK(jpt_fs_exists(cache) && jpt_fs_exists(keys) && !jpt_fs_exists(partial),
+          "the pipeline cache and its key list are saved whole at shutdown");
+
+    pool = jpt_wp_create(&one);
+    CHECK(pool != NULL, "a worker for the prewarm");
+    s_gate = 0;
+    gate = pool ? jpt_wp_submit(pool, 0, gate_job, NULL) : NULL;
+    pc_render(cache, pool, warm, &status, &bytes, &st);
+    CHECK(status == JPT_BLOB_CACHE_OK && bytes > 0, "the next session loads it warm (%zu bytes)", bytes);
+    CHECK(st.pipelines_prewarmed >= 3 && st.pipelines_first_use == 0,
+          "pipelines still queued for the busy worker were built when first drawn, none created anew (%llu, %llu)",
+          (unsigned long long)st.pipelines_prewarmed, (unsigned long long)st.pipelines_first_use);
+    CHECK(!memcmp(cold, warm, sizeof warm), "the prewarmed pipelines draw the same pixels");
+    open_gate();
+    if (gate) {
+        jpt_wp_wait(pool, gate);
+        jpt_wp_release(pool, gate);
+    }
+    jpt_wp_destroy(pool);
+
+    fp = fopen(cache, "r+b");
+    if (fp) {
+        int byte;
+        fseek(fp, 40, SEEK_SET);
+        byte = fgetc(fp);
+        fseek(fp, 40, SEEK_SET);
+        fputc(0x5A ^ byte, fp);
+        fclose(fp);
+    }
+    pc_render(cache, NULL, damaged, &status, &bytes, &st);
+    CHECK(status == JPT_BLOB_CACHE_DAMAGED && bytes == 0 && !memcmp(cold, damaged, sizeof damaged),
+          "a damaged pipeline cache is rejected; the pipelines are built again, the same pixels (status %d)", status);
+
+    jpt_fs_remove(cache);
+    jpt_fs_remove(keys);
+    pc_render(NULL, NULL, off, &status, &bytes, &st);
+    CHECK(!jpt_fs_exists(cache) && !jpt_fs_exists(keys) && !memcmp(cold, off, sizeof off),
+          "with the shader cache off nothing is read or written");
+
+    jpt_fs_remove(partial);
+    CHECK(jpt_fs_remove_dir(dir), "the pipeline cache fixture leaves its folder empty");
+}
+
 int main(void) {
     jpt_vk_probe_result_t probe;
     int avail = jpt_vk_probe_headless("", &probe);
@@ -1349,6 +1632,8 @@ int main(void) {
     run_ui_additive_fixture();
     run_overlay_batch_fixture();
     run_threaded_fixture();
+    run_bindless_fixture();
+    run_pipeline_cache_fixture();
     if (g_failures) {
         fprintf(stderr, "vulkan_render_tests: %d failure(s)\n", g_failures);
         return 1;

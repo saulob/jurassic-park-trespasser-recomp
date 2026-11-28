@@ -25,6 +25,9 @@ typedef struct {
     int threaded;          /* the Threaded rendering setting */
     unsigned frame_queue;  /* jpt_frame_queue_depth: frames recorded ahead of the render thread */
     int low_latency;
+    int shader_cache;      /* keep compiled shaders and pipelines under cache_dir */
+    int bindless;          /* Vulkan: descriptor indexing for world textures */
+    const char* cache_dir; /* the user data cache folder */
 } jpt_win_renderer_cfg_t;
 
 typedef struct {

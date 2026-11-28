@@ -90,7 +90,7 @@ add_library(jpt_common_linux STATIC
   src/common/jpt_video_subtitles.c src/common/jpt_user_data.c src/common/jpt_port.c src/common/jpt_gpu.c src/common/jpt_monitors_sdl.c src/common/jpt_app_identity.c ${JPT_APP_ICON_C} src/common/jpt_fs_posix.c src/common/jpt_vpath.c
   src/common/jpt_custom_level.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c
   src/common/jpt_reg_store.c src/common/jpt_sync.c src/common/jpt_renderer.c src/common/jpt_present_policy.c
-  src/common/jpt_render_queue.c src/common/jpt_frame_pacer.c)
+  src/common/jpt_render_queue.c src/common/jpt_worker_pool.c src/common/jpt_blob_cache.c src/common/jpt_frame_pacer.c)
 target_include_directories(jpt_common_linux PUBLIC src/common)
 target_compile_options(jpt_common_linux PRIVATE ${JPT_LINUX_WARNINGS} ${JPT_LINUX_COMPAT})
 target_link_libraries(jpt_common_linux PUBLIC SDL3::SDL3-static m)
@@ -141,7 +141,7 @@ set(JPT_GUEST_FEATURE_SOURCES
   src/host/patch117.c src/host/patch117_objects.c src/host/patch117_physics.c src/host/patch117_player.c
   src/host/patch117_rules.c src/host/patch117_policy.c src/host/physics_fixes.c src/host/physics_watch.c
   src/host/physics_watch_policy.c src/host/terrain_quality.c src/host/engine_heaps.c src/host/level_abort.c src/host/missing_textures.c src/host/widescreen.c src/host/fov_policy.c
-  src/host/perf_sections.c src/host/frame_metrics.c src/host/frame_pacing.c src/host/override_registry.c src/host/cheats.c src/host/cheats_policy.c src/host/skip_intro.c
+  src/host/perf_sections.c src/host/frame_metrics.c src/host/frame_pacing.c src/host/texture_prep.c src/host/resource_workers.c src/host/override_registry.c src/host/cheats.c src/host/cheats_policy.c src/host/skip_intro.c
   src/host/debug_menu.c src/host/debug_menu_policy.c src/host/objectives.c src/host/custom_level_guide.c
   src/host/objective_policy.c src/host/overlay.c src/host/overlay_policy.c
   src/host/overlay_text.c src/host/guest_ui_actions.c src/host/water_kernels.c
@@ -254,6 +254,9 @@ jpt_linux_test(hotkey_tests SOURCES tests/hotkey_tests.c src/host/host_policy.c 
 jpt_linux_test(frame_metrics_tests SOURCES tests/frame_metrics_tests.c src/host/frame_metrics.c src/host/perf_sections.c INCLUDES src/host)
 jpt_linux_test(render_queue_tests SOURCES tests/render_queue_tests.c src/host/frame_metrics.c src/host/perf_sections.c
   src/host/frame_pacing.c src/common/jpt_render_queue.c src/common/jpt_frame_pacer.c LIBS pthread INCLUDES src/host src/common)
+jpt_linux_test(resource_tests SOURCES tests/resource_tests.c src/host/texture_prep.c src/host/resource_workers.c
+  src/host/frame_metrics.c src/host/perf_sections.c src/host/ddraw/d3d_translate.c src/common/jpt_worker_pool.c
+  src/common/jpt_blob_cache.c src/common/jpt_render_queue.c src/common/jpt_fs_posix.c LIBS pthread m INCLUDES src/host src/common)
 jpt_linux_test(active_ai_tests SOURCES tests/active_ai_tests.c src/host/active_ai_policy.c LIBS jpt_profile_linux INCLUDES src/host tests)
 
 jpt_linux_test(profile_dispatch_tests SOURCES tests/profile_dispatch_tests.c LIBS jpt_profile_linux INCLUDES tests)

@@ -17,6 +17,8 @@
 #include "renderer_backend.h"
 #include "target_sync.h"
 #include "texture_gpu_policy.h"
+#include "texture_prep.h"
+#include "resource_workers.h"
 #include "text_layer.h"
 #include "vk_context.h"
 #include "vk_policy.h"
@@ -140,6 +142,7 @@ static struct {
     int active;
     char gpu_request[128];
     char cache_path[512];
+    int bindless;
     unsigned box_w, box_h;
     int filter_d3dr;
     int filter_cfg;
@@ -546,6 +549,8 @@ static int ensure_vk_renderer(HWND game_window, uint32_t legacy_w, uint32_t lega
         desc.native_hwnd = (void*)surf;
         desc.gpu_request = V.gpu_request;
         desc.cache_path = V.cache_path[0] ? V.cache_path : NULL;
+        desc.workers = rw_pool();
+        desc.bindless = V.bindless;
         desc.enable_validation = 0;
         desc.collect_timings = V.stats_on || fm_detail();
         desc.log_fn = vk_win_log_cb;
@@ -728,9 +733,33 @@ static void log_texture_unavailable(const dd_surface_t* s, int fmt, const char* 
              (unsigned long)s->caps, s->bits ? "system memory" : "no pixel memory", reason);
 }
 
-/* One texture, converted exactly as the Direct3D 11 backend does (the same d3dt row converters), then uploaded. */
+static void prep_params(const dd_surface_t* s, int fmt, unsigned levels, const uint32_t* palette, uint32_t palette_sum,
+                        tp_params_t* p) {
+    p->width = s->width;
+    p->height = s->height;
+    p->levels = levels;
+    p->pitch = (size_t)s->pitch;
+    p->format = fmt;
+    p->keyed = s->has_src_key;
+    p->key_low = s->has_src_key ? s->src_key.dwColorSpaceLowValue : 0;
+    p->key_high = s->has_src_key ? s->src_key.dwColorSpaceHighValue : 0;
+    p->palette_sum = palette_sum;
+    if (fmt == D3DT_FMT_PAL8) memcpy(p->palette, palette, sizeof p->palette);
+}
+
+static uint64_t send_texture(vk_win_tex_t* e, const jpt_render_tex_desc_t* desc, const void* texels,
+                             const jpt_render_rect_t* rect) {
+    if (!e->vk_tex_id || !jpt_vk_renderer_texture_alive(V.vk, e->vk_tex_id)) {
+        e->vk_tex_id = jpt_vk_renderer_create_texture(V.vk, desc, texels);
+        return e->vk_tex_id != 0;
+    }
+    return (uint64_t)jpt_vk_renderer_update_texture(V.vk, e->vk_tex_id, desc, texels, rect);
+}
+
+/* One texture, converted exactly as the Direct3D 11 backend does (the same d3dt row converters), then uploaded. A
+ * whole mipmapped texture uses the resource workers' preparation when it was made from these exact rows. */
 static int upload_surface_pixels(dd_surface_t* s, int fmt, const jpt_render_rect_t* rect, uint32_t* palette,
-                                 vk_win_tex_t* e) {
+                                 uint32_t palette_sum, vk_win_tex_t* e) {
     static uint32_t* rows;
     static size_t rows_cap;
     jpt_render_tex_desc_t desc;
@@ -740,12 +769,39 @@ static int upload_surface_pixels(dd_surface_t* s, int fmt, const jpt_render_rect
     uint32_t w = rect ? rect->w : s->width, h = rect ? rect->h : s->height;
 
     size_t chain_cap = e->levels > 1 ? d3dt_mip_chain_texels(s->width, s->height, e->levels) : texels;
+    int64_t start;
     if (e->levels > 1) {
         x0 = y0 = 0;
         w = s->width;
         h = s->height;
         rect = NULL;
     }
+    memset(&desc, 0, sizeof desc);
+    desc.width = s->width;
+    desc.height = s->height;
+    desc.pitch = s->width * 4u;
+    desc.format = JPT_TEXFMT_BGRA8888_PREPARED;
+    desc.has_alpha = d3dt_format_has_alpha(fmt);
+    desc.mip_levels = e->levels > 1 ? e->levels : 0;
+    desc.has_colorkey = s->has_src_key ? 1 : 0;
+    desc.colorkey_lo = s->src_key.dwColorSpaceLowValue;
+    desc.colorkey_hi = s->src_key.dwColorSpaceHighValue;
+    if (tp_active()) {
+        tp_result_t prepared;
+        tp_params_t p;
+        if (e->levels > 1) {
+            int ok;
+            prep_params(s, fmt, e->levels, palette, palette_sum, &p);
+            if (tp_take(s, &p, s->bits, &prepared)) {
+                ok = send_texture(e, &desc, prepared.chain, NULL) != 0;
+                tp_finish(s);
+                return ok;
+            }
+        } else {
+            tp_forget(s);
+        }
+    }
+    start = jpt_rq_now_ns();
     if (chain_cap > rows_cap) {
         uint32_t* grown = (uint32_t*)realloc(rows, chain_cap * 4u);
         if (!grown) return 0;
@@ -762,23 +818,32 @@ static int upload_surface_pixels(dd_surface_t* s, int fmt, const jpt_render_rect
             d3dt_convert_row(fmt, in, out, w, s->has_src_key, s->src_key.dwColorSpaceLowValue,
                              s->src_key.dwColorSpaceHighValue);
     }
-    memset(&desc, 0, sizeof desc);
-    desc.width = s->width;
-    desc.height = s->height;
-    desc.pitch = s->width * 4u;
-    desc.format = JPT_TEXFMT_BGRA8888_PREPARED;
-    desc.has_alpha = d3dt_format_has_alpha(fmt);
-    desc.mip_levels = e->levels > 1 ? e->levels : 0;
-    if (e->levels > 1) d3dt_build_mips(rows, s->width, s->height, e->levels, d3dt_alpha_kind(rows, texels));
-    desc.has_colorkey = s->has_src_key ? 1 : 0;
-    desc.colorkey_lo = s->src_key.dwColorSpaceLowValue;
-    desc.colorkey_hi = s->src_key.dwColorSpaceHighValue;
-
-    if (!e->vk_tex_id || !jpt_vk_renderer_texture_alive(V.vk, e->vk_tex_id)) {
-        e->vk_tex_id = jpt_vk_renderer_create_texture(V.vk, &desc, rows);
-        return e->vk_tex_id != 0;
+    if (e->levels > 1) {
+        int64_t mark = jpt_rq_now_ns();
+        fm_time(FM_T_TEX_CONVERT, (double)(mark - start) / 1e6);
+        d3dt_build_mips(rows, s->width, s->height, e->levels, d3dt_alpha_kind(rows, texels));
+        fm_time(FM_T_TEX_MIPS, (double)(jpt_rq_now_ns() - mark) / 1e6);
+        fm_time(FM_T_TEX_PREP_GUEST, (double)(jpt_rq_now_ns() - start) / 1e6);
     }
-    return jpt_vk_renderer_update_texture(V.vk, e->vk_tex_id, &desc, rows, rect);
+    return send_texture(e, &desc, rows, rect) != 0;
+}
+
+/* The game finished writing a texture its next upload sends whole with mipmaps: the workers prepare it meanwhile. */
+static void prepare_written_texture(dd_surface_t* s) {
+    const vk_win_tex_t* e = (const vk_win_tex_t*)s->gpu_texture;
+    uint32_t palette[256], palette_sum = 0;
+    unsigned levels;
+    tp_params_t p;
+    int fmt;
+    if (!tp_active() || !V.vk || !s->bits || s->override_id) return;
+    if ((fmt = pixelformat_to_d3dt(&s->format)) == D3DT_FMT_UNKNOWN) return;
+    if (e && e->dynamic) return;
+    if (e && e->vk_tex_id) levels = e->levels;
+    else levels = d3dt_filter_uses_mips(V.filter_d3dr) ? d3dt_mip_count(s->width, s->height) : 1;
+    if (levels < 2) return;
+    if (fmt == D3DT_FMT_PAL8) palette_sum = palette_bgra_sum(s, palette);
+    prep_params(s, fmt, levels, palette, palette_sum, &p);
+    tp_submit(s, &p, s->bits);
 }
 
 #define OVERRIDE_POOL_SIDE 256u
@@ -930,7 +995,7 @@ static uint64_t ensure_surface_vk_texture_untimed(dd_surface_t* s, const char** 
         }
     }
 
-    if (!upload_surface_pixels(s, fmt, pdr, palette, e)) {
+    if (!upload_surface_pixels(s, fmt, pdr, palette, palette_sum, e)) {
         *why = jpt_vk_texture_error_name(jpt_vk_renderer_texture_error(V.vk));
         log_texture_unavailable(s, fmt, *why);
         e->dirty = 1;
@@ -1394,6 +1459,7 @@ static void vk_win_configure(const jpt_win_renderer_cfg_t* cfg) {
     V.low_latency = cfg->low_latency != 0;
     if (cfg->gpu_request && cfg->gpu_request[0]) snprintf(V.gpu_request, sizeof V.gpu_request, "%s", cfg->gpu_request);
     if (cfg->cache_path && cfg->cache_path[0]) snprintf(V.cache_path, sizeof V.cache_path, "%s", cfg->cache_path);
+    V.bindless = cfg->bindless;
     {
         const char* stats = getenv("JPT_VULKAN_STATS");
         const char* cpu_overlay = getenv("JPT_VULKAN_CPU_OVERLAY");
@@ -1529,6 +1595,9 @@ static void feed_frame_metrics(void) {
     fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies));
     fm_count(FM_PIPELINE_HITS, grew(now.pipeline_cache_hits, prev.pipeline_cache_hits));
     fm_count(FM_PIPELINE_MISSES, grew(now.pipelines_created, prev.pipelines_created));
+    fm_count(FM_SHADER_BUILDS, grew(now.pipelines_created, prev.pipelines_created));
+    fm_count(FM_FIRST_USE_BUILDS, grew(now.pipelines_first_use, prev.pipelines_first_use));
+    fm_time(FM_T_FIRST_USE_BUILD, grew_ms(now.first_use_ms, prev.first_use_ms));
     fm_time(FM_T_SUBMIT, grew_ms(now.cpu_draw_ms, prev.cpu_draw_ms) + grew_ms(now.cpu_submit_ms, prev.cpu_submit_ms));
     fm_time(FM_T_UPLOAD, grew_ms(now.cpu_upload_ms, prev.cpu_upload_ms));
     fm_time(FM_T_READBACK, grew_ms(now.cpu_readback_ms, prev.cpu_readback_ms));
@@ -1664,6 +1733,15 @@ static void vk_win_summary(void) {
              (unsigned long long)st.descriptor_updates, (unsigned long long)st.batch_flushes_texture_full,
              (unsigned long long)st.scene_passes, (unsigned long long)st.one_shot_submits, V.readbacks);
     log_evidence_summary(&st);
+    host_log("vulkan", "pipelines: %llu taken from the list of earlier sessions, %llu created at their first draw inside "
+             "a frame (%.1f ms)", (unsigned long long)st.pipelines_prewarmed, (unsigned long long)st.pipelines_first_use,
+             st.first_use_ms);
+    host_log("vulkan", "bindless textures: %s; %llu draws through the bindless set, %llu fell back to per-batch "
+             "descriptors (set full), %llu indices in use at most, %llu retired after their frames",
+             !V.bindless ? "off" : st.bindless_draws ? "on" : "requested, not used (see the device line)",
+             (unsigned long long)st.bindless_draws,
+             (unsigned long long)st.bindless_fallback_draws, (unsigned long long)st.bindless_slots_peak,
+             (unsigned long long)st.bindless_retired);
     host_log("vulkan", "mipmaps: %llu textures with generated chains, %llu of them became dynamic (level 0 only)",
              V.mipped_textures, V.dynamic_textures);
     host_log("vulkan", "CPU polygons: %llu runs (%llu captured), %llu added, %llu reading, %llu refused by caller, %llu "
@@ -2003,6 +2081,7 @@ static void log_stats_window(void) {
 
 static void vk_win_device_lost(void) {
     drop_deferred(NULL);
+    tp_forget_all();
     release_vk_instance();
 }
 
@@ -3078,6 +3157,7 @@ static void vk_win_surface_cpu_written_untimed(dd_surface_t* s, const RECT* r) {
             add.bottom = r->bottom;
         }
         d3dt_rect_union(&s->texture_dirty, &add);
+        prepare_written_texture(s);
     }
 }
 
@@ -3118,6 +3198,7 @@ static int vk_win_surface_fill_untimed(dd_surface_t* s, const RECT* r, DWORD col
 
 static void vk_win_surface_freed(dd_surface_t* s) {
     if (!s) return;
+    tp_forget(s);
     if (s->target) drop_deferred((vk_win_target_t*)s->target);
     fx_water_surface_freed(s, (uintptr_t)s->bits, s->bits ? (uintptr_t)s->bits + (uintptr_t)s->pitch * s->height : 0);
     if (s->gpu_texture) {

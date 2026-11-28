@@ -14,6 +14,8 @@
 #include "frame_pacing.h"
 #include "render_queue_metrics.h"
 #include "perf_sections.h"
+#include "resource_workers.h"
+#include "texture_prep.h"
 #include "vk_context.h"
 #include "vk_renderer.h"
 
@@ -107,7 +109,7 @@ void lx_vk_configure(const jpt_config_t* cfg, const char* cache_dir) {
     req = rsel.requested;
     gpu_req = g_vk.cfg.graphics_card;
 
-    if (cache_dir && cache_dir[0])
+    if (cache_dir && cache_dir[0] && g_vk.cfg.shader_cache)
         snprintf(g_vk.cache_path, sizeof g_vk.cache_path, "%s/vulkan_pipeline.cache", cache_dir);
     else
         g_vk.cache_path[0] = 0;
@@ -118,6 +120,15 @@ void lx_vk_configure(const jpt_config_t* cfg, const char* cache_dir) {
     g_vk.active = (g_vk.decision.chosen == JPT_RENDERER_VULKAN) ? 1 : 0;
     g_vk.configured = 1;
     lx_d3d_set_gpu(g_vk.active ? &k_gpu_ops : NULL);
+    if (g_vk.active && g_vk.cfg.async_resources && !rw_pool()) {
+        if (rw_start(0))
+            lx_log("renderer", "async resource preparation: %u worker threads (%u logical processors)", rw_threads(),
+                   jpt_wp_logical_processors());
+        else
+            lx_log("renderer", "async resource preparation: no worker thread could start; textures are prepared on the "
+                   "game thread");
+        fm_set_resource_workers(rw_threads());
+    }
 
     lx_log("renderer", "requested=%s chosen=%s%s (%s)", jpt_renderer_key(g_vk.decision.requested),
            jpt_renderer_key(g_vk.decision.chosen), g_vk.decision.fallback ? " [fallback]" : "", g_vk.decision.reason);
@@ -165,6 +176,8 @@ int lx_vk_attach_window(struct SDL_Window* window, uint32_t width, uint32_t heig
     g_vk.window = window;
     desc.gpu_request = g_vk.cfg.graphics_card;
     desc.cache_path = g_vk.cache_path[0] ? g_vk.cache_path : NULL;
+    desc.workers = rw_pool();
+    desc.bindless = g_vk.cfg.bindless_textures;
     desc.log_fn = vk_log_bridge;
 
     jpt_size_t box = render_box(width, height);
@@ -283,6 +296,9 @@ static void feed_frame_metrics(void) {
     fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies));
     fm_count(FM_PIPELINE_HITS, grew(now.pipeline_cache_hits, prev.pipeline_cache_hits));
     fm_count(FM_PIPELINE_MISSES, grew(now.pipelines_created, prev.pipelines_created));
+    fm_count(FM_SHADER_BUILDS, grew(now.pipelines_created, prev.pipelines_created));
+    fm_count(FM_FIRST_USE_BUILDS, grew(now.pipelines_first_use, prev.pipelines_first_use));
+    fm_time(FM_T_FIRST_USE_BUILD, grew_ms(now.first_use_ms, prev.first_use_ms));
     fm_time(FM_T_SUBMIT, grew_ms(now.cpu_draw_ms, prev.cpu_draw_ms) + grew_ms(now.cpu_submit_ms, prev.cpu_submit_ms));
     fm_time(FM_T_UPLOAD, grew_ms(now.cpu_upload_ms, prev.cpu_upload_ms));
     fm_time(FM_T_READBACK, grew_ms(now.cpu_readback_ms, prev.cpu_readback_ms));
@@ -358,7 +374,18 @@ void lx_vk_present_scene(const lx_scene_frame_t* frame) {
 }
 
 void lx_vk_shutdown(void) {
+    tp_forget_all();
     if (g_vk.renderer) {
+        jpt_vk_renderer_stats_t st;
+        jpt_vk_renderer_get_stats(g_vk.renderer, &st);
+        lx_log("vulkan", "pipelines: %llu created, %llu taken from the list of earlier sessions, %llu created at their "
+               "first draw inside a frame (%.1f ms)", (unsigned long long)st.pipelines_created,
+               (unsigned long long)st.pipelines_prewarmed, (unsigned long long)st.pipelines_first_use, st.first_use_ms);
+        lx_log("vulkan", "bindless textures: %s; %llu draws through the bindless set, %llu fell back to per-batch "
+               "descriptors (set full), %llu indices in use at most, %llu retired after their frames",
+               jpt_vk_renderer_bindless(g_vk.renderer) ? "on" : "off", (unsigned long long)st.bindless_draws,
+               (unsigned long long)st.bindless_fallback_draws, (unsigned long long)st.bindless_slots_peak,
+               (unsigned long long)st.bindless_retired);
         jpt_vk_renderer_destroy(g_vk.renderer);
         g_vk.renderer = NULL;
     }

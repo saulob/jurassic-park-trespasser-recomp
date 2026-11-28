@@ -1,4 +1,7 @@
 #version 450
+#ifdef JPT_BINDLESS
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
 
 layout(push_constant) uniform Push {
     vec4 target;
@@ -29,6 +32,17 @@ const uint F_KEY_TEST = 4u;
 const uint F_ALPHA_TEST = 8u;
 const uint F_FOG = 16u;
 
+#ifdef JPT_BINDLESS
+/* Bindless layer word: slice in bits 0-10, the texture's descriptor index in bits 11-19 and 29-31. */
+layout(set = 1, binding = 0) uniform texture2DArray bindless_tex[];
+
+vec4 sample_world(uint layer, vec2 uv, vec2 gx, vec2 gy) {
+    vec3 c = vec3(uv, float(layer & 0x7FFu));
+    uint idx = ((layer >> 11u) & 511u) | ((layer >> 29u) << 9u);
+    uint s_idx = min((layer >> 24u) & 31u, 20u) % 20u;
+    return textureGrad(sampler2DArray(bindless_tex[nonuniformEXT(idx)], world_samp[nonuniformEXT(s_idx)]), c, gx, gy);
+}
+#else
 vec4 sample_array(uint slot, uint s_idx, vec3 c, vec2 gx, vec2 gy) {
     vec4 r = vec4(1.0);
     switch (slot) {
@@ -426,6 +440,7 @@ vec4 sample_world(uint layer, vec2 uv, vec2 gx, vec2 gy) {
     uint s_idx = (layer >> 24u) & 31u;
     return sample_array(slot, s_idx, c, gx, gy);
 }
+#endif
 
 bool alpha_pass(float a) {
     float r = pc.fog_color.a;

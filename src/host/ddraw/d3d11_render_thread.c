@@ -219,51 +219,85 @@ void d3d11rt_stop(void) {
     fm_set_render_thread(0);
 }
 
-static UINT element_bytes(ID3D11Resource* resource) {
+static UINT format_bytes(DXGI_FORMAT format) {
+    switch (format) {
+    case DXGI_FORMAT_R8_UNORM:
+    case DXGI_FORMAT_R8_UINT:
+    case DXGI_FORMAT_A8_UNORM: return 1;
+    case DXGI_FORMAT_R16_UINT:
+    case DXGI_FORMAT_R16_UNORM:
+    case DXGI_FORMAT_R16_FLOAT:
+    case DXGI_FORMAT_B5G6R5_UNORM:
+    case DXGI_FORMAT_B5G5R5A1_UNORM:
+    case DXGI_FORMAT_B4G4R4A4_UNORM: return 2;
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+    case DXGI_FORMAT_R16G16B16A16_UNORM: return 8;
+    case DXGI_FORMAT_R32G32B32A32_FLOAT: return 16;
+    default: return 4;
+    }
+}
+
+/* Texel (or buffer byte) size, and for a whole-subresource update its payload. */
+static UINT element_bytes(ID3D11Resource* resource, UINT subresource, size_t* whole) {
     D3D11_RESOURCE_DIMENSION dim;
     ID3D11Resource_GetType(resource, &dim);
     if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
         D3D11_TEXTURE2D_DESC d;
+        UINT bytes, mip;
         ID3D11Texture2D_GetDesc((ID3D11Texture2D*)resource, &d);
-        switch (d.Format) {
-        case DXGI_FORMAT_R8_UNORM:
-        case DXGI_FORMAT_R8_UINT:
-        case DXGI_FORMAT_A8_UNORM: return 1;
-        case DXGI_FORMAT_R16_UINT:
-        case DXGI_FORMAT_R16_UNORM:
-        case DXGI_FORMAT_R16_FLOAT:
-        case DXGI_FORMAT_B5G6R5_UNORM:
-        case DXGI_FORMAT_B5G5R5A1_UNORM:
-        case DXGI_FORMAT_B4G4R4A4_UNORM: return 2;
-        case DXGI_FORMAT_R16G16B16A16_FLOAT:
-        case DXGI_FORMAT_R16G16B16A16_UNORM: return 8;
-        case DXGI_FORMAT_R32G32B32A32_FLOAT: return 16;
-        default: return 4;
+        bytes = format_bytes(d.Format);
+        mip = d.MipLevels ? subresource % d.MipLevels : 0;
+        if (whole) {
+            UINT w = d.Width >> mip, h = d.Height >> mip;
+            *whole = (size_t)(w ? w : 1) * (h ? h : 1) * bytes;
+        }
+        return bytes;
+    }
+    if (whole) {
+        *whole = 0;
+        if (dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
+            D3D11_BUFFER_DESC b;
+            ID3D11Buffer_GetDesc((ID3D11Buffer*)resource, &b);
+            *whole = b.ByteWidth;
         }
     }
     return 1;
 }
 
 void d3d11rt_update_subresource(ID3D11Resource* resource, UINT subresource, const D3D11_BOX* box, const void* data,
-                                UINT row_pitch, UINT depth_pitch) {
+                                UINT row_pitch, UINT depth_pitch, int kind) {
     ID3D11DeviceContext* ctx = d3d11rt_ctx();
     const BYTE* src = (const BYTE*)data;
     if (T.deferred_now) {
+        size_t whole = 0;
+        UINT bytes = element_bytes(resource, subresource, box ? NULL : &whole);
         if (box) {
-            UINT rows = box->bottom > box->top ? box->bottom - box->top : 0u;
-            d3d11rt_note_snapshot((size_t)(rows ? rows : 1u) * (row_pitch ? row_pitch : (box->right - box->left)));
+            UINT rows = box->bottom > box->top ? box->bottom - box->top : 1u;
+            d3d11rt_note_snapshot((size_t)rows * (box->right - box->left) * bytes, kind);
             if (!T.driver_lists && (box->left || box->top || box->front))
-                src -= (size_t)box->front * depth_pitch + (size_t)box->top * row_pitch +
-                       (size_t)box->left * element_bytes(resource);
+                src -= (size_t)box->front * depth_pitch + (size_t)box->top * row_pitch + (size_t)box->left * bytes;
+        } else {
+            d3d11rt_note_snapshot(whole, kind);
         }
     }
     ID3D11DeviceContext_UpdateSubresource(ctx, resource, subresource, box, src, row_pitch, depth_pitch);
 }
 
-void d3d11rt_note_snapshot(size_t bytes) {
+void d3d11rt_note_snapshot(size_t bytes, int kind) {
+    static const fm_counter_t by_kind[] = { FM_REC_GEOMETRY_BYTES, FM_REC_TEXTURE_BYTES, FM_REC_COMPOSITE_BYTES,
+                                            FM_REC_OTHER_BYTES };
     if (!T.deferred_now) return;
     T.snapshot_bytes += bytes;
     fm_count(FM_RT_SNAPSHOT_BYTES, bytes);
+    fm_count(by_kind[kind >= 0 && kind <= D3D11RT_DATA_OTHER ? kind : D3D11RT_DATA_OTHER], bytes);
+}
+
+double d3d11rt_guest_wait_ms(void) {
+    jpt_rq_stats_t now;
+    double ms = T.total.producer_wait_ms + T.total.barrier_wait_ms;
+    if (!T.q) return ms;
+    jpt_rq_get_stats(T.q, &now);
+    return ms + now.producer_wait_ms + now.barrier_wait_ms;
 }
 
 void d3d11rt_get_stats(jpt_rq_stats_t* out) {
@@ -284,7 +318,8 @@ void d3d11rt_summary(void) {
             used += (size_t)snprintf(barriers + used, sizeof barriers - used, "%s%s %llu", used ? ", " : "",
                                      jpt_rq_barrier_name((jpt_rq_barrier_t)i), s.barriers[i]);
     host_log("renderer", "threaded rendering (Direct3D 11): %llu frames, %llu on the render thread, %llu on the guest "
-             "thread | %llu command lists, %.1f MB copied into them | queue depth average %.2f, high %u | guest waited "
+             "thread | %llu command lists, %.1f MB of upload data recorded into them | packets pending at any submission "
+             "(frame or not, the executing one included) average %.2f, high %u | guest waited "
              "%.0f ms for a queue slot, %.0f ms for an idle render thread | frames queued at most %u | render thread busy %.0f ms (replay %.0f ms, "
              "Present %.0f ms), idle %.0f ms | idle waits by reason: %s | fallback: %s",
              s.frames, s.frames_async, s.frames_sync, T.lists, T.snapshot_bytes / 1048576.0,

@@ -35,7 +35,7 @@ class VulkanShaders(unittest.TestCase):
         expected_hash = m_hash.group(1)
 
         hasher = hashlib.sha256()
-        for enum_name, filename, stage in cvs.SHADERS:
+        for enum_name, _source, stage, _define, filename in cvs.all_entries():
             sym = f"k_spv_{enum_name.lower()}"
             m = re.search(rf"static const uint32_t {re.escape(sym)}\[(\d+)\] = \{{([^}}]+)\}};", text, re.S)
             self.assertIsNotNone(m, f"missing array {sym} in vk_shader_spv.inc")
@@ -53,7 +53,7 @@ class VulkanShaders(unittest.TestCase):
         if not cvs.find_tool("glslangValidator"):
             return
         compiled, bundle_hash = cvs.compile_all()
-        self.assertEqual(len(compiled), len(cvs.SHADERS))
+        self.assertEqual(len(compiled), len(cvs.all_entries()))
         text = cvs.OUT_INC.read_text(encoding="utf-8").replace("\r\n", "\n")
         self.assertEqual(text, cvs.format_inc(compiled, bundle_hash),
                          "src/vulkan/vk_shader_spv.inc is out of date with src/vulkan/shaders/")

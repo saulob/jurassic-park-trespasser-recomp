@@ -1,8 +1,8 @@
 # Performance measurement and the renderer roadmap
 
 This page covers what the port measures about frame pacing and renderer work, how to compare two builds on the same
-scene, what Lot 1 of the Graphics & Performance update found and changed, and what Lot 2 (render thread, frame queue,
-low-latency presentation, frame rate limit) implements.
+scene, what Lot 1 of the Graphics & Performance update found and changed, what Lot 2 (render thread, frame queue,
+low-latency presentation, frame rate limit) implements, and Lot 3 (resource workers, shader cache, copy accounting).
 
 ## What is measured
 
@@ -178,8 +178,8 @@ overlay) only when a render thread or a pacing wait was active:
 | Waits for an idle render thread | drains before readbacks, resizes and the other synchronous operations, with their count |
 | Recording closed | `FinishCommandList` (Direct3D 11) on the guest thread |
 | Render thread busy / replay / idle | the render thread's whole packet execution, its `ExecuteCommandList` part, its idle time |
-| Queue depth | packets pending after each frame's submission, average and high water |
-| Packets, packet bytes, snapshot | packets per frame, their bytes, and bytes copied into command lists (uploads, buffer writes) |
+| Packets pending | after each frame's submission (the executing one included), average and high water; the exit line counts every submission instead (Lot 3 corrections below) |
+| Packets, packet bytes, upload data recorded | packets per frame, their bytes, and the data the recorded uploads and buffer writes carry (Lot 2 called it snapshot and counted it differently; see the Lot 3 corrections) |
 | Frames on the render thread / on the guest thread | frames executed asynchronously / by the synchronous fallback |
 
 With a render thread, **present wait** is still the time inside Present, measured on the render thread; frames count
@@ -209,15 +209,261 @@ wait), the third `[perf] gameplay` line (queue slot wait, waits for an idle rend
 depth), the exit `threaded rendering` line, and `address space ... in use (peak ...)` for memory. A difference smaller
 than the spread between runs of one configuration is not a result. No gain is claimed before these runs exist.
 
+### Lot 2 reference runs (logs 447 and 448)
+
+Same machine, build configuration (Release, clang-cl x86), save, route and settings as log 446: RTX 4070, Direct3D 11,
+English 1.0.116, Beach, 2560x1440 internal, VSync On at 60 Hz, MSAA 1x, AO Off, Nearest, water refraction and enhanced
+sky On, Frame rate limit Unlimited, Low latency Off, Movement Speed 5x, Jump Height 2x, Invulnerability. The numbers are
+the `[perf] gameplay` lines at exit; they are single observational runs with a moving player, not controlled
+benchmarks, so they show no gain or loss between the three builds.
+
+| | 446 (Lot 1) | 447 (Lot 2, threaded Off) | 448 (Lot 2, threaded On, queue 2) |
+|---|---|---|---|
+| Gameplay frames / seconds | 5362 / 100.8 | 5099 / 89.3 | 4590 / 81.6 |
+| FPS / average | 53.2 / 18.81 ms | 57.1 / 17.52 ms | 56.2 / 17.79 ms |
+| p95 / p99 / p99.9 | 31.74 / 34.04 / 36.90 | 30.05 / 32.95 / 37.40 | 30.85 / 33.05 / 35.56 |
+| 1% low / 0.1% low | 27.6 / 21.2 FPS | 25.8 / 13.4 FPS | 28.2 / 20.0 FPS |
+| CPU (guest thread) | 16.38 ms | 14.36 ms | 15.80 ms |
+| Present wait | 2.43 ms | 3.16 ms | 11.95 ms (on the render thread) |
+| GPU elapsed | 10.60 ms | 12.86 ms | 12.81 ms |
+| CPU polygons | 3.60 ms | 3.17 ms | 3.50 ms |
+| Texture uploads | 1.005 MB, 0.51 ms | 1.074 MB, 0.45 ms | 1.246 MB, 0.41 ms |
+| GPU copies | 1.39, 19.08 MB | 1.34, 18.46 MB | 1.42, 19.57 MB |
+| Address space peak | 1336 MB | 1345 MB | 1371 MB |
+
+Log 448 also reports: queue slot wait 1.99 ms, render thread busy 11.97 ms and idle 5.82 ms, recording closed 0.02 ms,
+replay 0.01 ms, 4.447 MB "snapshot" per frame, 5085 frames on the render thread and none on the guest thread, no
+fallback, no failed D3D call, a normal exit. 447 and 448 differ in route length and in how often the CPU polygon path ran,
+which moves the CPU and frame times more than any setting did.
+
+What these runs establish:
+
+- The game is CPU-bound on the guest thread (14-16 ms of a 16.7 ms VSync interval, with frequent 25-33 ms frames).
+  Threaded rendering takes Present and the driver's submission off that thread; the guest thread's own work did not
+  shrink, and with VSync the render thread mostly waits in Present (11.95 ms).
+- Batching is already efficient: about 4,250 legacy DrawPrimitive calls become about 62 D3D11 draws, 46-49 texture array
+  pages hold every texture, and the texture and state caches hit 100%. 6.2 batches per frame end because 16 arrays are
+  bound.
+- Texture work on the guest thread is small on average and concentrated in spikes: 0.41 ms per frame (p95 1.75 ms); over
+  the 448 session, mipmap builds 831 ms, row conversion 334 ms, change hashes 326 ms, alpha scans 160 ms and
+  UpdateSubresource 608 ms.
+- The GPU copies (19-20 MB per frame) are GPU-to-GPU and are counted at their full size; they cost the GPU well under a
+  millisecond at this resolution and nothing on the CPU (below).
+
+### Corrections to the Lot 2 metrics
+
+- **Legacy D3D11 breakdown.** The `gameplay-stable frame breakdown` subtracted every host row, Present included, from
+  the frame interval to get "guest and everything else". With a render thread, Present runs beside the guest thread, so
+  log 448's 4.93 ms there is wrong (the real guest thread time was 15.80 ms). Now, when frames run on the render
+  thread, Present is listed as "present on the render thread (beside the guest thread)" and is not subtracted; the
+  guest thread's waits for the render thread (queue slot and idle waits) are subtracted instead and get their own row.
+  The `per frame ms` line labels Present the same way. Without a render thread nothing changes, so these lines stay
+  comparable with logs 217-447.
+- **Queue high water.** The exit line's `high 3` and the per-frame line's `high 2` measure different things, both
+  correctly: the exit line counts every packet pending when any packet is submitted (frame packets and the extra command
+  lists a readback or resize submits before it waits, the executing one included); the `[perf]` line samples the packets
+  pending right after each frame's submission. With Frame queue 2, a readback's command list submitted behind two frames
+  makes 3. The lines now say so ("packets pending at any submission", "packets pending after a frame's submission"), and
+  `resource_tests` reproduces both values.
+- **"Snapshot" bytes.** Lot 2 counted `rows x source pitch` for each boxed UpdateSubresource (a CPU composite box a few
+  pixels wide counted whole 5 KB rows of the 2560-pixel surface) and nothing for whole-subresource updates (every mipmap
+  level of a texture upload). Neither is what the runtime or driver copies. The value is now the data each call carries
+  (box texels, whole levels, buffer bytes), named "upload data recorded", and split into geometry, textures, CPU pixels
+  and other in the new resources line. Lot 2's 4.4 MB per frame is not comparable with the new value.
+
+## Lot 3: resource workers, shader cache and copy accounting
+
+Lot 3 keeps Lot 2's render thread and queue and adds resource preparation beside the guest thread. Its two settings are
+on the Graphics page: **Async resource preparation** (Off by default, experimental) and **Shader cache** (On by default;
+the Vulkan pipeline cache was already always on). docs\LAUNCHER.md describes both.
+
+### Resource workers
+
+`src/common/jpt_worker_pool.c` is a bounded pool shared by both hosts: one to three threads (logical processors minus
+three, for the guest, render and audio threads; below normal priority on Windows), at most 64 queued or running jobs,
+FIFO order, optional deduplication by key, cancellation of a job not yet started, and `jpt_wp_wait`, which runs a job no
+worker has started on the waiting thread instead of waiting for a free worker. It never runs guest code; a job touches
+only memory its owner gave it. `src/host/resource_workers.c` owns the process's pool; `main.c` (Windows) and
+`linux_vulkan.c` start it when the setting is on and a hardware renderer is chosen.
+
+### Texture preparation
+
+`src/host/texture_prep.c`, used by the Direct3D 11 renderer, the Windows Vulkan renderer and the Linux Vulkan path:
+
+1. When the game finishes writing a texture (Unlock, Blt or Load), and its next upload will send the whole texture with
+   generated mipmaps (a non-dynamic, mipmapped texture: the case that costs 0.2 ms each), the rows are copied into a
+   snapshot and a job converts them to BGRA (RGB565, XRGB1555, ARGB1555, ARGB4444, PAL8 with its palette, colour keys),
+   classifies alpha, builds the mipmaps and computes the change hash, with the same functions the renderer calls.
+2. When the renderer uploads the texture, the result is used only if the parameters (size, levels, format, palette,
+   colour key) are equal and the texture's rows are byte for byte the snapshot (a `memcmp`, a few microseconds). A job
+   not finished yet is waited for, or run on the guest thread when no worker has started it. Anything else (written
+   again, palette or key changed, demoted to dynamic, adopted from the parked textures) drops the job and the upload
+   prepares the texture on the guest thread exactly as before.
+3. The upload itself (UpdateSubresource or the Vulkan staging copy) stays on the guest thread at the same point in the
+   command stream, so texture updates keep their order against earlier draws. Region updates of dynamic textures (water,
+   terrain shadows, impostors) are not prepared ahead: they are small and mostly UpdateSubresource.
+4. Lifetime: 32 entries and 24 MB at most, counting the buffers of every job and the ones kept for reuse (refused jobs
+   fall back), a destroyed surface cancels or orphans its job (freed when the worker finishes), and a device loss,
+   renderer shutdown or level change drops every job.
+5. What is eligible: only whole uploads of non-dynamic mipmapped textures, about 1.2 per gameplay frame in log 448
+   (5683 re-uploads and 1628 new textures over the session, 1.3 s of the 2.2 s of texture preparation). Region updates
+   of dynamic textures (35202, mostly UpdateSubresource) and textures without mipmaps stay on the game thread. A job
+   helps only when the upload comes after the game wrote the texture; the resources line shows how many were finished in
+   time, waited for, or run on the game thread at upload, so the overlap is measured, not assumed. The game thread still
+   copies the 16-bit rows at submit and compares them at upload: two passes over half the bytes the conversion writes,
+   against conversion, alpha scan, mipmaps and hash.
+
+GPU mipmap generation (`GenerateMips`, a box filter) was not adopted: the port's mipmaps weight colour by alpha and keep
+the coverage of binary-alpha textures, which a box filter does not reproduce. The CPU implementation stays the only one.
+
+### Shaders and pipelines
+
+| Path | Before Lot 3 | Lot 3 |
+|---|---|---|
+| Direct3D 11 renderer (20 shaders) | compiled from HLSL with D3DCompile at every device creation, one after another | loaded from `cache\d3d11_shaders.cache` when its fingerprint matches; otherwise compiled side by side on the workers (or one after another without them) and saved |
+| Direct3D 11 bump, video, ASSAO shaders | compiled at first use | unchanged |
+| Vulkan (31 SPIR-V modules) | precompiled, embedded | unchanged (no runtime compilation was added) |
+| Vulkan world pipelines (one per fixed-function key) | created at the first draw that needs one, inside the frame | keys used in earlier sessions are created at renderer start: on the workers, or, without them, on the guest thread only when the driver cache loaded warm; a draw whose pipeline is still being created waits for (or runs) that job; never a skipped draw |
+| Vulkan pipeline cache | `VkPipelineCache` saved at shutdown, header checked against vendor, device and cache UUID | the same cache, now also checked against the driver version, the SPIR-V bundle hash, the renderer's cache ABI and a checksum of the whole file |
+
+The cache files share one format (`src/common/jpt_blob_cache.c`): a fingerprint, a size table, the blobs and a
+checksum, written to a temporary file and renamed over the old one, at most 32 MB. A missing, truncated, damaged,
+oversized or foreign file is rejected whole and rebuilt. The D3D11 fingerprint covers the HLSL, entry points, profiles,
+flags, the cache ABI and the size and time stamp of `d3dcompiler_47.dll`. Direct3D 11 has no driver pipeline cache like
+Vulkan's: this caches only the compiler's bytecode. Every file lives under `user_data\cache`, never in the game folder.
+
+The log says which path ran: `[d3d11] 20 shaders loaded from the shader cache in N ms (warm cache)` or `20 shaders
+compiled in N ms on K threads (reason)`; `[vulkan] pipeline cache: loaded (N bytes, warm cache)` or `no cache file
+(0 bytes, cold cache)`; `pipelines from earlier sessions: N of M started ...`; and at exit how many pipelines came from
+that list and how many were created at their first draw inside a frame, with their time.
+
+An RT64-style general shader for draws whose specialised pipeline is not ready was not needed: Vulkan world pipelines
+differ only in fixed-function state (blend, depth, cull, topology) over four fragment shaders, so there is nothing to
+specialise; prewarming and the driver cache remove the first-use creation instead.
+
+### Direct3D 11 texture arrays
+
+A batch binds at most 16 texture array pages. Pages were 64 slices for every size, so the 46-49 pages of log 448
+included three each for 8x8, 16x16 and 32x32 textures. Pages of textures up to 32x32 now hold 256 slices and up to 64x64
+128 (a 32x32 page with mipmaps is 1.4 MB; a 64x64 page 2.8 MB), larger ones 64 as before. This leaves about 7 fewer
+pages in a Beach session for a few MB of video memory and no address space (DEFAULT textures are not mapped into the
+process). The effect shows in `batches ended by: 16 texture arrays full` and `texture arrays: N pages` of the next log;
+no change is claimed before that.
+
+### Copies
+
+What the 19-20 MB of "GPU copies" per frame in logs 446-448 are, now counted by kind in the resources line:
+
+| Copy | Per frame (2560x1440) | Kept? |
+|---|---|---|
+| Presented-picture history (`keep_last_frame`) | 1 x 14.06 MB | Kept. It serves the game's rare front-buffer read (one per session in logs 447 and 448), which can come after the next frame has started drawing into the same target; a copy-on-write (the idea of UnleashedRecomp's copy bypass) would copy at that first write, which happens every frame, so it saves nothing. It is a GPU-to-GPU copy recorded once per frame: no CPU time and well under a millisecond of GPU time. |
+| Water refraction scene copy | 0.38 x 14.06 MB | Kept: sampling the target being drawn would be a feedback loop. Once per frame, at the first water batch. |
+| MSAA resolve before presentation | 0 at MSAA 1x | Kept: required. |
+| Texture moves (a texture becoming dynamic) | rare | Kept. |
+
+CPU-side copies: the CPU composite uploads, texture rows and geometry are now reported as "upload data recorded" by kind
+(the corrected Lot 2 "snapshot"). The texture snapshot Lot 3 adds costs one copy of the 16-bit rows per prepared texture
+(128 KB for 256x256) and one comparison at upload.
+
+### Vulkan bindless textures
+
+Optional, Off by default (Graphics page: Bindless textures, Vulkan only). The conventional path is unchanged and stays
+the default; Direct3D 11 has no bindless and none is advertised.
+
+- **Detection** (`vk_context.c`): a Vulkan 1.2 instance and device with runtime descriptor arrays, non-uniform
+  sampled-image indexing, partially bound descriptors, update-after-bind sampled images and updates of unused
+  descriptors while pending, and at least 256 update-after-bind sampled images (the capacity is the device limit less
+  the conventional set's own 32, at most 4096). Only those five features are enabled. Otherwise the log names the
+  missing one and the conventional descriptors draw.
+- **Shaders**: `fixed`, `water`, `sky` and `lit.frag` built a second time with `-DJPT_BINDLESS` by
+  `tools/compile_vk_shaders.py` (its new `VARIANTS` list); the 31 existing modules are byte for byte the same. The
+  bindless modules are created only on a device with the features. They read the texture's view at
+  `nonuniformEXT(index)` from set 1; the vertex `layer` word keeps its flags and sampler bits and packs the slice in bits
+  0-10 and the index in bits 11-19 and 29-31.
+- **Indices**: a texture-array page or standalone image gets an index at its first bindless draw (index 0 is the fallback
+  view). When the page empties or the image is destroyed, the index is retired with the frame sequence, like the image,
+  and reused only once the frames that could draw with it have finished (`JPT_VK_FRAMES_IN_FLIGHT`). A full set, or a
+  slice above 2047, draws that texture with the conventional per-batch descriptors (a pipeline of its own), so nothing
+  is ever skipped.
+- **Pipelines**: a bindless world pipeline is keyed apart (`reserved[0]` of the key) and uses a layout of set 0 (the
+  conventional set, still bound for samplers, waves and the scene copy) and set 1 (the bindless set).
+- **Batches** no longer end when they would need a 17th texture array; everything else that ends a batch is unchanged.
+
+Validated headless: `vulkan_render_tests` draws 40 textures (32 array pages and 4 standalone images, some destroyed
+and made again at new sizes between frames) with conventional descriptors, with bindless, with bindless and a set
+capped at 8 indices, and with bindless and the render thread, and requires the same pixels byte for byte, no batch
+ended for texture slots, retired indices, and no validation error. On the RTX 4070 (Windows) the Khronos validation
+layer is not installed, so that run proves pixels, statistics and lifetime but not validation; under WSL Ubuntu 24.04
+with lavapipe the same suite runs with the validation layer active ("validation on, 0 errors, 0 warnings").
+
+### Investigated and deferred
+
+- **Vulkan transfer queue.** Uploads are about 1 MB per frame and are recorded into the frame's own command buffer; a
+  dedicated queue would add queue-family ownership transfers and semaphores for no measured overlap. Not used.
+- **VK_KHR_present_id / present_wait.** `vkWaitForPresentKHR` uses the swap chain, which the render thread presents to
+  while the guest thread acquires from it; using it would need the swap-chain lock Lot 2 avoided. The fence-based Low
+  latency wait stays. Two queued frames with three Vulkan frame slots was not changed.
+- **HD video on the render thread.** Unchanged: videos still take the immediate context.
+
+### Metric comparability with logs 446-448
+
+Unchanged and comparable: the `[perf]` timing line (FPS, frame time, percentiles, lows, CPU = guest thread, present
+wait, GPU), the work line, the render thread line's times and counts, and every `perf-detail` line of a run without the
+render thread. Not directly comparable: the render thread line's "upload data recorded" (Lot 2's "snapshot", counted
+differently), its packets-pending wording (same values), and, in threaded runs, the `gameplay-stable frame breakdown`
+(Present is no longer subtracted from guest time). New: the resources line, the Vulkan pipeline and bindless exit lines
+and the `[d3d11]` shader lines. GPU copies by purpose add up to the existing "GPU copies" total.
+
+### Metrics added
+
+A fourth `[perf]` line per scope (and in each 5 s window with `--perf-log`) appears when the scope had resource work:
+
+| Field | Meaning |
+|---|---|
+| texture preparation on the guest thread / on workers | conversion, alpha class, mipmaps and change hash per frame where they ran; conversion and mipmaps split out |
+| jobs, used (finished in time, waited, run on the guest thread), stale, refused | texture jobs started; uploads that used one and how; jobs dropped because the texture changed; jobs refused (no slot or budget) |
+| guest snapshot and check | what the workers cost the guest thread: the snapshot at submit and the comparison at upload |
+| buffers allocated, reused | preparation buffers from malloc against the reuse list |
+| GPU copies by kind | presented-picture history, water scene, MSAA resolves, texture moves |
+| recorded upload data | geometry, textures, CPU pixels, other (threaded Direct3D 11) |
+| shader and pipeline builds | per frame, how many came from a persistent cache, and pipelines created at their first draw inside a frame with their time |
+
+Asynchronous work is reported only when it ran: with the setting Off, or when no worker started, there are no jobs and
+all preparation time is on the guest thread.
+
+### Comparing Lot 2 and Lot 3
+
+Build: `.\tools\build.ps1 -Config Release` (the maintainer runs it; it builds `trespasser_recomp` incrementally). Start
+each run with `--perf-log`, from the same save, the same route (or standing still), quitting from the menu so the exit
+summary is written; three runs per configuration. Fixed settings for every run: Direct3D 11 (and once more with Vulkan),
+the same Graphics card, Render resolution 1440p, MSAA Off, Ambient occlusion Off, Texture filtering Nearest, Water
+refraction On, Enhanced sky On, Threaded rendering On, Frame queue 2, Low latency mode Off, Frame rate limit Unlimited,
+the same cheats.
+
+1. **A, VSync On:** Async resource preparation Off, then On. Shader cache On. Bindless textures Off.
+2. **B, VSync Off:** the same two.
+3. **C, cold and warm shader cache:** Shader cache On; delete `user_data\cache\d3d11_shaders.cache` and
+   `user_data\cache\vulkan_pipeline.cache*` before the first run (cold), keep them for the next two (warm). Compare the
+   `[d3d11] 20 shaders ...` and `[vulkan] pipeline cache ...` lines, the time between `[launch] phase=renderer` and the
+   first hardware frame, and the exit line `created at their first draw inside a frame`.
+4. **D, threaded rendering Off and On** with Async resource preparation On.
+5. **E, Vulkan only:** Renderer Vulkan, Bindless textures Off, then On; compare `batch_flushes_texture_full` and the exit
+   line `bindless textures: on; N draws through the bindless set`.
+
+Compare the `[perf] gameplay` timing line (FPS, average, p95, p99, 1% and 0.1% lows, CPU), the resources line (texture
+preparation on the guest thread against on the workers, jobs used, waited and stale), `texture arrays: N pages` and
+`batches ended by ... 16 texture arrays full`, and `address space ... (peak ...)`. A difference smaller than the spread
+between the runs of one configuration is not a result; no gain is claimed before such runs exist.
+
 ## Upstream references
 
 These were read for ideas only; no code was copied.
 
 | Project | Commit read | Licence | What was used as a reference |
 |---|---|---|---|
-| hedge-dev/UnleashedRecomp | `700bbd2c0d33` | GPL-3.0 | `UnleashedRecomp/gpu/video.cpp`: render queue and thread, dirty-state flush, XXH3 pipeline cache, copy bypass, `WaitOnSwapChain`, GPU timestamp profiler |
-| renderbag/plume | `230c502dfe9c` | MIT | swap-chain present wait (DXGI waitable object, Vulkan present ID) |
-| rt64/rt64 | `d9817c68ffd7` | MIT | `rt64_workload_queue`, `rt64_buffer_uploader`, `rt64_texture_cache` (hash dedup, deferred deletion), `rt64_framebuffer_renderer` (GPU tile copies instead of readbacks), `rt64_raster_shader_cache` (ubershader while specialised shaders compile) |
+| hedge-dev/UnleashedRecomp | `700bbd2c0d33` | GPL-3.0 | `UnleashedRecomp/gpu/video.cpp`: render queue and thread, dirty-state flush, XXH3 pipeline cache, copy bypass, `WaitOnSwapChain`, GPU timestamp profiler. Lot 3: commit `aaad10d` (copy bypass: a render-target copy deferred until its source is written again), `11d0fd2` (copies and resolves as draws), the shipped pipeline-key list precompiled on threads, per-frame retirement of resources and bindless indices, the copy-queue texture uploads |
+| renderbag/plume | `230c502dfe9c` | MIT | swap-chain present wait (DXGI waitable object, Vulkan present ID); Lot 3: queue-family selection for copy queues, descriptor-indexing feature detection and flags |
+| rt64/rt64 | `d9817c68ffd7` | MIT | `rt64_workload_queue`, `rt64_buffer_uploader`, `rt64_texture_cache` (hash dedup, deferred deletion), `rt64_framebuffer_renderer` (GPU tile copies instead of readbacks), `rt64_raster_shader_cache` (ubershader while specialised shaders compile); Lot 3: `rt64_render_worker`, the texture upload thread and its versioned descriptor slots, bounded compile thread counts |
 | Zelda64Recomp/Zelda64Recomp | `b65c482ed672` | GPL-3.0 | `patches/transform_ids.h`, actor and camera transform tagging, `input_latency.c`, `src/main/rt64_render_context.cpp` |
 
 UnleashedRecomp and Zelda64Recomp are GPL-3.0. Their code must not be copied unless the project adopts GPL-3-compatible

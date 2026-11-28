@@ -52,6 +52,23 @@ SHADERS = [
     ("LIT_FRAG", "lit.frag", "frag"),
 ]
 
+# The same sources built again with a define: (enum, source, stage, define). Their modules need the device features the
+# define uses, so the renderer creates them only on devices that have those features.
+VARIANTS = [
+    ("FIXED_BL_FRAG", "fixed.frag", "frag", "JPT_BINDLESS"),
+    ("WATER_BL_FRAG", "water.frag", "frag", "JPT_BINDLESS"),
+    ("SKY_BL_FRAG", "sky.frag", "frag", "JPT_BINDLESS"),
+    ("LIT_BL_FRAG", "lit.frag", "frag", "JPT_BINDLESS"),
+]
+
+
+def all_entries():
+    """(enum, source, stage, define, bundle name) of every module, in bundle order."""
+    entries = [(enum, filename, stage, None, filename) for enum, filename, stage in SHADERS]
+    entries += [(enum, filename, stage, define, f"{filename}#{define}") for enum, filename, stage, define in VARIANTS]
+    return entries
+
+
 SPIRV_MAGIC = 0x07230203
 
 
@@ -105,12 +122,15 @@ def compile_all():
     bundle_hasher = hashlib.sha256()
 
     with tempfile.TemporaryDirectory(prefix="jpt_vk_spv_") as td:
-        for enum_name, filename, stage in SHADERS:
+        for enum_name, filename, stage, define, label in all_entries():
             src = SHADER_DIR / filename
             if not src.is_file():
                 raise FileNotFoundError(f"missing shader source: {src}")
-            out_spv = Path(td) / f"{filename}.spv"
-            cmd = [glslang, "-V", "--target-env", "vulkan1.2", "-S", stage, "-o", str(out_spv), str(src)]
+            out_spv = Path(td) / f"{enum_name}.spv"
+            cmd = [glslang, "-V", "--target-env", "vulkan1.2", "-S", stage]
+            if define:
+                cmd.append(f"-D{define}")
+            cmd += ["-o", str(out_spv), str(src)]
             done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if done.returncode != 0:
                 raise RuntimeError(f"{filename} compile failed:\n{done.stdout}")
@@ -121,10 +141,10 @@ def compile_all():
                     raise RuntimeError(f"{filename} spirv-val failed:\n{val.stdout}")
             data = out_spv.read_bytes()
             verify_spirv_header(data, stage, filename)
-            bundle_hasher.update(filename.encode("utf-8"))
+            bundle_hasher.update(label.encode("utf-8"))
             bundle_hasher.update(b"\0")
             bundle_hasher.update(data)
-            compiled.append((enum_name, filename, stage, data))
+            compiled.append((enum_name, label, stage, data))
 
     return compiled, bundle_hasher.hexdigest()
 

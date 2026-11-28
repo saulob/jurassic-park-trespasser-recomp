@@ -3483,6 +3483,94 @@
    }
   },
   {
+   "id": "async-resources",
+   "name": "Async resource preparation and the shader cache: bounded resource workers, texture conversion and mipmaps prepared ahead and used only when the texture is unchanged, parallel shader compilation, Vulkan pipelines remembered between sessions, the D3D11 shader and Vulkan pipeline cache files validated and written atomically; the launcher's Async resource preparation and Shader cache settings",
+   "owner": "render",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "resource_tests",
+     "file": "tests/resource_tests.c",
+     "pattern": "the workers' texels and mipmaps equal the reference"
+    },
+    {
+     "suite": "resource_tests",
+     "file": "tests/resource_tests.c",
+     "pattern": "a texture written after its job started is never used stale"
+    },
+    {
+     "suite": "resource_tests",
+     "file": "tests/resource_tests.c",
+     "pattern": "another driver, device or shader set is rejected"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "resource_tests",
+      "file": "tests/resource_tests.c",
+      "pattern": "a job no worker started runs on the waiting thread"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "resource_tests",
+      "file": "tests/resource_tests.c",
+      "pattern": "a level change or device loss drops every job"
+     }
+    ]
+   }
+  },
+  {
+   "id": "bindless-textures",
+   "name": "Bindless textures (Vulkan, experimental): descriptor-indexing detection, one update-after-bind set of world textures at stable indices retired after their frames, the per-batch descriptors when the device lacks it or the set is full, the same pixels as conventional descriptors; the launcher's Bindless textures setting",
+   "owner": "render",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "vulkan_render_tests",
+     "file": "tests/vulkan_render_tests.c",
+     "pattern": "bindless: the same pixels as conventional descriptors"
+    },
+    {
+     "suite": "vulkan_render_tests",
+     "file": "tests/vulkan_render_tests.c",
+     "pattern": "a full set falls back to conventional descriptors"
+    },
+    {
+     "suite": "tests\\test_vulkan_shaders.py",
+     "file": "tests/test_vulkan_shaders.py",
+     "pattern": "all_entries"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "bindless with the render thread"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "bindless: no validation errors"
+     }
+    ]
+   }
+  },
+  {
    "id": "objectives",
    "name": "F3 Objectives: texts, language, the current objective selection",
    "owner": "overlay",

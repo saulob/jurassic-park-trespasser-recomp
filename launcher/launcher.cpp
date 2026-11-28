@@ -131,6 +131,20 @@ constexpr char kFrameQueueHelp[] =
 constexpr char kLowLatencyHelp[] =
     "Keeps one frame waiting for the display and starts the next frame only when there is room for it, so the game "
     "reads the controls later and shows them sooner. May lower the frame rate.";
+constexpr char kAsyncResourcesHelp[] =
+    "Experimental. Worker threads convert textures and build their mipmaps while the game runs, and compile "
+    "shaders and pipelines side by side. The picture is the same: a texture is never drawn before it is ready. Off "
+    "prepares everything on the game's own thread, as before.";
+constexpr char kShaderCacheHelp[] =
+    "Keeps compiled shaders (Direct3D 11) and pipelines (Vulkan) in the user data cache folder, so later sessions "
+    "start them sooner. A cache made by another graphics driver, card or version of the port is ignored and "
+    "rebuilt.";
+constexpr char kBindlessHelp[] =
+    "Experimental, Vulkan only. Every texture is reachable from one descriptor set, so a batch is no longer ended "
+    "when it needs more than 16 texture arrays. Used only when the graphics card supports descriptor indexing; the "
+    "picture is the same either way.";
+constexpr char kBindlessOffHelp[] = "Bindless textures need the Vulkan renderer: Direct3D 11 binds texture arrays per batch.";
+constexpr char kResourcesSoftwareHelp[] = "The Software renderer converts its textures itself, on the game's thread.";
 constexpr char kFrameRateLimitHelp[] =
     "The most frames per second the game draws. Match monitor follows the refresh rate of the monitor showing the game. "
     "With VSync on, a limit at or above the refresh rate changes nothing. The game's speed does not depend on it.";
@@ -1231,6 +1245,21 @@ private:
                   {"165", "165"},
                   {"240", "240"},
                   {"monitor", "Match monitor"}});
+        {
+            const bool hardware = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
+            ImGui::BeginDisabled(!hardware);
+            ui.Toggle("Async resource preparation", hardware ? kAsyncResourcesHelp : kResourcesSoftwareHelp,
+                      JPT_KEY_ASYNC_RESOURCES, false, "Off", "On");
+            ImGui::EndDisabled();
+        }
+        ui.Toggle("Shader cache", kShaderCacheHelp, JPT_KEY_SHADER_CACHE, true, "Off", "On");
+        {
+            const bool vulkan = BindlessAvailable(settings_.Get(JPT_KEY_RENDERER));
+            ImGui::BeginDisabled(!vulkan);
+            ui.Toggle("Bindless textures", vulkan ? kBindlessHelp : kBindlessOffHelp, JPT_KEY_BINDLESS_TEXTURES, false,
+                      "Off", "On");
+            ImGui::EndDisabled();
+        }
         ui.EndRows();
     }
 

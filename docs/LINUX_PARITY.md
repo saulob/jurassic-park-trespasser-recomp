@@ -9,7 +9,7 @@ Statuses: **PASS** is proved by suites that exist and passed in the run. **WINDO
 (justified)** name a platform-specific implementation and say why. **MISSING (blocked)** is a gap with a reason; no global
 feature may have one.
 
-199 features. 148 PASS / PASS; 29 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
+201 features. 150 PASS / PASS; 29 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
 
 | Feature | Scope | Windows | Linux | Windows evidence | Linux evidence | Justification |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -111,6 +111,8 @@ feature may have one.
 | `frame-counter` | global | PASS | PASS | `hotkey_tests`, `frame_metrics_tests`, `host_tests`, `debug_menu_tests`, `launcher_tests` | `hotkey_tests`, `frame_metrics_tests`, `linux_hotkey_tests` | - |
 | `performance-metrics` | global | PASS | PASS | `frame_metrics_tests`, `vulkan_render_tests`, `ao_fog_tests` | `frame_metrics_tests`, `vulkan_render_tests` | - |
 | `threaded-rendering` | global | PASS | PASS | `render_queue_tests`, `ao_fog_tests` | `render_queue_tests` | - |
+| `async-resources` | global | PASS | PASS | `resource_tests` | `resource_tests` | - |
+| `bindless-textures` | global | PASS | PASS | `vulkan_render_tests`, `test_vulkan_shaders.py` | `vulkan_render_tests`, `test_vulkan_shaders.py` | - |
 | `objectives` | global | PASS | PASS | `test_objectives_retail.py`, `debug_menu_tests` | `test_objectives_retail.py`, `linux_panel_tests`, `linux_features_tests` | - |
 | `minimap` | global | PASS | PASS | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `debug_menu_tests` | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `linux_panel_tests` | - |
 | `cheats` | global | PASS | PASS | `test_cheat_parity.py`, `debug_menu_tests` | `test_cheat_parity.py`, `linux_features_tests`, `linux_panel_tests` | - |

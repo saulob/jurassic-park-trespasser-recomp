@@ -70,6 +70,9 @@ const jpt_setting_t jpt_settings[JPT_SETTING_COUNT] = {
     { JPT_KEY_FRAME_QUEUE, "1" },
     { JPT_KEY_LOW_LATENCY, "0" },
     { JPT_KEY_FPS_LIMIT, "unlimited" },
+    { JPT_KEY_ASYNC_RESOURCES, "0" },
+    { JPT_KEY_SHADER_CACHE, "1" },
+    { JPT_KEY_BINDLESS_TEXTURES, "0" },
     { JPT_KEY_AMBIENT_OCCLUSION, "medium" },
     { JPT_KEY_SHOW_FPS, "1" },
     { JPT_KEY_SHOW_FRAME_COUNTER, "0" },
@@ -189,6 +192,9 @@ static int apply(jpt_config_t* c, const char* key, const char* value) {
     if (!strcmp(key, JPT_KEY_VSYNC)) return jpt_parse_bool(value, &c->vsync);
     if (!strcmp(key, JPT_KEY_THREADED_RENDERING)) return jpt_parse_bool(value, &c->threaded_rendering);
     if (!strcmp(key, JPT_KEY_LOW_LATENCY)) return jpt_parse_bool(value, &c->low_latency);
+    if (!strcmp(key, JPT_KEY_ASYNC_RESOURCES)) return jpt_parse_bool(value, &c->async_resources);
+    if (!strcmp(key, JPT_KEY_SHADER_CACHE)) return jpt_parse_bool(value, &c->shader_cache);
+    if (!strcmp(key, JPT_KEY_BINDLESS_TEXTURES)) return jpt_parse_bool(value, &c->bindless_textures);
     if (!strcmp(key, JPT_KEY_FPS_LIMIT))
         return (n = parse_choice(value, jpt_fps_limit_keys, JPT_FPS_LIMIT_COUNT)) >= 0 ? (c->fps_limit = n, 1) : 0;
     if (!strcmp(key, JPT_KEY_FRAME_QUEUE)) {

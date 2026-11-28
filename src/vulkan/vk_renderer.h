@@ -33,6 +33,11 @@ typedef struct {
     jpt_vk_log_fn log_fn;
     void* log_user;
     int collect_timings;
+    /* Resource workers that create the pipelines remembered from earlier sessions; NULL creates them at once, and only
+     * when the pipeline cache was warm. */
+    struct jpt_worker_pool* workers;
+    int bindless; /* use descriptor indexing for world textures when the device has it */
+    uint32_t bindless_limit; /* tests: fewer bindless descriptors than the device allows; 0 for its limit */
 } jpt_vk_renderer_desc_t;
 
 typedef enum {
@@ -66,6 +71,13 @@ typedef struct {
     uint64_t triangles;
     uint64_t textures_uploaded;
     uint64_t pipelines_created;
+    uint64_t pipelines_prewarmed;   /* created from the remembered list before their first draw */
+    uint64_t pipelines_first_use;   /* created by a draw inside a frame */
+    uint64_t bindless_draws;        /* draws whose textures came from the bindless set */
+    uint64_t bindless_fallback_draws; /* draws that needed a descriptor index the set had no room for */
+    uint64_t bindless_slots_peak;   /* descriptor indices in use at most */
+    uint64_t bindless_retired;      /* indices given back once the frames using them finished */
+    double first_use_ms;            /* time of those creations */
     uint64_t frames_presented;
     uint64_t water_batches;
     uint64_t sky_batches;
@@ -167,6 +179,10 @@ void jpt_vk_renderer_stats_add(jpt_vk_renderer_stats_t* total, const jpt_vk_rend
 long jpt_vk_renderer_validation_errors(const jpt_vk_renderer_t* r);
 long jpt_vk_renderer_validation_warnings(const jpt_vk_renderer_t* r);
 int jpt_vk_renderer_validation_enabled(const jpt_vk_renderer_t* r);
+/* 1 when world textures are drawn through the bindless set. */
+int jpt_vk_renderer_bindless(const jpt_vk_renderer_t* r);
+/* The pipeline cache load: a jpt_blob_cache_status_t and the driver bytes it gave (0: cold). */
+void jpt_vk_renderer_pipeline_cache_state(const jpt_vk_renderer_t* r, int* status, size_t* bytes);
 void jpt_vk_renderer_get_geometry(const jpt_vk_renderer_t* r, jpt_vk_frame_geometry_t* out);
 int jpt_vk_renderer_is_device_lost(const jpt_vk_renderer_t* r);
 

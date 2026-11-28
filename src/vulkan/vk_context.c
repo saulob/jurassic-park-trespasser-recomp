@@ -15,19 +15,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "jpt_blob_cache.h"
 #include "jpt_fs.h"
+#include "vk_shaders.h"
 
-#define JPT_VK_CACHE_MAGIC 0x4B56504Au /* "JPVK" */
-#define JPT_VK_CACHE_VERSION 1u
-
-typedef struct {
-    uint32_t magic;
-    uint32_t version;
-    uint32_t vendor_id;
-    uint32_t device_id;
-    uint8_t pipeline_cache_uuid[VK_UUID_SIZE];
-    uint32_t data_size;
-} jpt_vk_cache_header_t;
+/* Bumped whenever pipeline creation changes in a way the driver's own cache key would not notice. */
+#define JPT_VK_CACHE_ABI 2u
 
 static void set_error(jpt_vk_context_t* ctx, const char* fmt, ...) {
     va_list ap;
@@ -311,6 +304,7 @@ static VkResult create_instance(jpt_vk_context_t* ctx, int windowed, int want_va
     app.apiVersion = (loader_api >= VK_API_VERSION_1_2) ? VK_API_VERSION_1_2
                    : (loader_api >= VK_API_VERSION_1_1) ? VK_API_VERSION_1_1
                                                         : VK_API_VERSION_1_0;
+    ctx->instance_api = app.apiVersion;
 
     memset(&ci, 0, sizeof ci);
     ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -331,93 +325,112 @@ static VkResult create_instance(jpt_vk_context_t* ctx, int windowed, int want_va
     return VK_SUCCESS;
 }
 
+uint64_t jpt_vk_context_cache_fingerprint(const jpt_vk_context_t* ctx, const char* what) {
+    const char* spirv = jpt_vk_shader_bundle_sha256();
+    uint32_t ids[4] = { ctx->props.vendorID, ctx->props.deviceID, ctx->props.driverVersion, JPT_VK_CACHE_ABI };
+    uint64_t h = jpt_blob_cache_hash(0, what, strlen(what) + 1);
+    h = jpt_blob_cache_hash(h, ids, sizeof ids);
+    h = jpt_blob_cache_hash(h, ctx->props.pipelineCacheUUID, VK_UUID_SIZE);
+    return jpt_blob_cache_hash(h, spirv, strlen(spirv));
+}
+
 static void load_pipeline_cache(jpt_vk_context_t* ctx) {
     VkPipelineCacheCreateInfo ci;
-    void* blob = NULL;
-    size_t blob_size = 0;
+    jpt_blob_t blob = { NULL, 0 };
+    void* storage = NULL;
+    jpt_blob_cache_status_t status = JPT_BLOB_CACHE_MISSING;
 
     memset(&ci, 0, sizeof ci);
     ci.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-
-    if (ctx->cache_path[0]) {
-        FILE* f = fopen(ctx->cache_path, "rb");
-        if (f) {
-            jpt_vk_cache_header_t hdr;
-            if (fread(&hdr, 1, sizeof hdr, f) == sizeof hdr && hdr.magic == JPT_VK_CACHE_MAGIC &&
-                hdr.version == JPT_VK_CACHE_VERSION && hdr.vendor_id == ctx->props.vendorID &&
-                hdr.device_id == ctx->props.deviceID &&
-                memcmp(hdr.pipeline_cache_uuid, ctx->props.pipelineCacheUUID, VK_UUID_SIZE) == 0 &&
-                hdr.data_size > 0 && hdr.data_size <= 64u * 1024u * 1024u) {
-                blob = malloc(hdr.data_size);
-                if (blob && fread(blob, 1, hdr.data_size, f) == hdr.data_size) {
-                    blob_size = hdr.data_size;
-                } else {
-                    free(blob);
-                    blob = NULL;
-                }
-            }
-            fclose(f);
-        }
-    }
-
-    ci.initialDataSize = blob_size;
-    ci.pInitialData = blob;
+    if (ctx->cache_path[0])
+        status = jpt_blob_cache_load(ctx->cache_path, jpt_vk_context_cache_fingerprint(ctx, "pipelines"), 1, &blob,
+                                     &storage);
+    ci.initialDataSize = status == JPT_BLOB_CACHE_OK ? blob.size : 0;
+    ci.pInitialData = status == JPT_BLOB_CACHE_OK ? blob.data : NULL;
     if (ctx->vk.vkCreatePipelineCache(ctx->device, &ci, NULL, &ctx->pipeline_cache) != VK_SUCCESS) {
-        /* Discard invalid cache data cleanly and create an empty cache. */
+        /* The driver refused the data: start empty. */
         ci.initialDataSize = 0;
         ci.pInitialData = NULL;
+        status = JPT_BLOB_CACHE_DAMAGED;
         ctx->vk.vkCreatePipelineCache(ctx->device, &ci, NULL, &ctx->pipeline_cache);
     }
-    free(blob);
+    ctx->pipeline_cache_status = (int)status;
+    ctx->pipeline_cache_bytes = ci.initialDataSize;
+    free(storage);
+    if (ctx->cache_path[0])
+        jpt_vk_log(ctx, "pipeline cache: %s (%zu bytes, %s cache)", jpt_blob_cache_status_name(status),
+                   ctx->pipeline_cache_bytes, ctx->pipeline_cache_bytes ? "warm" : "cold");
+}
+
+#define JPT_VK_BINDLESS_MAX 4096u
+/* The conventional world set's own sampled images and combined samplers count against the per-stage limit too. */
+#define JPT_VK_BINDLESS_RESERVED 32u
+
+/* Fills *want with only the descriptor-indexing features the bindless path uses; 0 with a reason when one is missing. */
+static int bindless_supported(jpt_vk_context_t* ctx, uint32_t instance_api, VkPhysicalDeviceDescriptorIndexingFeatures* want) {
+    VkPhysicalDeviceDescriptorIndexingFeatures have;
+    VkPhysicalDeviceDescriptorIndexingProperties limits;
+    VkPhysicalDeviceFeatures2 f2;
+    VkPhysicalDeviceProperties2 p2;
+    uint32_t cap;
+    const char* why = NULL;
+    if (instance_api < VK_API_VERSION_1_2 || ctx->props.apiVersion < VK_API_VERSION_1_2 ||
+        !ctx->vk.vkGetPhysicalDeviceFeatures2 || !ctx->vk.vkGetPhysicalDeviceProperties2) {
+        snprintf(ctx->bindless_reason, sizeof ctx->bindless_reason, "the device or loader is older than Vulkan 1.2");
+        return 0;
+    }
+    memset(&have, 0, sizeof have);
+    have.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+    memset(&f2, 0, sizeof f2);
+    f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    f2.pNext = &have;
+    ctx->vk.vkGetPhysicalDeviceFeatures2(ctx->physical_device, &f2);
+    memset(&limits, 0, sizeof limits);
+    limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES;
+    memset(&p2, 0, sizeof p2);
+    p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    p2.pNext = &limits;
+    ctx->vk.vkGetPhysicalDeviceProperties2(ctx->physical_device, &p2);
+    if (!have.runtimeDescriptorArray) why = "no runtime descriptor arrays";
+    else if (!have.shaderSampledImageArrayNonUniformIndexing) why = "no non-uniform sampled image indexing";
+    else if (!have.descriptorBindingPartiallyBound) why = "no partially bound descriptors";
+    else if (!have.descriptorBindingSampledImageUpdateAfterBind) why = "no update-after-bind sampled images";
+    else if (!have.descriptorBindingUpdateUnusedWhilePending) why = "no updates of unused descriptors while pending";
+    cap = limits.maxDescriptorSetUpdateAfterBindSampledImages;
+    if (limits.maxPerStageDescriptorUpdateAfterBindSampledImages < cap) cap = limits.maxPerStageDescriptorUpdateAfterBindSampledImages;
+    cap = cap > JPT_VK_BINDLESS_RESERVED ? cap - JPT_VK_BINDLESS_RESERVED : 0;
+    if (cap > JPT_VK_BINDLESS_MAX) cap = JPT_VK_BINDLESS_MAX;
+    if (!why && cap < 256u) why = "too few update-after-bind sampled images";
+    if (why) {
+        snprintf(ctx->bindless_reason, sizeof ctx->bindless_reason, "%s", why);
+        return 0;
+    }
+    memset(want, 0, sizeof *want);
+    want->sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES;
+    want->runtimeDescriptorArray = VK_TRUE;
+    want->shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+    want->descriptorBindingPartiallyBound = VK_TRUE;
+    want->descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    want->descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+    ctx->bindless_capacity = cap;
+    return 1;
 }
 
 void jpt_vk_context_save_pipeline_cache(const jpt_vk_context_t* ctx) {
     size_t size = 0;
     void* data = NULL;
-    char tmp[544];
-    char dir[512];
-    char* slash;
-    jpt_vk_cache_header_t hdr;
-    FILE* f;
+    jpt_blob_t blob;
 
     if (!ctx || !ctx->initialized || !ctx->cache_path[0] || ctx->pipeline_cache == VK_NULL_HANDLE) return;
     if (ctx->vk.vkGetPipelineCacheData(ctx->device, ctx->pipeline_cache, &size, NULL) != VK_SUCCESS || size == 0 ||
-        size > 64u * 1024u * 1024u)
+        size + 1024u > JPT_BLOB_CACHE_MAX_BYTES)
         return;
-
     data = malloc(size);
     if (!data) return;
-    if (ctx->vk.vkGetPipelineCacheData(ctx->device, ctx->pipeline_cache, &size, data) != VK_SUCCESS) {
-        free(data);
-        return;
-    }
-
-    snprintf(dir, sizeof dir, "%s", ctx->cache_path);
-    slash = strrchr(dir, '/');
-    {
-        char* bslash = strrchr(dir, '\\');
-        if (bslash && (!slash || bslash > slash)) slash = bslash;
-    }
-    if (slash) {
-        *slash = 0;
-        jpt_fs_mkdir(dir);
-    }
-
-    memset(&hdr, 0, sizeof hdr);
-    hdr.magic = JPT_VK_CACHE_MAGIC;
-    hdr.version = JPT_VK_CACHE_VERSION;
-    hdr.vendor_id = ctx->props.vendorID;
-    hdr.device_id = ctx->props.deviceID;
-    memcpy(hdr.pipeline_cache_uuid, ctx->props.pipelineCacheUUID, VK_UUID_SIZE);
-    hdr.data_size = (uint32_t)size;
-
-    snprintf(tmp, sizeof tmp, "%s.tmp", ctx->cache_path);
-    f = fopen(tmp, "wb");
-    if (f) {
-        int ok = fwrite(&hdr, 1, sizeof hdr, f) == sizeof hdr && fwrite(data, 1, size, f) == size;
-        ok = fclose(f) == 0 && ok;
-        if (ok) jpt_fs_replace(tmp, ctx->cache_path);
-        else jpt_fs_remove(tmp);
+    if (ctx->vk.vkGetPipelineCacheData(ctx->device, ctx->pipeline_cache, &size, data) == VK_SUCCESS) {
+        blob.data = data;
+        blob.size = size;
+        jpt_blob_cache_save(ctx->cache_path, jpt_vk_context_cache_fingerprint(ctx, "pipelines"), &blob, 1);
     }
     free(data);
 }
@@ -560,6 +573,8 @@ int jpt_vk_context_init(jpt_vk_context_t* ctx, const jpt_vk_context_desc_t* desc
         const char* dev_exts[2];
         uint32_t dev_ext_count = 0;
         VkDeviceCreateInfo dci;
+        VkPhysicalDeviceDescriptorIndexingFeatures indexing;
+        const int bindless = desc->want_bindless && bindless_supported(ctx, ctx->instance_api, &indexing);
 
         memset(qci, 0, sizeof qci);
         qci[0].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -588,6 +603,7 @@ int jpt_vk_context_init(jpt_vk_context_t* ctx, const jpt_vk_context_desc_t* desc
         dci.enabledExtensionCount = dev_ext_count;
         dci.ppEnabledExtensionNames = dev_ext_count ? dev_exts : NULL;
         dci.pEnabledFeatures = &ctx->enabled_features;
+        if (bindless) dci.pNext = &indexing;
 
         vr = ctx->vk.vkCreateDevice(ctx->physical_device, &dci, NULL, &ctx->device);
         if (vr != VK_SUCCESS) {
@@ -595,6 +611,7 @@ int jpt_vk_context_init(jpt_vk_context_t* ctx, const jpt_vk_context_desc_t* desc
             jpt_vk_context_shutdown(ctx);
             return 0;
         }
+        ctx->bindless = bindless;
     }
 
     if (!jpt_vk_loader_load_device(&ctx->vk, ctx->device, err, sizeof err)) {
@@ -603,6 +620,10 @@ int jpt_vk_context_init(jpt_vk_context_t* ctx, const jpt_vk_context_desc_t* desc
         return 0;
     }
 
+    if (desc->want_bindless) {
+        if (ctx->bindless) jpt_vk_log(ctx, "bindless textures: descriptor indexing on, %u descriptors", ctx->bindless_capacity);
+        else jpt_vk_log(ctx, "bindless textures unavailable: %s; conventional descriptors", ctx->bindless_reason);
+    }
     ctx->vk.vkGetDeviceQueue(ctx->device, ctx->graphics_family, 0, &ctx->graphics_queue);
     ctx->vk.vkGetDeviceQueue(ctx->device, ctx->present_family, 0, &ctx->present_queue);
 

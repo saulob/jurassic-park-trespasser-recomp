@@ -1,4 +1,7 @@
 #version 450
+#ifdef JPT_BINDLESS
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
 
 layout(push_constant) uniform Push {
     vec4 target;
@@ -31,6 +34,17 @@ const uint F_FOG = 16u;
 const uint F_SPECULAR = 32u;
 const uint F_FLAT = 64u;
 
+#ifdef JPT_BINDLESS
+/* Bindless layer word: slice in bits 0-10, the texture's descriptor index in bits 11-19 and 29-31. */
+layout(set = 1, binding = 0) uniform texture2DArray bindless_tex[];
+
+vec4 sample_world(uint layer, vec2 uv, vec2 gx, vec2 gy) {
+    vec3 c = vec3(uv, float(layer & 0x7FFu));
+    uint idx = ((layer >> 11u) & 511u) | ((layer >> 29u) << 9u);
+    uint s_idx = ((layer >> 24u) & 7u) <= 4u ? (layer >> 24u) & 7u : 0u;
+    return textureGrad(sampler2DArray(bindless_tex[nonuniformEXT(idx)], world_samp[nonuniformEXT(s_idx)]), c, gx, gy);
+}
+#else
 #define SAMPLE_SLOT(T) \
     (s_idx == 1u ? textureGrad(sampler2DArray(world_tex[T], world_samp[1]), c, gx, gy) \
    : s_idx == 2u ? textureGrad(sampler2DArray(world_tex[T], world_samp[2]), c, gx, gy) \
@@ -61,6 +75,7 @@ vec4 sample_world(uint layer, vec2 uv, vec2 gx, vec2 gy) {
     default: return SAMPLE_SLOT(0);
     }
 }
+#endif
 
 void main() {
     vec2 dd = in_uv - pc.fx_sky.xy;

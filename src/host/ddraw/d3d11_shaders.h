@@ -1,6 +1,9 @@
 #ifndef TRESPASSER_D3D11_SHADERS_H
 #define TRESPASSER_D3D11_SHADERS_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 enum {
     D3D11_SHADER_VS_TL,
     D3D11_SHADER_PS_FIXED,
@@ -55,6 +58,19 @@ typedef struct {
     const char* entry;
     const char* profile;
 } d3d11_shader_entry_t;
+
+typedef struct {
+    int from_cache;  /* loaded, not compiled */
+    int status;      /* jpt_blob_cache_status_t of the load */
+    unsigned threads;
+    double ms;
+    size_t bytes;
+    uint64_t hash;   /* of every blob, in order */
+} d3d11_shader_set_result_t;
+
+/* Builds the renderer's shader set as a device start does (from the cache at path, or compiled and saved there), then
+ * releases it. source NULL is the renderer's own HLSL. For tests. */
+int d3d11_shader_set_probe(const char* path, const char* source, d3d11_shader_set_result_t* out);
 
 extern const char d3d11_shader_source[];
 extern const d3d11_shader_entry_t d3d11_shader_entries[D3D11_SHADER_COUNT];

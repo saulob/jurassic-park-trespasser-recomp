@@ -13,15 +13,20 @@
 #include <d3d11.h>
 
 #include "ddraw/d3d11_render_thread.h"
+#include "ddraw/d3d11_shaders.h"
 #include "ddraw/d3d_legacy.h"
 #include "ddraw/d3d_translate.h"
 #include "ddraw/renderer_backend.h"
 #include "ddraw/sky_draw.h"
 #include "frame_metrics.h"
 #include "guest_ui_model.h"
+#include "jpt_blob_cache.h"
 #include "jpt_config.h"
+#include "jpt_fs.h"
 #include "jpt_lit.h"
 #include "jpt_texhw.h"
+#include "resource_workers.h"
+#include "texture_prep.h"
 #include "texhw_fixture.h"
 
 #define W 320
@@ -961,6 +966,154 @@ static void test_threaded_rendering(void) {
     use_threading(0, 1);
 }
 
+#define ASYNC_TEXELS 64
+
+static dd_surface_t s_async;
+static uint16_t s_async_texels[ASYNC_TEXELS * ASYNC_TEXELS];
+
+static void use_filter(int filter) {
+    jpt_win_renderer_cfg_t cfg;
+    close_game();
+    memset(&cfg, 0, sizeof cfg);
+    cfg.requested = JPT_RENDERER_D3D11;
+    cfg.filter = filter;
+    cfg.box_w = W;
+    cfg.box_h = H;
+    cfg.msaa = 1;
+    ops->configure(&cfg);
+    ops->device_lost();
+    release_device();
+    CHECK(make_device() && open_game(), "a device with texture filter %d", filter);
+}
+
+/* ARGB1555 with transparent cells, different in each round: mipmaps of binary alpha and colour. */
+static void write_async_texture(unsigned round) {
+    ops->surface_cpu_access(&s_async, 1, CPU_ACCESS_LOCK);
+    for (int y = 0; y < ASYNC_TEXELS; y++)
+        for (int x = 0; x < ASYNC_TEXELS; x++)
+            s_async_texels[y * ASYNC_TEXELS + x] =
+                (uint16_t)((((x / (3 + round)) + y / 5) & 1) ? 0x8000u | ((x + round * 7) & 31) << 10 | (y & 31) << 5 |
+                                                                ((x * y + round) & 31)
+                                                          : 0u);
+    ops->surface_cpu_written(&s_async, NULL);
+}
+
+static void scene_async(unsigned unused) {
+    (void)unused;
+    set(D3DRENDERSTATE_FOGENABLE, 0);
+    set(D3DRENDERSTATE_ALPHATESTENABLE, 1);
+    G.dev.texture = &s_async;
+    quad(0, 0, W, H, WALL_Z, FLOOR_Z, 0xFFFFFFFFu, 255, 255);
+}
+
+/* A mipmapped texture rewritten between frames draws the same pixels when the resource workers prepared it as when the
+ * game thread did, including a texture written twice while its first job waits. */
+static void test_async_textures(void) {
+    static uint32_t on_guest[3][W * H * 16];
+    jpt_wp_stats_t ws;
+    size_t pixels = 0;
+    s_async = G.leaf;
+    s_async.gpu_texture = NULL;
+    s_async.override_id = 0;
+    s_async.width = s_async.height = ASYNC_TEXELS;
+    s_async.pitch = ASYNC_TEXELS * 2;
+    s_async.bits = (BYTE*)s_async_texels;
+    use_filter(D3DR_FILTER_TRILINEAR);
+    for (unsigned round = 0; round < 3; round++) {
+        write_async_texture(round);
+        CHECK(render(0, JPT_AO_OFF, scene_async, 0), "on the game thread: round %u", round);
+        pixels = g_picture_pixels < W * H * 16 ? g_picture_pixels : W * H * 16;
+        memcpy(on_guest[round], g_picture[0], pixels * 4);
+    }
+    ops->surface_freed(&s_async);
+    s_async.gpu_texture = NULL;
+
+    CHECK(rw_start(2), "resource workers");
+    for (unsigned round = 0; round < 3; round++) {
+        if (round == 2) write_async_texture(0);
+        write_async_texture(round);
+        CHECK(render(0, JPT_AO_OFF, scene_async, 0), "on the workers: round %u", round);
+        CHECK(!memcmp(on_guest[round], g_picture[0], pixels * 4), "round %u: the workers' preparation draws the same "
+              "pixels", round);
+    }
+    jpt_wp_get_stats(rw_pool(), &ws);
+    CHECK(ws.submitted >= 4 && ws.run_on_workers + ws.run_inline >= 3,
+          "texture jobs ran (%llu submitted, %llu on workers, %llu on the game thread)", ws.submitted, ws.run_on_workers,
+          ws.run_inline);
+    ops->surface_freed(&s_async);
+    s_async.gpu_texture = NULL;
+    tp_forget_all();
+    rw_stop();
+    use_filter(D3DR_FILTER_POINT);
+}
+
+static int file_exists(const char* path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
+
+static void flip_byte(const char* path, long at) {
+    FILE* fp = fopen(path, "r+b");
+    int c;
+    if (!fp) return;
+    fseek(fp, at, SEEK_SET);
+    c = fgetc(fp);
+    fseek(fp, at, SEEK_SET);
+    fputc(c ^ 0x5A, fp);
+    fclose(fp);
+}
+
+/* The D3D11 shader cache as a device start uses it: cold, warm, damaged, made for other shaders, off, a source that
+ * does not compile, and compilation spread over the resource workers. */
+static void test_shader_cache(void) {
+    char tmp[MAX_PATH], dir[MAX_PATH], path[MAX_PATH + 32], other[MAX_PATH + 32], partial[MAX_PATH + 40];
+    d3d11_shader_set_result_t cold, warm, damaged, foreign, off, spread;
+    static char variant[200000];
+    DWORD n = GetTempPathA(sizeof tmp, tmp);
+    if (!n || n >= sizeof tmp) {
+        CHECK(0, "temporary folder");
+        return;
+    }
+    snprintf(dir, sizeof dir, "%sjpt_ao_fog_shader_cache_%lu", tmp, (unsigned long)GetCurrentProcessId());
+    if (!strstr(dir, "jpt_ao_fog_shader_cache_") || !jpt_fs_mkdir(dir)) {
+        CHECK(0, "shader cache test folder %s", dir);
+        return;
+    }
+    snprintf(path, sizeof path, "%s\\d3d11_shaders.cache", dir);
+    snprintf(other, sizeof other, "%s\\not_compiled.cache", dir);
+    snprintf(partial, sizeof partial, "%s.tmp", path);
+
+    CHECK(d3d11_shader_set_probe(path, NULL, &cold) && !cold.from_cache && cold.status == JPT_BLOB_CACHE_MISSING &&
+              cold.bytes > 0,
+          "a cold cache compiles every shader (%zu bytes, %.1f ms)", cold.bytes, cold.ms);
+    CHECK(file_exists(path) && !file_exists(partial), "the cache is written whole, through a renamed temporary file");
+    CHECK(d3d11_shader_set_probe(path, NULL, &warm) && warm.from_cache && warm.hash == cold.hash && warm.bytes == cold.bytes,
+          "a warm cache returns the compiled bytecode unchanged (%.1f ms against %.1f)", warm.ms, cold.ms);
+
+    flip_byte(path, 200);
+    CHECK(d3d11_shader_set_probe(path, NULL, &damaged) && !damaged.from_cache && damaged.status == JPT_BLOB_CACHE_DAMAGED &&
+              damaged.hash == cold.hash,
+          "a damaged cache is rejected and the shaders compiled again (status %d)", damaged.status);
+    CHECK(d3d11_shader_set_probe(path, NULL, &warm) && warm.from_cache, "the rejected cache was replaced");
+
+    snprintf(variant, sizeof variant, "%s\n// another shader set\n", d3d11_shader_source);
+    CHECK(d3d11_shader_set_probe(path, variant, &foreign) && !foreign.from_cache &&
+              foreign.status == JPT_BLOB_CACHE_OTHER_FINGERPRINT,
+          "a cache made for other shaders is rejected (status %d)", foreign.status);
+
+    CHECK(d3d11_shader_set_probe(NULL, NULL, &off) && !off.from_cache && off.hash == cold.hash && !file_exists(other),
+          "with the cache off the shaders compile and nothing is written");
+    CHECK(!d3d11_shader_set_probe(other, "this is not HLSL", &off) && !file_exists(other),
+          "a source that does not compile fails the start and leaves no cache");
+
+    CHECK(rw_start(3), "resource workers");
+    CHECK(d3d11_shader_set_probe(NULL, NULL, &spread) && spread.threads == rw_threads() + 1u && spread.hash == cold.hash,
+          "compiled side by side on %u threads, the same bytecode", spread.threads);
+    rw_stop();
+
+    jpt_fs_remove(path);
+    jpt_fs_remove(partial);
+    jpt_fs_remove(other);
+    CHECK(jpt_fs_remove_dir(dir), "the test folder is left empty and removed");
+}
+
 int main(void) {
     g_stub_frames_allowed = 1;
     g_stub_ui = GUEST_UI_GAMEPLAY;
@@ -991,6 +1144,8 @@ int main(void) {
     test_sky_layers();
     test_threaded_rendering();
     test_gpu_timing();
+    test_shader_cache();
+    test_async_textures();
     CHECK(P.submits > 0, "frames were presented");
     close_game();
     ops->device_lost();

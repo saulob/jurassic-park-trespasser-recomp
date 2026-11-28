@@ -23,6 +23,7 @@
 #include "debug_menu.h"
 #include "frame_metrics.h"
 #include "frame_pacing.h"
+#include "resource_workers.h"
 #include "jpt_frame_pacer.h"
 #include "jpt_display.h"
 #include "vk_context.h"
@@ -191,6 +192,7 @@ static void usage(void) {
            "                  [--skip-intro on|off] [--ambient-occlusion off|low|medium|high|ultra]\n"
            "                  [--threaded-rendering on|off] [--frame-queue 1|2] [--low-latency on|off]\n"
            "                  [--fps-limit unlimited|30|60|90|120|144|165|240|monitor]\n"
+           "                  [--async-resources on|off] [--shader-cache on|off] [--bindless-textures on|off]\n"
            "                  [--original-engine-limits] [--debug-d3d-output MODE] [--ddraw-cert-dialog]\n"
            "                  [--legacy-safemode-dialog] [--software-water] [--lifted-water] [--perf-log]\n"
            "                  [--analyze-custom-level PACKAGE [--json]]\n"
@@ -254,6 +256,9 @@ static int parse_options(int argc, char** argv, options_t* o) {
         { "--frame-queue", JPT_KEY_FRAME_QUEUE },
         { "--low-latency", JPT_KEY_LOW_LATENCY },
         { "--fps-limit", JPT_KEY_FPS_LIMIT },
+        { "--async-resources", JPT_KEY_ASYNC_RESOURCES },
+        { "--shader-cache", JPT_KEY_SHADER_CACHE },
+        { "--bindless-textures", JPT_KEY_BINDLESS_TEXTURES },
     };
     o->game_dir = getenv("TRESPASSER_GAME_DIR");
     if (!o->game_dir) o->game_dir = default_game_dir();
@@ -478,6 +483,8 @@ static void log_settings(const jpt_config_t* c, jpt_size_t box, int monitor_w, i
     host_log("settings", "threaded rendering %s, frame queue %u, low latency mode %s, frame rate limit %s",
              c->threaded_rendering ? "on" : "off", c->frame_queue, c->low_latency ? "on" : "off",
              jpt_fps_limit_keys[c->fps_limit]);
+    host_log("settings", "async resource preparation %s, shader cache %s, bindless textures %s (Vulkan)",
+             c->async_resources ? "on" : "off", c->shader_cache ? "on" : "off", c->bindless_textures ? "on" : "off");
     if (box.width > 0) {
         const char* hw_name = (c->renderer == JPT_RENDERER_VULKAN)  ? "Vulkan"
                               : (c->renderer == JPT_RENDERER_D3D11) ? "D3D11"
@@ -769,14 +776,19 @@ static int host_main(int argc, char** argv) {
     renderer_filter(&cfg, opt.dev_filter, &filter, &anisotropy);
     {
         jpt_win_renderer_cfg_t rcfg;
-        char vk_cache[MAX_PATH];
+        char vk_cache[MAX_PATH], cache_dir[MAX_PATH];
         memset(&rcfg, 0, sizeof rcfg);
         _snprintf(vk_cache, sizeof vk_cache - 1, "%s\\cache\\vulkan_pipeline.cache", user.root);
         vk_cache[sizeof vk_cache - 1] = 0;
+        _snprintf(cache_dir, sizeof cache_dir - 1, "%s\\cache", user.root);
+        cache_dir[sizeof cache_dir - 1] = 0;
         rcfg.requested = (jpt_renderer_t)cfg.renderer;
         rcfg.system_ddraw = opt.system_ddraw;
         rcfg.gpu_request = cfg.graphics_card;
-        rcfg.cache_path = vk_cache;
+        rcfg.cache_path = cfg.shader_cache ? vk_cache : NULL;
+        rcfg.shader_cache = cfg.shader_cache;
+        rcfg.bindless = cfg.bindless_textures;
+        rcfg.cache_dir = cache_dir;
         rcfg.box_w = (unsigned)box.width;
         rcfg.box_h = (unsigned)box.height;
         rcfg.filter = filter;
@@ -792,6 +804,15 @@ static int host_main(int argc, char** argv) {
         rcfg.frame_queue = jpt_frame_queue_depth(cfg.threaded_rendering, cfg.frame_queue, cfg.low_latency);
         rcfg.low_latency = cfg.low_latency;
         renderer_backend_configure(&rcfg);
+    }
+    if (cfg.async_resources && cfg.renderer != JPT_RENDERER_SOFTWARE) {
+        if (rw_start(0))
+            host_log("renderer", "async resource preparation: %u worker threads (%u logical processors)", rw_threads(),
+                     jpt_wp_logical_processors());
+        else
+            host_log("renderer", "async resource preparation: no worker thread could start; textures are prepared on "
+                     "the game thread");
+        fm_set_resource_workers(rw_threads());
     }
     if (opt.debug_d3d_output && !d3dr_set_debug_output(opt.debug_d3d_output)) return HOST_EXIT_SETUP;
     window_host_set_mouse_sensitivity(cfg.mouse_sensitivity);

@@ -50,14 +50,19 @@ void d3d11rt_on_presented(void (*fn)(const d3d11rt_presented_t* p));
 /* Called on the thread that owns the immediate context right after each frame's Present (GPU timestamp reads). */
 void d3d11rt_after_frame(void (*fn)(ID3D11DeviceContext* immediate));
 
+enum { D3D11RT_DATA_GEOMETRY, D3D11RT_DATA_TEXTURE, D3D11RT_DATA_COMPOSITE, D3D11RT_DATA_OTHER };
+
 /* UpdateSubresource on the recording context. Without driver command lists the runtime offsets the source of a
  * deferred update by the box origin a second time; the pointer is compensated here. */
 void d3d11rt_update_subresource(ID3D11Resource* resource, UINT subresource, const D3D11_BOX* box, const void* data,
-                                UINT row_pitch, UINT depth_pitch);
-/* Bytes copied into the recording (Map writes, updates), counted only while recording is deferred. */
-void d3d11rt_note_snapshot(size_t bytes);
+                                UINT row_pitch, UINT depth_pitch, int kind);
+/* Data given to the recording (Map writes, updates), counted only while recording is deferred: the texels or bytes
+ * the call carries, not what the runtime or driver copies internally. */
+void d3d11rt_note_snapshot(size_t bytes, int kind);
 
 void d3d11rt_summary(void);
+/* Cumulative guest thread time blocked on the render thread: queue slots and waits for it to go idle. */
+double d3d11rt_guest_wait_ms(void);
 void d3d11rt_get_stats(jpt_rq_stats_t* out);
 
 #ifdef __cplusplus

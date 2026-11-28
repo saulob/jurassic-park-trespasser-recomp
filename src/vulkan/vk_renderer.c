@@ -10,6 +10,8 @@
 
 #include "jpt_config.h"
 #include "jpt_render_queue.h"
+#include "jpt_blob_cache.h"
+#include "jpt_worker_pool.h"
 
 #define JPT_VK_MAX_POOLS 128
 #define JPT_VK_WORLD_SAMPLERS (JPT_VK_SAMPLER_CLASSES * 4)
@@ -85,6 +87,7 @@ typedef struct {
     jpt_vk_allocation_t alloc;
     VkImageView view;
     VkImageLayout layout;
+    uint32_t bindless_index; /* 0: none yet */
 } vk_tex_pool_t;
 
 typedef struct {
@@ -102,6 +105,7 @@ typedef struct {
     jpt_vk_allocation_t alloc;
     VkImageView view;
     VkImageLayout layout;
+    uint32_t bindless_index; /* standalone textures only; 0: none yet */
 } vk_tex_slot_t;
 
 typedef struct {
@@ -117,6 +121,17 @@ typedef struct {
     uint64_t hash;
     VkPipeline pipeline;
 } vk_pipe_entry_t;
+
+/* A remembered pipeline being created ahead of its first draw. */
+typedef struct {
+    const struct jpt_vk_renderer_s* r;
+    jpt_vk_pipeline_key_t key;
+    uint64_t hash;
+    jpt_wp_job_t* job;
+    VkPipeline pipeline; /* written by the job */
+    VkResult result;
+    int taken;
+} vk_prewarm_t;
 
 typedef struct {
     int active;
@@ -163,6 +178,7 @@ typedef struct {
     VkPipeline pipe;
     VkImageView views[16];
     uint32_t view_count;
+    int bindless;
     vk_world_push_t push;
     VkViewport vp;
     VkRect2D sc;
@@ -206,6 +222,18 @@ struct jpt_vk_renderer_s {
     /* Layouts & Descriptor Pools */
     VkDescriptorSetLayout world_dsl;
     VkPipelineLayout world_pl;
+    /* Bindless world textures: set 1 of bindless_pl holds every texture view at a stable index (0 is the fallback);
+     * an index is reused only after the frames that drew with it have finished. */
+    int bindless;
+    VkDescriptorSetLayout bindless_dsl;
+    VkDescriptorPool bindless_pool;
+    VkDescriptorSet bindless_set;
+    VkPipelineLayout bindless_pl;
+    uint32_t bindless_cap, bindless_limit, bindless_next, bindless_live;
+    uint32_t* bindless_free;
+    uint32_t bindless_free_count;
+    struct { uint32_t index; uint64_t seq; }* bindless_retired;
+    uint32_t bindless_retired_count, bindless_retired_cap;
     VkDescriptorSetLayout quad_dsl;
     VkPipelineLayout quad_pl;
     VkDescriptorPool desc_pool;
@@ -232,6 +260,7 @@ struct jpt_vk_renderer_s {
     size_t ui_expand_cap;
     int ui_active;
     int world_bound_valid;
+    int world_bound_bindless;
     int break_reason;
     uint32_t ov_count;
     uint8_t* ov_rgba[64];
@@ -378,6 +407,9 @@ struct jpt_vk_renderer_s {
 
     /* Cached pipelines */
     vk_pipe_entry_t world_pipes[JPT_VK_MAX_PIPELINES];
+    vk_prewarm_t* prewarm;
+    unsigned prewarm_count;
+    jpt_worker_pool_t* workers;
     VkPipeline present_pipe;
     VkPipeline present_blend_pipe;
     VkPipeline present_premul_pipe;
@@ -1589,21 +1621,19 @@ static int create_quad_pipeline(jpt_vk_renderer_t* r, VkRenderPass rp, jpt_vk_sh
     return create_quad_pipeline_ex(r, rp, frag_id, blend_mode, VK_SAMPLE_COUNT_1_BIT, 0, out_pipe);
 }
 
-static VkPipeline get_or_create_world_pipeline(jpt_vk_renderer_t* r, const jpt_vk_pipeline_key_t* key) {
-    uint64_t h = jpt_vk_pipeline_key_hash(key);
-    int free_slot = -1;
-    for (int i = 0; i < JPT_VK_MAX_PIPELINES; i++) {
-        if (r->world_pipes[i].used) {
-            if (r->world_pipes[i].hash == h && jpt_vk_pipeline_key_equal(&r->world_pipes[i].key, key)) {
-                r->stats.pipeline_cache_hits++;
-                return r->world_pipes[i].pipeline;
-            }
-        } else if (free_slot < 0) {
-            free_slot = i;
-        }
+static jpt_vk_shader_id_t bindless_frag(jpt_vk_shader_id_t frag) {
+    switch (frag) {
+    case JPT_VK_SH_WATER_FRAG: return JPT_VK_SH_WATER_BL_FRAG;
+    case JPT_VK_SH_SKY_FRAG: return JPT_VK_SH_SKY_BL_FRAG;
+    case JPT_VK_SH_LIT_FRAG: return JPT_VK_SH_LIT_BL_FRAG;
+    default: return JPT_VK_SH_FIXED_BL_FRAG;
     }
-    if (free_slot < 0) return VK_NULL_HANDLE;
+}
 
+/* Reads only what the device and renderer fixed at creation, so resource workers may run it beside the guest thread;
+ * the pipeline cache is created without the externally-synchronised flag, so threads may share it. */
+static VkResult build_world_pipeline(const jpt_vk_renderer_t* r, const jpt_vk_pipeline_key_t* key, VkPipeline* out) {
+    const int bindless = key->reserved[0] != 0;
     jpt_vk_shader_id_t frag = (key->shader_kind == JPT_VK_SHADER_WATER) ? JPT_VK_SH_WATER_FRAG
                             : (key->shader_kind == JPT_VK_SHADER_SKY)   ? JPT_VK_SH_SKY_FRAG
                             : (key->shader_kind == JPT_VK_SHADER_LIT)   ? JPT_VK_SH_LIT_FRAG
@@ -1623,7 +1653,6 @@ static VkPipeline get_or_create_world_pipeline(jpt_vk_renderer_t* r, const jpt_v
     VkDynamicState dyns[3] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS };
     VkPipelineDynamicStateCreateInfo ds;
     VkGraphicsPipelineCreateInfo pci;
-    VkPipeline pipe = VK_NULL_HANDLE;
 
     memset(stages, 0, sizeof stages);
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -1632,7 +1661,7 @@ static VkPipeline get_or_create_world_pipeline(jpt_vk_renderer_t* r, const jpt_v
     stages[0].pName = "main";
     stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = r->shaders[frag];
+    stages[1].module = r->shaders[bindless ? bindless_frag(frag) : frag];
     stages[1].pName = "main";
 
     memset(vattr, 0, sizeof vattr);
@@ -1730,23 +1759,332 @@ static VkPipeline get_or_create_world_pipeline(jpt_vk_renderer_t* r, const jpt_v
     pci.pDepthStencilState = &dss;
     pci.pColorBlendState = &cb;
     pci.pDynamicState = &ds;
-    pci.layout = r->world_pl;
+    pci.layout = bindless ? r->bindless_pl : r->world_pl;
     pci.renderPass = r->scene_rp_load;
 
-    double create_start = r->collect_timings ? now_ms() : 0.0;
-    VkResult pvr = r->ctx.vk.vkCreateGraphicsPipelines(r->ctx.device, r->ctx.pipeline_cache, 1, &pci, NULL, &pipe);
-    if (r->collect_timings) r->stats.cpu_pipeline_ms += now_ms() - create_start;
+    *out = VK_NULL_HANDLE;
+    return r->ctx.vk.vkCreateGraphicsPipelines(r->ctx.device, r->ctx.pipeline_cache, 1, &pci, NULL, out);
+}
+
+static VkPipeline publish_world_pipeline(jpt_vk_renderer_t* r, int slot, const jpt_vk_pipeline_key_t* key, uint64_t h,
+                                         VkPipeline pipe) {
+    r->ctx.lifetime.pipelines++;
+    r->stats.pipelines_created++;
+    r->world_pipes[slot].used = 1;
+    r->world_pipes[slot].key = *key;
+    r->world_pipes[slot].hash = h;
+    r->world_pipes[slot].pipeline = pipe;
+    return pipe;
+}
+
+static void run_prewarm(void* ctx) {
+    vk_prewarm_t* p = (vk_prewarm_t*)ctx;
+    p->result = build_world_pipeline(p->r, &p->key, &p->pipeline);
+}
+
+/* A prewarm of this key: its pipeline once created (waiting for, or running, its job), or VK_NULL_HANDLE. */
+static VkPipeline take_prewarmed(jpt_vk_renderer_t* r, const jpt_vk_pipeline_key_t* key, uint64_t h) {
+    for (unsigned i = 0; i < r->prewarm_count; i++) {
+        vk_prewarm_t* p = &r->prewarm[i];
+        if (p->taken || p->hash != h || !jpt_vk_pipeline_key_equal(&p->key, key)) continue;
+        if (p->job) {
+            jpt_wp_wait(r->workers, p->job);
+            jpt_wp_release(r->workers, p->job);
+            p->job = NULL;
+        }
+        p->taken = 1;
+        if (p->result != VK_SUCCESS) return VK_NULL_HANDLE;
+        r->stats.pipelines_prewarmed++;
+        return p->pipeline;
+    }
+    return VK_NULL_HANDLE;
+}
+
+static VkPipeline get_or_create_world_pipeline(jpt_vk_renderer_t* r, const jpt_vk_pipeline_key_t* key) {
+    uint64_t h = jpt_vk_pipeline_key_hash(key);
+    int free_slot = -1;
+    for (int i = 0; i < JPT_VK_MAX_PIPELINES; i++) {
+        if (r->world_pipes[i].used) {
+            if (r->world_pipes[i].hash == h && jpt_vk_pipeline_key_equal(&r->world_pipes[i].key, key)) {
+                r->stats.pipeline_cache_hits++;
+                return r->world_pipes[i].pipeline;
+            }
+        } else if (free_slot < 0) {
+            free_slot = i;
+        }
+    }
+    if (free_slot < 0) return VK_NULL_HANDLE;
+    {
+        VkPipeline warm = take_prewarmed(r, key, h);
+        if (warm != VK_NULL_HANDLE) return publish_world_pipeline(r, free_slot, key, h, warm);
+    }
+
+    VkPipeline pipe = VK_NULL_HANDLE;
+    double create_start = now_ms(), took;
+    VkResult pvr = build_world_pipeline(r, key, &pipe);
+    took = now_ms() - create_start;
+    if (r->collect_timings) r->stats.cpu_pipeline_ms += took;
+    if (r->in_frame) {
+        r->stats.pipelines_first_use++;
+        r->stats.first_use_ms += took;
+    }
     if (pvr != VK_SUCCESS) {
         jpt_vk_log(&r->ctx, "vkCreateGraphicsPipelines failed: %s (%d)", jpt_vk_result_str(pvr), (int)pvr);
         return VK_NULL_HANDLE;
     }
-    r->ctx.lifetime.pipelines++;
-    r->stats.pipelines_created++;
-    r->world_pipes[free_slot].used = 1;
-    r->world_pipes[free_slot].key = *key;
-    r->world_pipes[free_slot].hash = h;
-    r->world_pipes[free_slot].pipeline = pipe;
-    return pipe;
+    return publish_world_pipeline(r, free_slot, key, h, pipe);
+}
+
+/* ---- pipelines remembered between sessions ---- */
+
+static void pipeline_keys_path(const jpt_vk_renderer_t* r, char* out, size_t cap) {
+    out[0] = 0;
+    if (r->ctx.cache_path[0]) snprintf(out, cap, "%s.keys", r->ctx.cache_path);
+}
+
+static uint64_t pipeline_keys_fingerprint(const jpt_vk_renderer_t* r) {
+    uint32_t key_bytes = (uint32_t)sizeof(jpt_vk_pipeline_key_t);
+    const uint64_t base = jpt_vk_context_cache_fingerprint(&r->ctx, "pipeline keys");
+    return jpt_blob_cache_hash(base, &key_bytes, sizeof key_bytes);
+}
+
+/* Only keys this device and the current render passes can build. */
+static int prewarm_usable(const jpt_vk_renderer_t* r, const jpt_vk_pipeline_key_t* k) {
+    const uint8_t pass = (uint8_t)(r->active_msaa > 1 ? JPT_VK_RP_SCENE_MSAA : JPT_VK_RP_SCENE);
+    if (k->sample_count != r->active_msaa || k->renderpass_kind != pass) return 0;
+    if (k->fill_mode != VK_POLYGON_MODE_FILL && !r->ctx.gpu.has_fill_non_solid) return 0;
+    if (k->shader_kind == JPT_VK_SHADER_WATER && !r->cfg.water_refraction) return 0;
+    if (k->shader_kind == JPT_VK_SHADER_SKY && !r->cfg.enhanced_sky) return 0;
+    if (k->reserved[0] && !r->bindless) return 0;
+    return k->shader_kind <= JPT_VK_SHADER_LIT;
+}
+
+static void start_prewarm(jpt_vk_renderer_t* r) {
+    char path[600];
+    jpt_blob_t blob;
+    void* storage = NULL;
+    const jpt_vk_pipeline_key_t* keys;
+    unsigned n, started = 0;
+    double start = now_ms();
+    pipeline_keys_path(r, path, sizeof path);
+    if (!path[0] || jpt_blob_cache_load(path, pipeline_keys_fingerprint(r), 1, &blob, &storage) != JPT_BLOB_CACHE_OK)
+        return;
+    keys = (const jpt_vk_pipeline_key_t*)blob.data;
+    n = (unsigned)(blob.size / sizeof *keys);
+    if (n > JPT_VK_MAX_PIPELINES) n = JPT_VK_MAX_PIPELINES;
+    if (!r->workers && !r->ctx.pipeline_cache_bytes) {
+        /* Without workers a cold driver cache would make this a long stall at start. */
+        free(storage);
+        return;
+    }
+    r->prewarm = (vk_prewarm_t*)calloc(n ? n : 1u, sizeof *r->prewarm);
+    if (!r->prewarm) {
+        free(storage);
+        return;
+    }
+    for (unsigned i = 0; i < n; i++) {
+        vk_prewarm_t* p = &r->prewarm[r->prewarm_count];
+        if (!prewarm_usable(r, &keys[i])) continue;
+        p->r = r;
+        p->key = keys[i];
+        p->hash = jpt_vk_pipeline_key_hash(&keys[i]);
+        p->job = r->workers ? jpt_wp_submit(r->workers, 0, run_prewarm, p) : NULL;
+        if (!p->job) run_prewarm(p);
+        r->prewarm_count++;
+        started++;
+    }
+    free(storage);
+    jpt_vk_log(&r->ctx, "pipelines from earlier sessions: %u of %u started %s (%.1f ms on this thread)", started, n,
+               r->workers ? "on the resource workers" : "here, from the warm pipeline cache", now_ms() - start);
+}
+
+/* Before anything a prewarm job reads goes away. */
+static void finish_prewarm(jpt_vk_renderer_t* r) {
+    for (unsigned i = 0; i < r->prewarm_count; i++) {
+        vk_prewarm_t* p = &r->prewarm[i];
+        if (p->job) {
+            if (!jpt_wp_cancel(r->workers, p->job)) jpt_wp_wait(r->workers, p->job);
+            jpt_wp_release(r->workers, p->job);
+            p->job = NULL;
+        }
+        if (!p->taken && p->pipeline != VK_NULL_HANDLE) r->ctx.vk.vkDestroyPipeline(r->ctx.device, p->pipeline, NULL);
+        p->taken = 1;
+    }
+    free(r->prewarm);
+    r->prewarm = NULL;
+    r->prewarm_count = 0;
+}
+
+static void save_pipeline_keys(const jpt_vk_renderer_t* r) {
+    jpt_vk_pipeline_key_t keys[JPT_VK_MAX_PIPELINES];
+    jpt_blob_t blob;
+    char path[600];
+    unsigned n = 0;
+    pipeline_keys_path(r, path, sizeof path);
+    if (!path[0]) return;
+    for (int i = 0; i < JPT_VK_MAX_PIPELINES; i++)
+        if (r->world_pipes[i].used) keys[n++] = r->world_pipes[i].key;
+    if (!n) return;
+    blob.data = keys;
+    blob.size = n * sizeof keys[0];
+    jpt_blob_cache_save(path, pipeline_keys_fingerprint(r), &blob, 1);
+}
+
+/* ---- bindless descriptor indices ---- */
+
+static int create_bindless(jpt_vk_renderer_t* r) {
+    const jpt_vk_loader_t* vk = &r->ctx.vk;
+    const VkDescriptorBindingFlags flags = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+                                           VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
+                                           VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+    VkDescriptorSetLayoutBindingFlagsCreateInfo bf;
+    VkDescriptorSetLayoutBinding b;
+    VkDescriptorSetLayoutCreateInfo lci;
+    VkDescriptorPoolSize size;
+    VkDescriptorPoolCreateInfo pci;
+    VkDescriptorSetAllocateInfo ai;
+    VkDescriptorSetLayout layouts[2];
+    VkPushConstantRange pcr;
+    VkPipelineLayoutCreateInfo plci;
+
+    r->bindless_cap = r->ctx.bindless_capacity;
+    if (r->bindless_limit && r->bindless_limit < r->bindless_cap) r->bindless_cap = r->bindless_limit;
+    memset(&bf, 0, sizeof bf);
+    bf.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+    bf.bindingCount = 1;
+    bf.pBindingFlags = &flags;
+    memset(&b, 0, sizeof b);
+    b.binding = 0;
+    b.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    b.descriptorCount = r->bindless_cap;
+    b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    memset(&lci, 0, sizeof lci);
+    lci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    lci.pNext = &bf;
+    lci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+    lci.bindingCount = 1;
+    lci.pBindings = &b;
+    if (vk->vkCreateDescriptorSetLayout(r->ctx.device, &lci, NULL, &r->bindless_dsl) != VK_SUCCESS) return 0;
+
+    size.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    size.descriptorCount = r->bindless_cap;
+    memset(&pci, 0, sizeof pci);
+    pci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    pci.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+    pci.maxSets = 1;
+    pci.poolSizeCount = 1;
+    pci.pPoolSizes = &size;
+    if (vk->vkCreateDescriptorPool(r->ctx.device, &pci, NULL, &r->bindless_pool) != VK_SUCCESS) return 0;
+
+    memset(&ai, 0, sizeof ai);
+    ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    ai.descriptorPool = r->bindless_pool;
+    ai.descriptorSetCount = 1;
+    ai.pSetLayouts = &r->bindless_dsl;
+    if (vk->vkAllocateDescriptorSets(r->ctx.device, &ai, &r->bindless_set) != VK_SUCCESS) return 0;
+
+    layouts[0] = r->world_dsl;
+    layouts[1] = r->bindless_dsl;
+    pcr.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    pcr.offset = 0;
+    pcr.size = sizeof(vk_world_push_t);
+    memset(&plci, 0, sizeof plci);
+    plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    plci.setLayoutCount = 2;
+    plci.pSetLayouts = layouts;
+    plci.pushConstantRangeCount = 1;
+    plci.pPushConstantRanges = &pcr;
+    if (vk->vkCreatePipelineLayout(r->ctx.device, &plci, NULL, &r->bindless_pl) != VK_SUCCESS) return 0;
+    r->ctx.lifetime.pipeline_layouts++;
+
+    r->bindless_free = (uint32_t*)malloc(r->bindless_cap * sizeof *r->bindless_free);
+    if (!r->bindless_free) return 0;
+    r->bindless_next = 1;
+    return 1;
+}
+
+static void destroy_bindless(jpt_vk_renderer_t* r) {
+    const jpt_vk_loader_t* vk = &r->ctx.vk;
+    if (r->bindless_pl != VK_NULL_HANDLE) {
+        vk->vkDestroyPipelineLayout(r->ctx.device, r->bindless_pl, NULL);
+        r->ctx.lifetime.pipeline_layouts--;
+    }
+    if (r->bindless_pool != VK_NULL_HANDLE) vk->vkDestroyDescriptorPool(r->ctx.device, r->bindless_pool, NULL);
+    if (r->bindless_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(r->ctx.device, r->bindless_dsl, NULL);
+    r->bindless_pl = VK_NULL_HANDLE;
+    r->bindless_pool = VK_NULL_HANDLE;
+    r->bindless_dsl = VK_NULL_HANDLE;
+    r->bindless_set = VK_NULL_HANDLE;
+    free(r->bindless_free);
+    free(r->bindless_retired);
+    r->bindless_free = NULL;
+    r->bindless_retired = NULL;
+    r->bindless = 0;
+}
+
+static void write_bindless(jpt_vk_renderer_t* r, uint32_t index, VkImageView view) {
+    VkDescriptorImageInfo ii;
+    VkWriteDescriptorSet w;
+    ii.sampler = VK_NULL_HANDLE;
+    ii.imageView = view;
+    ii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    memset(&w, 0, sizeof w);
+    w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w.dstSet = r->bindless_set;
+    w.dstBinding = 0;
+    w.dstArrayElement = index;
+    w.descriptorCount = 1;
+    w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    w.pImageInfo = &ii;
+    r->ctx.vk.vkUpdateDescriptorSets(r->ctx.device, 1, &w, 0, NULL);
+    r->stats.descriptor_updates++;
+}
+
+/* A new index for a view no command buffer has seen: allowed while the set is bound (update-after-bind) and while
+ * earlier frames using other indices are pending (update-unused-while-pending). 0 when the set is full. */
+static uint32_t bindless_alloc(jpt_vk_renderer_t* r, VkImageView view) {
+    uint32_t index;
+    if (r->bindless_free_count) index = r->bindless_free[--r->bindless_free_count];
+    else if (r->bindless_next < r->bindless_cap) index = r->bindless_next++;
+    else return 0;
+    write_bindless(r, index, view);
+    r->bindless_live++;
+    if (r->bindless_live > r->stats.bindless_slots_peak) r->stats.bindless_slots_peak = r->bindless_live;
+    return index;
+}
+
+static void bindless_retire(jpt_vk_renderer_t* r, uint32_t* index) {
+    if (!*index) return;
+    if (r->bindless_retired_count == r->bindless_retired_cap) {
+        uint32_t cap = r->bindless_retired_cap ? r->bindless_retired_cap * 2u : 64u;
+        void* grown = realloc(r->bindless_retired, (size_t)cap * sizeof *r->bindless_retired);
+        if (!grown) {
+            /* Never reused rather than reused too early. */
+            r->bindless_live--;
+            *index = 0;
+            return;
+        }
+        r->bindless_retired = grown;
+        r->bindless_retired_cap = cap;
+    }
+    r->bindless_retired[r->bindless_retired_count].index = *index;
+    r->bindless_retired[r->bindless_retired_count].seq = r->frame_seq + (r->in_frame ? 1u : 0u);
+    r->bindless_retired_count++;
+    *index = 0;
+}
+
+static void drain_bindless(jpt_vk_renderer_t* r, int force_all, uint64_t completed_seq) {
+    uint32_t dst = 0;
+    for (uint32_t i = 0; i < r->bindless_retired_count; i++) {
+        if (force_all || r->bindless_retired[i].seq <= completed_seq) {
+            r->bindless_free[r->bindless_free_count++] = r->bindless_retired[i].index;
+            r->bindless_live--;
+            r->stats.bindless_retired++;
+        } else {
+            r->bindless_retired[dst++] = r->bindless_retired[i];
+        }
+    }
+    r->bindless_retired_count = dst;
 }
 
 static void retire_image(jpt_vk_renderer_t* r, VkImage* img, jpt_vk_allocation_t* alloc, VkImageView* view) {
@@ -1778,11 +2116,12 @@ static void retire_image(jpt_vk_renderer_t* r, VkImage* img, jpt_vk_allocation_t
 static void drain_retired_images(jpt_vk_renderer_t* r, int force_all) {
     uint64_t completed_seq = 0;
     uint32_t dst = 0;
-    if (!r->retired_count) return;
     if (!force_all) {
         if (r->frame_seq + 1u < (uint64_t)JPT_VK_FRAMES_IN_FLIGHT) return;
         completed_seq = r->frame_seq + 1u - (uint64_t)JPT_VK_FRAMES_IN_FLIGHT;
     }
+    if (r->bindless_retired_count) drain_bindless(r, force_all, completed_seq);
+    if (!r->retired_count) return;
     for (uint32_t i = 0; i < r->retired_count; i++) {
         vk_retired_img_t* e = &r->retired[i];
         if (force_all || e->retire_seq <= completed_seq) {
@@ -2078,6 +2417,7 @@ static void reclaim_empty_pools(jpt_vk_renderer_t* r) {
     for (int i = 1; i < JPT_VK_MAX_POOLS; i++) {
         vk_tex_pool_t* p = &r->pools[i];
         if (!p->used || p->live) continue;
+        bindless_retire(r, &p->bindless_index);
         retire_image(r, &p->image, &p->alloc, &p->view);
         memset(p, 0, sizeof *p);
         r->stats.pools_reclaimed++;
@@ -2162,6 +2502,7 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
     cdesc.gpu_request = desc->gpu_request;
     cdesc.cache_path = desc->cache_path;
     cdesc.enable_validation = desc->enable_validation;
+    cdesc.want_bindless = desc->bindless;
     cdesc.log_fn = desc->log_fn;
     cdesc.log_user = desc->log_user;
 
@@ -2252,6 +2593,15 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
         log_world_filter(r);
         r->startup_logged = 1;
     }
+    r->workers = desc->workers;
+    r->bindless_limit = desc->bindless_limit;
+    if (r->ctx.bindless) {
+        r->bindless = create_bindless(r);
+        if (r->bindless) write_bindless(r, 0, r->pools[0].view);
+        else destroy_bindless(r);
+        jpt_vk_log(&r->ctx, "bindless textures: %s", r->bindless ? "on" : "could not be set up; conventional descriptors");
+    }
+    start_prewarm(r);
     return r;
 }
 
@@ -2273,8 +2623,10 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
     jpt_rq_destroy(r->rq);
     r->rq = NULL;
 
+    finish_prewarm(r);
     if (r->ctx.device != VK_NULL_HANDLE) device_wait_idle(r);
 
+    save_pipeline_keys(r);
     for (int i = 0; i < JPT_VK_MAX_PIPELINES; i++) {
         if (r->world_pipes[i].used) destroy_pipe(r, &r->world_pipes[i].pipeline);
     }
@@ -2383,6 +2735,7 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
         r->ctx.lifetime.pipeline_layouts--;
     }
     destroy_ui_resources(r);
+    destroy_bindless(r);
     if (r->world_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(r->ctx.device, r->world_dsl, NULL);
     if (r->quad_dsl != VK_NULL_HANDLE) vk->vkDestroyDescriptorSetLayout(r->ctx.device, r->quad_dsl, NULL);
 
@@ -2409,6 +2762,13 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
 
 const jpt_vk_context_t* jpt_vk_renderer_context(const jpt_vk_renderer_t* r) { return r ? &r->ctx : NULL; }
 const jpt_vk_lifetime_t* jpt_vk_renderer_lifetime(const jpt_vk_renderer_t* r) { return r ? &r->ctx.lifetime : NULL; }
+int jpt_vk_renderer_bindless(const jpt_vk_renderer_t* r) { return r && r->bindless; }
+
+void jpt_vk_renderer_pipeline_cache_state(const jpt_vk_renderer_t* r, int* status, size_t* bytes) {
+    if (status) *status = r ? r->ctx.pipeline_cache_status : 0;
+    if (bytes) *bytes = r ? r->ctx.pipeline_cache_bytes : 0;
+}
+
 void jpt_vk_renderer_get_stats(const jpt_vk_renderer_t* r, jpt_vk_renderer_stats_t* out) {
     if (r && out) *out = r->stats;
 }
@@ -2420,6 +2780,13 @@ void jpt_vk_renderer_stats_add(jpt_vk_renderer_stats_t* total, const jpt_vk_rend
     ADD(triangles);
     ADD(textures_uploaded);
     ADD(pipelines_created);
+    ADD(pipelines_prewarmed);
+    ADD(pipelines_first_use);
+    ADD(bindless_draws);
+    ADD(bindless_fallback_draws);
+    ADD(bindless_retired);
+    if (add->bindless_slots_peak > total->bindless_slots_peak) total->bindless_slots_peak = add->bindless_slots_peak;
+    ADD(first_use_ms);
     ADD(frames_presented);
     ADD(water_batches);
     ADD(sky_batches);
@@ -2939,6 +3306,7 @@ void jpt_vk_renderer_destroy_texture(jpt_vk_renderer_t* r, uint64_t tex_id) {
     vk_tex_slot_t* t = &r->textures[idx];
     if (!t->alive || t->generation != gen) return;
     if (t->standalone) {
+        bindless_retire(r, &t->bindless_index);
         retire_image(r, &t->image, &t->alloc, &t->view);
     } else {
         pool_slice_clear(&r->pools[t->pool_slot], t->slice);
@@ -3270,8 +3638,26 @@ static const vk_tex_slot_t* lookup_tex_slot(const jpt_vk_renderer_t* r, const jp
     return &r->textures[idx];
 }
 
+/* The index of a texture's view in the bindless set, given one at its first draw; 0 when the set is full or the slice
+ * does not fit the bindless layer word. */
+static uint32_t bindless_index_of(jpt_vk_renderer_t* r, const vk_tex_slot_t* t) {
+    uint32_t* index;
+    VkImageView view;
+    if (!t->standalone && t->slice > 0x7FFu) return 0;
+    if (t->standalone) {
+        vk_tex_slot_t* own = (vk_tex_slot_t*)t;
+        index = &own->bindless_index;
+        view = own->view;
+    } else {
+        index = &r->pools[t->pool_slot].bindless_index;
+        view = r->pools[t->pool_slot].view;
+    }
+    if (!*index && view != VK_NULL_HANDLE) *index = bindless_alloc(r, view);
+    return *index;
+}
+
 static uint32_t encode_layer_word(const jpt_vk_renderer_t* r, const jpt_render_state_t* st, const vk_tex_slot_t* t,
-                                  uint32_t batch_slot) {
+                                  uint32_t batch_slot, uint32_t bindless_index) {
     if (!t) return 0;
     uint32_t tf = 1u; /* F_TEXTURED */
     if (t->has_alpha) tf |= 2u;
@@ -3284,6 +3670,9 @@ static uint32_t encode_layer_word(const jpt_vk_renderer_t* r, const jpt_render_s
     uint32_t addr = (cu && cv) ? 3u : cv ? 2u : cu ? 1u : 0u;
     samp = jpt_vk_world_sampler_class(r->cfg.texture_filter, game_mag, game_min) * 4u + addr;
     uint32_t slice = t->standalone ? 0u : t->slice;
+    if (bindless_index)
+        return (slice & 0x7FFu) | ((bindless_index & 511u) << 11u) | ((tf & 7u) << 20u) | ((samp & 31u) << 24u) |
+               ((bindless_index >> 9u) << 29u);
     return (slice & 0xFFFFu) | ((batch_slot & 15u) << 16u) | ((tf & 7u) << 20u) | ((samp & 31u) << 24u);
 }
 
@@ -3318,17 +3707,22 @@ static void flush_batch(jpt_vk_renderer_t* r) {
     t0 = r->collect_timings ? now_ms() : 0.0;
     ring = &r->rings[r->sc.frame_index];
     {
-        const int same = r->world_bound_valid;
+        const int same = r->world_bound_valid && r->world_bound_bindless == b->bindless;
+        const VkPipelineLayout layout = b->bindless ? r->bindless_pl : r->world_pl;
         if (!same || r->world_bound_pipe != b->pipe) vk->vkCmdBindPipeline(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, b->pipe);
         if (!same || memcmp(&r->world_bound_vp, &b->vp, sizeof b->vp)) vk->vkCmdSetViewport(r->cmd, 0, 1, &b->vp);
         if (!same || memcmp(&r->world_bound_sc, &b->sc, sizeof b->sc)) vk->vkCmdSetScissor(r->cmd, 0, 1, &b->sc);
         if (!same || r->world_bound_bias != b->bias) vk->vkCmdSetDepthBias(r->cmd, b->bias, 0.0f, 0.0f);
-        if (!same || r->world_bound_ds != ds)
-            vk->vkCmdBindDescriptorSets(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->world_pl, 0, 1, &ds, 0, NULL);
+        if (!same || r->world_bound_ds != ds) {
+            const VkDescriptorSet sets[2] = { ds, r->bindless_set };
+            vk->vkCmdBindDescriptorSets(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, b->bindless ? 2u : 1u, sets, 0,
+                                        NULL);
+        }
         if (!same || memcmp(&r->world_bound_push, &b->push, sizeof b->push))
-            vk->vkCmdPushConstants(r->cmd, r->world_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+            vk->vkCmdPushConstants(r->cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                    sizeof b->push, &b->push);
         r->world_bound_valid = 1;
+        r->world_bound_bindless = b->bindless;
         r->world_bound_pipe = b->pipe;
         r->world_bound_vp = b->vp;
         r->world_bound_sc = b->sc;
@@ -3473,7 +3867,7 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
     VkRect2D sc;
     const vk_tex_slot_t *tex_slot, *normal_slot;
     VkImageView tex_view, normal_view;
-    uint32_t layer_word, src_n, max_idx, added, stride;
+    uint32_t layer_word, src_n, max_idx, added, stride, tex_bl, normal_bl;
     VkDeviceSize vb_bytes;
     double t0 = 0.0;
     float bias;
@@ -3501,6 +3895,17 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
     normal_slot = tex_slot ? normal_slot_of(r, state, vert_count) : NULL;
     if (key.shader_kind == JPT_VK_SHADER_LIT && !normal_slot) key.shader_kind = JPT_VK_SHADER_FIXED;
     stride = normal_slot ? (uint32_t)sizeof(vk_lit_vertex_t) : (uint32_t)sizeof(vk_gpu_vertex_t);
+    tex_bl = normal_bl = 0;
+    if (r->bindless) {
+        int bindless = 1;
+        if (tex_slot) bindless = (tex_bl = bindless_index_of(r, tex_slot)) != 0;
+        if (bindless && normal_slot) bindless = (normal_bl = bindless_index_of(r, normal_slot)) != 0;
+        if (!bindless) {
+            tex_bl = normal_bl = 0;
+            r->stats.bindless_fallback_draws++;
+        }
+        key.reserved[0] = (uint8_t)bindless;
+    }
 
     pipe = get_or_create_world_pipeline(r, &key);
     if (pipe == VK_NULL_HANDLE) return skip_draw(r, JPT_VK_SKIP_NO_PIPELINE);
@@ -3574,7 +3979,7 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
     normal_view = view_of(r, normal_slot);
 
     if (b->active && !batch_matches(b, pipe, &push, &vp, &sc, bias)) flush_batch(r);
-    if (b->active && b->view_count + batch_views_missing(b, tex_view, normal_view) > 16u) {
+    if (b->active && !key.reserved[0] && b->view_count + batch_views_missing(b, tex_view, normal_view) > 16u) {
         r->stats.batch_flushes_texture_full++;
         flush_batch(r);
     }
@@ -3596,10 +4001,14 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
                            prim, src_n, indices16, indices32);
     if (!added) return skip_draw(r, max_idx < src_n ? JPT_VK_SKIP_INDEX_RING : JPT_VK_SKIP_NO_INDICES);
 
-    layer_word = encode_layer_word(r, state, tex_slot, tex_view != VK_NULL_HANDLE ? batch_view(b, tex_view) : 0);
+    if (key.reserved[0])
+        layer_word = encode_layer_word(r, state, tex_slot, 0, tex_bl);
+    else
+        layer_word = encode_layer_word(r, state, tex_slot, tex_view != VK_NULL_HANDLE ? batch_view(b, tex_view) : 0, 0);
     if (normal_slot) {
         vk_lit_vertex_t* dst = (vk_lit_vertex_t*)((uint8_t*)ring->vb_alloc.mapped + b->vb_off) + b->verts;
-        const uint32_t normal_word = encode_layer_word(r, state, normal_slot, batch_view(b, normal_view));
+        const uint32_t normal_word = key.reserved[0] ? encode_layer_word(r, state, normal_slot, 0, normal_bl)
+                                                     : encode_layer_word(r, state, normal_slot, batch_view(b, normal_view), 0);
         for (uint32_t i = 0; i < vert_count; i++) {
             dst[i].v = gpu_vertex(&verts[i], layer_word);
             dst[i].v.diffuse = (verts[i].diffuse & 0xFF000000u) | state->lit->dark;
@@ -3617,6 +4026,7 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
     } else {
         b->active = 1;
         b->pipe = pipe;
+        b->bindless = key.reserved[0] != 0;
         b->push = push;
         b->vp = vp;
         b->sc = sc;
@@ -3633,6 +4043,7 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
     if (key.topology == 0) r->stats.triangles += added / 3u;
     if (key.shader_kind == JPT_VK_SHADER_WATER) r->stats.water_draws++;
     if (key.shader_kind == JPT_VK_SHADER_SKY) r->stats.sky_draws++;
+    if (key.reserved[0]) r->stats.bindless_draws++;
     if (r->collect_timings) r->stats.cpu_draw_ms += now_ms() - t0;
     return JPT_VK_DRAW_SUBMITTED;
 }

@@ -40,6 +40,12 @@ extern "C" {
 #define JPT_KEY_LOW_LATENCY "low_latency"
 /* jpt_fps_limit_keys (jpt_frame_pacer.h). */
 #define JPT_KEY_FPS_LIMIT "fps_limit"
+/* Texture conversion and mipmaps prepared on worker threads while the game runs (Direct3D 11 and Vulkan). */
+#define JPT_KEY_ASYNC_RESOURCES "async_resources"
+/* Compiled shaders (Direct3D 11) and pipelines (Vulkan) kept between sessions in the user data cache folder. */
+#define JPT_KEY_SHADER_CACHE "shader_cache"
+/* Vulkan descriptor indexing for world textures, when the device has it. */
+#define JPT_KEY_BINDLESS_TEXTURES "bindless_textures"
 #define JPT_KEY_AMBIENT_OCCLUSION "ambient_occlusion"
 #define JPT_KEY_SHOW_FPS "show_fps"
 /* The frame counter over the game, shown from the start; F6 toggles it for the session only. */
@@ -159,6 +165,9 @@ typedef struct {
     unsigned frame_queue;     /* 1 or 2 */
     int low_latency;
     int fps_limit;            /* JPT_FPS_LIMIT_* */
+    int async_resources;
+    int shader_cache;
+    int bindless_textures;
     int ambient_occlusion;    /* JPT_AO_* */
     int show_fps;
     int show_frame_counter;
@@ -194,7 +203,7 @@ typedef struct {
     const char* default_value;
 } jpt_setting_t;
 
-#define JPT_SETTING_COUNT (39 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
+#define JPT_SETTING_COUNT (42 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
 extern const jpt_setting_t jpt_settings[JPT_SETTING_COUNT];
 
 void jpt_config_defaults(jpt_config_t* c);

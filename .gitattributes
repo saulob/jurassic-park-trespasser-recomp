@@ -14,5 +14,6 @@ assets/translations/*.interface.txt whitespace=cr-at-eol
 docs/GAME_VERSIONS.md whitespace=cr-at-eol
 src/host/compass_policy.[ch] whitespace=cr-at-eol
 src/host/ddraw/d3d_translate.[ch] whitespace=cr-at-eol
+src/linux/linux_main.c whitespace=cr-at-eol
 tests/compass_tests.c whitespace=cr-at-eol
 tests/ce_tests.c whitespace=cr-at-eol

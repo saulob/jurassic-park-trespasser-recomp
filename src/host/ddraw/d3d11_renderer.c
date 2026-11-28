@@ -33,6 +33,9 @@
 #include "target_sync.h"
 #include "text_layer.h"
 #include "texture_gpu_policy.h"
+#include "texture_prep.h"
+#include "resource_workers.h"
+#include "jpt_blob_cache.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -207,6 +210,7 @@ static struct {
     unsigned generation;
     compile_fn compile;
     ID3DBlob* code[D3D11_SHADER_COUNT];
+    char shader_cache[MAX_PATH];
     ID3D11VertexShader* vs_tl;
     ID3D11VertexShader* vs_quad;
     ID3D11VertexShader* vs_poly;
@@ -345,6 +349,10 @@ static struct {
         unsigned long long all_frames;
         unsigned prev_samples[GUEST_PROFILE_MAX_SLOTS], device_seen, stable_run, slow_logged;
         perf_stat_t stable, stable_host[PERF_COUNT], stable_selfmod, stable_section[PS_COUNT], stable_rest;
+        /* threaded: the guest thread's waits for the render thread, and the frames that ran there */
+        perf_stat_t stable_rt_wait;
+        double prev_rt_wait;
+        unsigned long long stable_threaded;
         perf_stat_t stable_physics;
         double stable_physics_slot[GUEST_PROFILE_MAX_SLOTS];
         /* batches drawn early, by what ended them: D3DR_CHANGE_*, then the four below; the rest are Locks, clears,
@@ -573,26 +581,166 @@ static void d3d11_be_sky_end(void) {
     R.fx.sky_drawing = 0;
 }
 
-static int compile_shaders(void) {
+/* Bumped whenever the renderer reads its shaders differently (constant layout, input layouts, entry table). */
+#define SHADER_CACHE_ABI 1u
+#define SHADER_COMPILE_FLAGS D3DCOMPILE_OPTIMIZATION_LEVEL3
+
+typedef HRESULT(WINAPI* create_blob_fn)(SIZE_T, ID3DBlob**);
+
+typedef struct {
+    const char* source;
+    ID3DBlob** code;
+    int index;
+    HRESULT hr;
+    ID3DBlob* errors;
+} shader_job_t;
+
+static void compile_shader(void* ctx) {
+    shader_job_t* j = (shader_job_t*)ctx;
+    j->hr = R.compile(j->source, strlen(j->source), "trespasser_d3d6", NULL, NULL, d3d11_shader_entries[j->index].entry,
+                      d3d11_shader_entries[j->index].profile, SHADER_COMPILE_FLAGS, 0, &j->code[j->index], &j->errors);
+}
+
+/* The sources, entry points, flags, ABI and the compiler DLL itself (its size and time stamp). */
+static uint64_t shader_fingerprint(HMODULE dll, const char* source) {
+    char path[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    uint32_t fixed[3] = { SHADER_CACHE_ABI, SHADER_COMPILE_FLAGS, D3D11_SHADER_COUNT };
+    uint64_t h = jpt_blob_cache_hash(0, source, strlen(source));
+    for (int i = 0; i < D3D11_SHADER_COUNT; i++) {
+        h = jpt_blob_cache_hash(h, d3d11_shader_entries[i].entry, strlen(d3d11_shader_entries[i].entry) + 1);
+        h = jpt_blob_cache_hash(h, d3d11_shader_entries[i].profile, strlen(d3d11_shader_entries[i].profile) + 1);
+    }
+    h = jpt_blob_cache_hash(h, fixed, sizeof fixed);
+    if (GetModuleFileNameA(dll, path, sizeof path) && GetFileAttributesExA(path, GetFileExInfoStandard, &a)) {
+        h = jpt_blob_cache_hash(h, &a.nFileSizeLow, sizeof a.nFileSizeLow);
+        h = jpt_blob_cache_hash(h, &a.ftLastWriteTime, sizeof a.ftLastWriteTime);
+    }
+    return h;
+}
+
+static int load_cached_shaders(HMODULE dll, const char* path, uint64_t fingerprint, ID3DBlob** code,
+                               jpt_blob_cache_status_t* status) {
+    create_blob_fn create = (create_blob_fn)GetProcAddress(dll, "D3DCreateBlob");
+    jpt_blob_t blobs[D3D11_SHADER_COUNT];
+    void* storage = NULL;
+    int i;
+    *status = jpt_blob_cache_load(path, fingerprint, D3D11_SHADER_COUNT, blobs, &storage);
+    if (*status != JPT_BLOB_CACHE_OK) return 0;
+    for (i = 0; create && i < D3D11_SHADER_COUNT; i++) {
+        if (FAILED(create(blobs[i].size, &code[i]))) break;
+        memcpy(ID3D10Blob_GetBufferPointer(code[i]), blobs[i].data, blobs[i].size);
+    }
+    free(storage);
+    if (create && i == D3D11_SHADER_COUNT) return 1;
+    for (int k = 0; k < D3D11_SHADER_COUNT; k++) SAFE_RELEASE(code[k]);
+    *status = JPT_BLOB_CACHE_NO_MEMORY;
+    return 0;
+}
+
+/* Every shader compiled at once on the resource workers when they run (the calling thread takes the jobs no worker
+ * has started), otherwise one after another. */
+static int compile_all_shaders(const char* source, ID3DBlob** code, unsigned* threads) {
+    jpt_worker_pool_t* pool = rw_pool();
+    shader_job_t jobs[D3D11_SHADER_COUNT];
+    jpt_wp_job_t* handles[D3D11_SHADER_COUNT];
+    int ok = 1;
+    memset(jobs, 0, sizeof jobs);
+    for (int i = 0; i < D3D11_SHADER_COUNT; i++) {
+        jobs[i].source = source;
+        jobs[i].code = code;
+        jobs[i].index = i;
+        jobs[i].hr = E_FAIL;
+        handles[i] = pool ? jpt_wp_submit(pool, 0, compile_shader, &jobs[i]) : NULL;
+        if (!handles[i]) compile_shader(&jobs[i]);
+    }
+    for (int i = 0; i < D3D11_SHADER_COUNT; i++)
+        if (handles[i]) {
+            jpt_wp_wait(pool, handles[i]);
+            jpt_wp_release(pool, handles[i]);
+        }
+    *threads = pool ? rw_threads() + 1u : 1u;
+    for (int i = 0; i < D3D11_SHADER_COUNT; i++) {
+        if ((FAILED(jobs[i].hr) || !code[i]) && ok) {
+            host_log("d3d11", "shader %s failed to compile: %s", d3d11_shader_entries[i].entry,
+                     jobs[i].errors ? (const char*)ID3D10Blob_GetBufferPointer(jobs[i].errors) : "no message");
+            ok = 0;
+        }
+        SAFE_RELEASE(jobs[i].errors);
+    }
+    if (!ok)
+        for (int i = 0; i < D3D11_SHADER_COUNT; i++) SAFE_RELEASE(code[i]);
+    return ok;
+}
+
+static void save_shaders(const char* path, uint64_t fingerprint, ID3DBlob* const* code) {
+    jpt_blob_t blobs[D3D11_SHADER_COUNT];
+    for (int i = 0; i < D3D11_SHADER_COUNT; i++) {
+        blobs[i].data = ID3D10Blob_GetBufferPointer(code[i]);
+        blobs[i].size = ID3D10Blob_GetBufferSize(code[i]);
+    }
+    if (!jpt_blob_cache_save(path, fingerprint, blobs, D3D11_SHADER_COUNT))
+        host_log("d3d11", "shader cache %s could not be written", path);
+}
+
+static HMODULE load_compiler(void) {
     HMODULE dll = LoadLibraryExA("d3dcompiler_47.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) dll = LoadLibraryA("d3dcompiler_47.dll");
     R.compile = dll ? (compile_fn)GetProcAddress(dll, "D3DCompile") : NULL;
-    if (!R.compile) {
+    return R.compile ? dll : NULL;
+}
+
+/* The shader set from the cache at path (NULL or "": no cache), or compiled and then saved there. */
+static int build_shader_set(const char* path, const char* source, ID3DBlob** code, d3d11_shader_set_result_t* out) {
+    HMODULE dll = load_compiler();
+    jpt_blob_cache_status_t status = JPT_BLOB_CACHE_MISSING;
+    int64_t start = ticks();
+    uint64_t fingerprint;
+    const int cached = path && path[0];
+    memset(out, 0, sizeof *out);
+    out->threads = 1;
+    if (!dll) {
         host_log("d3d11", "d3dcompiler_47.dll (D3DCompile) is unavailable");
         return 0;
     }
-    for (int i = 0; i < D3D11_SHADER_COUNT; i++) {
-        ID3DBlob* errors = NULL;
-        HRESULT hr = R.compile(d3d11_shader_source, strlen(d3d11_shader_source), "trespasser_d3d6", NULL, NULL,
-                               d3d11_shader_entries[i].entry, d3d11_shader_entries[i].profile,
-                               D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &R.code[i], &errors);
-        if (FAILED(hr)) {
-            host_log("d3d11", "shader %s failed to compile: %s", d3d11_shader_entries[i].entry,
-                     errors ? (const char*)ID3D10Blob_GetBufferPointer(errors) : "no message");
-            SAFE_RELEASE(errors);
-            return 0;
-        }
-        SAFE_RELEASE(errors);
+    fingerprint = shader_fingerprint(dll, source);
+    if (cached && load_cached_shaders(dll, path, fingerprint, code, &status)) {
+        out->from_cache = 1;
+        out->status = (int)status;
+        out->ms = elapsed_ms(start);
+        return 1;
+    }
+    out->status = (int)status;
+    if (!compile_all_shaders(source, code, &out->threads)) return 0;
+    out->ms = elapsed_ms(start);
+    if (cached) save_shaders(path, fingerprint, code);
+    return 1;
+}
+
+int d3d11_shader_set_probe(const char* path, const char* source, d3d11_shader_set_result_t* out) {
+    ID3DBlob* code[D3D11_SHADER_COUNT];
+    int ok;
+    memset(code, 0, sizeof code);
+    ok = build_shader_set(path, source ? source : d3d11_shader_source, code, out);
+    for (int i = 0; ok && i < D3D11_SHADER_COUNT; i++) {
+        out->bytes += ID3D10Blob_GetBufferSize(code[i]);
+        out->hash = jpt_blob_cache_hash(out->hash, ID3D10Blob_GetBufferPointer(code[i]), ID3D10Blob_GetBufferSize(code[i]));
+    }
+    for (int i = 0; i < D3D11_SHADER_COUNT; i++) SAFE_RELEASE(code[i]);
+    return ok;
+}
+
+static int compile_shaders(void) {
+    d3d11_shader_set_result_t res;
+    if (!build_shader_set(R.shader_cache, d3d11_shader_source, R.code, &res)) return 0;
+    fm_count(FM_SHADER_BUILDS, D3D11_SHADER_COUNT);
+    if (res.from_cache) {
+        fm_count(FM_SHADER_CACHE_HITS, D3D11_SHADER_COUNT);
+        host_log("d3d11", "%d shaders loaded from the shader cache in %.1f ms (warm cache)", D3D11_SHADER_COUNT, res.ms);
+    } else {
+        host_log("d3d11", "%d shaders compiled in %.1f ms on %u thread%s (%s)", D3D11_SHADER_COUNT, res.ms, res.threads,
+                 res.threads == 1 ? "" : "s",
+                 R.shader_cache[0] ? jpt_blob_cache_status_name((jpt_blob_cache_status_t)res.status) : "shader cache off");
     }
     return 1;
 }
@@ -941,8 +1089,11 @@ static void end_polygon_run(const d3dr_target_t* t);
 
 /* ---- per-surface GPU objects ---- */
 
-/* Texture arrays by size and mip count, POOL_SLICES slices each; a page goes when its last slice does. */
+/* Texture arrays by size and mip count; a page goes when its last slice does. A batch binds at most
+ * D3D11_WORLD_ARRAYS pages, so the small classes (most textures, little memory) get deeper pages: fewer distinct pages
+ * per frame end fewer batches early. */
 #define POOL_SLICES 64u
+#define POOL_MAX_SLICES 256u
 #define MAX_POOLS 128u
 
 struct texture_pool {
@@ -950,7 +1101,8 @@ struct texture_pool {
     ID3D11ShaderResourceView* srv;
     UINT width, height, levels;
     unsigned generation, used;
-    uint32_t free_slices[POOL_SLICES / 32];
+    unsigned slices;
+    uint32_t free_slices[POOL_MAX_SLICES / 32];
 };
 
 static texture_pool_t s_pools[MAX_POOLS];
@@ -984,7 +1136,7 @@ static ID3D11Texture2D* make_array(UINT w, UINT h, UINT levels, UINT slices) {
 }
 
 static int free_slice(const texture_pool_t* p) {
-    for (unsigned w = 0; w < POOL_SLICES / 32; w++) {
+    for (unsigned w = 0; w < p->slices / 32; w++) {
         unsigned long bit;
         if (_BitScanForward(&bit, p->free_slices[w])) return (int)(w * 32 + bit);
     }
@@ -1038,6 +1190,12 @@ static void log_pool_classes(void) {
     if (line[0]) host_log("perf-detail", "texture array classes: %s", line);
 }
 
+static unsigned pool_slices(UINT w, UINT h) {
+    const UINT texels = w * h;
+    if (texels <= 32u * 32u) return POOL_MAX_SLICES;
+    return texels <= 64u * 64u ? POOL_MAX_SLICES / 2u : POOL_SLICES;
+}
+
 static int pool_take(d3dr_texture_t* t, UINT w, UINT h, UINT levels) {
     texture_pool_t* p = NULL;
     int slice = -1;
@@ -1050,8 +1208,10 @@ static int pool_take(d3dr_texture_t* t, UINT w, UINT h, UINT levels) {
     if (!p) {
         for (unsigned i = 0; i < MAX_POOLS && !p; i++)
             if (!s_pools[i].tex) p = &s_pools[i];
-        if (!p || !(p->tex = make_array(w, h, levels, POOL_SLICES))) return 0;
-        if (!(p->srv = array_view(p->tex, levels, POOL_SLICES))) {
+        if (!p) return 0;
+        p->slices = pool_slices(w, h);
+        if (!(p->tex = make_array(w, h, levels, p->slices))) return 0;
+        if (!(p->srv = array_view(p->tex, levels, p->slices))) {
             SAFE_RELEASE(p->tex);
             return 0;
         }
@@ -1166,29 +1326,10 @@ static uint64_t content_hash(const dd_surface_t* s) {
     return (uint64_t)a << 32 | b;
 }
 
-/* The rows of a box as the game holds them, with what else decides the uploaded texels. */
 static uint64_t upload_hash(const dd_surface_t* s, const D3D11_BOX* box, uint32_t palette_sum) {
-    uint32_t a = 2166136261u, b = 0x9E3779B9u;
-    size_t bytes = (size_t)((s->format.dwRGBBitCount + 7) / 8), row_bytes = (size_t)(box->right - box->left) * bytes;
-    for (UINT y = box->top; y < box->bottom; y++) {
-        const BYTE* row = s->bits + (size_t)y * (size_t)s->pitch + (size_t)box->left * bytes;
-        size_t i = 0;
-        uint32_t w0, w1;
-        for (; i + 8 <= row_bytes; i += 8) {
-            memcpy(&w0, row + i, 4);
-            memcpy(&w1, row + i + 4, 4);
-            a = (a ^ w0) * 16777619u;
-            b = (b ^ w1) * 2246822519u;
-        }
-        for (; i < row_bytes; i++) a = (a ^ row[i]) * 16777619u;
-        b = (b ^ y) * 2246822519u;
-    }
-    a = (a ^ palette_sum) * 16777619u;
-    if (s->has_src_key) {
-        a = (a ^ s->src_key.dwColorSpaceLowValue) * 16777619u;
-        b = (b ^ s->src_key.dwColorSpaceHighValue) * 2246822519u;
-    }
-    return (uint64_t)a << 32 | b;
+    return d3dt_rows_hash(s->bits, (size_t)s->pitch, (s->format.dwRGBBitCount + 7) / 8, box->left, box->top, box->right,
+                          box->bottom, palette_sum, s->has_src_key, s->src_key.dwColorSpaceLowValue,
+                          s->src_key.dwColorSpaceHighValue);
 }
 
 static parked_texture_t parked_key(const dd_surface_t* s, int format, uint32_t palette_sum) {
@@ -1533,6 +1674,7 @@ static void d3d11_be_detach(d3d_device_t* dev) {
 }
 
 static void d3d11_be_surface_freed(dd_surface_t* s) {
+    tp_forget(s);
     if (R.batch_water == s) flush_for(FLUSH_SURFACE);
     fx_water_surface_freed(s, (uintptr_t)s->bits, s->bits ? (uintptr_t)s->bits + (uintptr_t)s->pitch * s->height : 0);
     for (int i = 0; i < FX_WAVE_TEXTURES; i++)
@@ -1547,6 +1689,7 @@ static void d3d11_be_surface_freed(dd_surface_t* s) {
 
 static void d3d11_be_device_lost(void) {
     d3d11rt_stop();
+    tp_forget_all();
     R.nverts = R.nindices = 0;
     R.batch_arrays = 0;
     R.bound.valid = 0;
@@ -1613,19 +1756,20 @@ static void upload_picture(ID3D11Texture2D* tex, const uint32_t* pixels, UINT w,
     if (FAILED(ID3D11DeviceContext_Map(RCTX, (ID3D11Resource*)tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
     for (UINT y = 0; y < h; y++) memcpy((BYTE*)m.pData + (size_t)y * m.RowPitch, pixels + (size_t)y * w, (size_t)w * 4);
     ID3D11DeviceContext_Unmap(RCTX, (ID3D11Resource*)tex, 0);
-    d3d11rt_note_snapshot((size_t)w * h * 4);
+    d3d11rt_note_snapshot((size_t)w * h * 4, D3D11RT_DATA_OTHER);
 }
 
-static void count_copy(UINT w, UINT h) {
+static void count_copy(UINT w, UINT h, fm_counter_t kind) {
     fm_count(FM_COPIES, 1);
     fm_count(FM_COPY_BYTES, (uint64_t)w * h * 4u);
+    fm_count(kind, (uint64_t)w * h * 4u);
 }
 
 static ID3D11ShaderResourceView* resolved_view(d3dr_target_t* t) {
     if (t->samples > 1) {
         ID3D11DeviceContext_ResolveSubresource(RCTX, (ID3D11Resource*)t->single, 0, (ID3D11Resource*)t->color, 0,
                                                DXGI_FORMAT_B8G8R8A8_UNORM);
-        count_copy(t->width, t->height);
+        count_copy(t->width, t->height, FM_COPY_RESOLVE_BYTES);
     }
     return t->single_srv;
 }
@@ -1858,7 +2002,8 @@ static void composite_region(d3dr_target_t* t, const d3dt_rect_t* written, int e
         D3D11_BOX upload = { (UINT)apron.left, (UINT)apron.top, 0, (UINT)apron.right, (UINT)apron.bottom, 1 };
         tsync_overlay_box_in(s->bits, s->pitch, t->reference, t->legacy_w, &apron, t->lazy ? &t->fresh : NULL,
                              t->scratch, &counts);
-        d3d11rt_update_subresource((ID3D11Resource*)t->picture, 0, &upload, t->scratch, bw * 4, 0);
+        d3d11rt_update_subresource((ID3D11Resource*)t->picture, 0, &upload, t->scratch, bw * 4, 0,
+                                   D3D11RT_DATA_COMPOSITE);
         draw_picture_box(t, &box, 0);
         gpu_box_add(t, &apron);
         R.overlays++;
@@ -1901,7 +2046,8 @@ static void upload_all(d3dr_target_t* t) {
         memcpy(t->reference + (size_t)y * t->legacy_w, row, (size_t)t->legacy_w * 2);
     }
     t->lazy = 0;
-    d3d11rt_update_subresource((ID3D11Resource*)t->picture, 0, NULL, t->scratch, t->legacy_w * 4, 0);
+    d3d11rt_update_subresource((ID3D11Resource*)t->picture, 0, NULL, t->scratch, t->legacy_w * 4, 0,
+                               D3D11RT_DATA_COMPOSITE);
     draw_picture_box(t, &all, 1);
     gpu_box_add(t, &all);
     R.overlays++;
@@ -2173,7 +2319,7 @@ static void make_dynamic(d3dr_texture_t* t) {
         settle_batch_texture(t);
         ID3D11DeviceContext_CopySubresourceRegion(RCTX, texture_resource(&moved), texture_subresource(&moved, 0), 0, 0,
                                                   0, texture_resource(t), texture_subresource(t, 0), NULL);
-        count_copy(t->width, t->height);
+        count_copy(t->width, t->height, FM_COPY_TEXTURE_BYTES);
         if (t->pool) {
             pool_give_back(t);
         } else {
@@ -2197,7 +2343,7 @@ static void make_dynamic(d3dr_texture_t* t) {
         settle_batch_texture(t);
         ID3D11DeviceContext_CopySubresourceRegion(RCTX, (ID3D11Resource*)own, 0, 0, 0, 0, texture_resource(t),
                                                   texture_subresource(t, 0), NULL);
-        count_copy(t->width, t->height);
+        count_copy(t->width, t->height, FM_COPY_TEXTURE_BYTES);
         pool_give_back(t);
         t->tex = own;
         t->levels = 1;
@@ -2210,27 +2356,39 @@ static void make_dynamic(d3dr_texture_t* t) {
     R.textures_dynamic++;
 }
 
-/* The whole texture with every generated level: a changed row changes each level above it. */
-static void upload_with_mips(dd_surface_t* s, d3dr_texture_t* t, int format, const uint32_t* palette) {
+/* The whole texture with every generated level: a changed row changes each level above it. A preparation the
+ * resource workers made from these exact rows replaces the conversion and the mipmap build. */
+static void upload_with_mips(dd_surface_t* s, d3dr_texture_t* t, int format, const uint32_t* palette,
+                             const tp_result_t* prepared) {
     D3D11_BOX all = { 0, 0, 0, t->width, t->height, 1 };
-    uint32_t* chain = mip_chain(d3dt_mip_chain_texels(t->width, t->height, t->levels));
-    uint32_t* level;
+    const uint32_t* level;
     int64_t begin = ticks(), start = begin, mark;
-    if (!chain) return;
-    convert_rows(s, format, palette, &all, chain);
-    mark = ticks();
-    R.upload_convert_ms += ticks_ms(start, mark);
-    t->alpha_kind = d3dt_alpha_kind(chain, (size_t)t->width * t->height);
-    start = ticks();
-    R.upload_alpha_ms += ticks_ms(mark, start);
-    d3dt_build_mips(chain, t->width, t->height, t->levels, t->alpha_kind);
-    mark = ticks();
-    R.upload_build_ms += ticks_ms(start, mark);
-    level = chain;
+    if (prepared) {
+        t->alpha_kind = prepared->alpha_kind;
+        level = prepared->chain;
+        mark = begin;
+    } else {
+        uint32_t* chain = mip_chain(d3dt_mip_chain_texels(t->width, t->height, t->levels));
+        if (!chain) return;
+        convert_rows(s, format, palette, &all, chain);
+        mark = ticks();
+        R.upload_convert_ms += ticks_ms(start, mark);
+        fm_time(FM_T_TEX_CONVERT, ticks_ms(start, mark));
+        t->alpha_kind = d3dt_alpha_kind(chain, (size_t)t->width * t->height);
+        start = ticks();
+        R.upload_alpha_ms += ticks_ms(mark, start);
+        d3dt_build_mips(chain, t->width, t->height, t->levels, t->alpha_kind);
+        mark = ticks();
+        R.upload_build_ms += ticks_ms(start, mark);
+        fm_time(FM_T_TEX_MIPS, ticks_ms(start, mark));
+        fm_time(FM_T_TEX_PREP_GUEST, ticks_ms(begin, mark));
+        level = chain;
+    }
     for (UINT i = 0; i < t->levels; i++) {
         unsigned lw, lh;
         d3dt_mip_size(t->width, t->height, i, &lw, &lh);
-        d3d11rt_update_subresource(texture_resource(t), texture_subresource(t, i), NULL, level, lw * 4, 0);
+        d3d11rt_update_subresource(texture_resource(t), texture_subresource(t, i), NULL, level, lw * 4, 0,
+                                   D3D11RT_DATA_TEXTURE);
         level += (size_t)lw * lh;
         R.upload_update_calls++;
     }
@@ -2359,7 +2517,8 @@ static d3dr_texture_t* make_override(const jpt_picture_t* p, int format) {
     for (UINT i = 0; i < levels; i++) {
         uint32_t w, h;
         const uint8_t* level = jpt_picture_level(p, (int)i, &w, &h);
-        d3d11rt_update_subresource(texture_resource(t), texture_subresource(t, i), NULL, level, w * 4, 0);
+        d3d11rt_update_subresource(texture_resource(t), texture_subresource(t, i), NULL, level, w * 4, 0,
+                                   D3D11RT_DATA_TEXTURE);
     }
     return t;
 }
@@ -2390,6 +2549,41 @@ static d3dr_texture_t* override_for(const dd_surface_t* s) {
     return override_picture(s->override_id, override_class(format), format);
 }
 
+static void prep_params(const dd_surface_t* s, int format, UINT levels, const uint32_t* palette, uint32_t palette_sum,
+                        tp_params_t* p) {
+    p->width = s->width;
+    p->height = s->height;
+    p->levels = levels;
+    p->pitch = (size_t)s->pitch;
+    p->format = format;
+    p->keyed = s->has_src_key;
+    p->key_low = s->has_src_key ? s->src_key.dwColorSpaceLowValue : 0;
+    p->key_high = s->has_src_key ? s->src_key.dwColorSpaceHighValue : 0;
+    p->palette_sum = palette_sum;
+    if (format == D3DT_FMT_PAL8) memcpy(p->palette, palette, sizeof p->palette);
+}
+
+/* The game finished writing a texture its next upload sends whole with mipmaps: the workers prepare it meanwhile. */
+static void prepare_written_texture(dd_surface_t* s) {
+    const d3dr_texture_t* t = (const d3dr_texture_t*)s->gpu_texture;
+    int format;
+    UINT levels;
+    uint32_t palette[256], palette_sum = 0;
+    tp_params_t p;
+    if (!tp_active() || !s->bits || s->override_id) return;
+    if (!(format = pixelformat_texture_format(&s->format))) return;
+    if (t && t->generation == R.generation) {
+        if (t->history.dynamic) return;
+        levels = t->levels;
+    } else {
+        levels = d3dt_filter_uses_mips(R.filter) ? d3dt_mip_count(s->width, s->height) : 1;
+    }
+    if (levels < 2) return;
+    if (format == D3DT_FMT_PAL8) palette_sum = palette_bgra(s, palette);
+    prep_params(s, format, levels, palette, palette_sum, &p);
+    tp_submit(s, &p, s->bits);
+}
+
 static d3dr_texture_t* texture_for(dd_surface_t* s) {
     d3dr_texture_t* t = (d3dr_texture_t*)s->gpu_texture;
     int format = pixelformat_texture_format(&s->format);
@@ -2398,7 +2592,8 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
     uint32_t* rows;
     uint32_t palette[256], palette_sum = 0;
     int64_t upload_start;
-    int uploaded = 0;
+    int uploaded = 0, whole, have_prepared = 0;
+    tp_result_t prepared;
     if (s->override_id) {
         d3dr_texture_t* picture = override_for(s);
         if (picture) return picture;
@@ -2470,18 +2665,34 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
     box.front = 0;
     box.back = 1;
     if (t->levels > 1 && d3dt_note_upload(&t->history, R.frames_hw)) make_dynamic(t);
+    whole = t->levels > 1 && !t->history.dynamic;
+    if (tp_active()) {
+        if (whole) {
+            tp_params_t p;
+            prep_params(s, format, t->levels, palette, palette_sum, &p);
+            have_prepared = tp_take(s, &p, s->bits, &prepared);
+        } else {
+            tp_forget(s);
+        }
+    }
     {
         D3D11_BOX sent = { 0, 0, 0, s->width, s->height, 1 };
         int64_t hash_start = ticks();
         uint64_t hash;
-        if (!(t->levels > 1 && !t->history.dynamic)) sent = box;
-        hash = upload_hash(s, &sent, palette_sum);
-        R.upload_hash_ms += elapsed_ms(hash_start);
+        if (!whole) sent = box;
+        if (have_prepared) {
+            hash = prepared.hash;
+        } else {
+            hash = upload_hash(s, &sent, palette_sum);
+            R.upload_hash_ms += elapsed_ms(hash_start);
+            if (whole) fm_time(FM_T_TEX_PREP_GUEST, elapsed_ms(hash_start));
+        }
         if (t->sent_valid && t->sent_hash == hash && !memcmp(&t->sent_box, &sent, sizeof sent)) {
             R.uploads_identical++;
             R.uploads_identical_texels += (size_t)(sent.right - sent.left) * (sent.bottom - sent.top);
             fm_count(FM_UPLOADS_IDENTICAL, 1);
             memset(&s->texture_dirty, 0, sizeof s->texture_dirty);
+            if (have_prepared) tp_finish(s);
             return t;
         }
         t->sent_box = sent;
@@ -2490,8 +2701,9 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
     }
     settle_batch_texture(t);
     upload_start = ticks();
-    if (t->levels > 1 && !t->history.dynamic) {
-        upload_with_mips(s, t, format, palette);
+    if (whole) {
+        upload_with_mips(s, t, format, palette, have_prepared ? &prepared : NULL);
+        if (have_prepared) tp_finish(s);
         uploaded = 1;
         count_upload(t->uploads ? UPLOAD_WITH_MIPS : UPLOAD_FIRST, d3dt_mip_chain_texels(t->width, t->height, t->levels),
                      upload_start);
@@ -2508,7 +2720,7 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
         uploaded = 1;
         t->uploads++;
         d3d11rt_update_subresource(texture_resource(t), texture_subresource(t, 0), &box, rows,
-                                              (box.right - box.left) * 4, 0);
+                                              (box.right - box.left) * 4, 0, D3D11RT_DATA_TEXTURE);
         R.upload_update_ms += elapsed_ms(converted);
         R.upload_update_calls++;
         count_upload(t->uploads > 1 ? UPLOAD_REGION : UPLOAD_FIRST,
@@ -2575,7 +2787,7 @@ static int stream(ID3D11Buffer** buffer, UINT* size, UINT* pos, unsigned* epoch,
     if (FAILED(ID3D11DeviceContext_Map(RCTX, (ID3D11Resource*)*buffer, 0, mode, 0, &m))) return 0;
     memcpy((BYTE*)m.pData + *pos, data, bytes);
     ID3D11DeviceContext_Unmap(RCTX, (ID3D11Resource*)*buffer, 0);
-    d3d11rt_note_snapshot(bytes);
+    d3d11rt_note_snapshot(bytes, D3D11RT_DATA_GEOMETRY);
     *offset = *pos;
     *pos += bytes;
     return 1;
@@ -2901,7 +3113,7 @@ static int water_ready(d3dr_target_t* t, dd_surface_t* s, const D3D11_RECT* view
         } else {
             ID3D11DeviceContext_CopyResource(RCTX, (ID3D11Resource*)R.fx.scene, (ID3D11Resource*)t->color);
         }
-        count_copy(t->width, t->height);
+        count_copy(t->width, t->height, FM_COPY_WATER_BYTES);
         R.fx.copies++;
         perf_stat_add(&R.detail.water_cpu, elapsed_ms(copy_start));
         R.fx.copied_frame = R.frames_hw;
@@ -3577,7 +3789,8 @@ static int composite_captured(d3dr_target_t* t, const d3dt_rect_t* written, unsi
     upload.bottom = (UINT)region.bottom;
     upload.back = 1;
     d3d11rt_update_subresource((ID3D11Resource*)t->raw, 0, &upload,
-                                          s->bits + (size_t)region.top * s->pitch + (size_t)region.left * 2, s->pitch, 0);
+                               s->bits + (size_t)region.top * s->pitch + (size_t)region.left * 2, s->pitch, 0,
+                               D3D11RT_DATA_COMPOSITE);
     n = (size_t)(region.right - region.left) * 2;
     for (long y = region.top; y < region.bottom; y++)
         memcpy(t->reference + (size_t)y * t->legacy_w + region.left, s->bits + (size_t)y * s->pitch + (size_t)region.left * 2, n);
@@ -3858,7 +4071,7 @@ static void d3d11_be_texture_polygon_warm(void) {
 
 static void poly_upload(ID3D11Buffer* buffer, uint32_t offset, const void* data, uint32_t bytes) {
     D3D11_BOX box = { offset, 0, 0, offset + bytes, 1, 1 };
-    d3d11rt_update_subresource((ID3D11Resource*)buffer, 0, &box, data, 0, 0);
+    d3d11rt_update_subresource((ID3D11Resource*)buffer, 0, &box, data, 0, 0, D3D11RT_DATA_GEOMETRY);
     s_poly.uploads++;
     s_poly.upload_bytes += bytes;
 }
@@ -4187,6 +4400,7 @@ static void d3d11_be_surface_cpu_written(dd_surface_t* s, const RECT* r) {
             add.bottom = r->bottom;
         }
         d3dt_rect_union(&s->texture_dirty, &add);
+        prepare_written_texture(s);
     }
 }
 
@@ -4196,7 +4410,7 @@ static void update_gamma(const DDGAMMARAMP* gamma) {
     for (int i = 0; i < 256; i++)
         lut[i] = (uint32_t)(gamma->red[i] >> 8) | ((uint32_t)(gamma->green[i] >> 8) << 8) |
                  ((uint32_t)(gamma->blue[i] >> 8) << 16) | 0xFF000000u;
-    d3d11rt_update_subresource((ID3D11Resource*)R.gamma_tex, 0, NULL, lut, sizeof lut, 0);
+    d3d11rt_update_subresource((ID3D11Resource*)R.gamma_tex, 0, NULL, lut, sizeof lut, 0, D3D11RT_DATA_OTHER);
     memcpy(R.gamma_last, gamma, sizeof R.gamma_last);
     R.gamma_valid = 1;
 }
@@ -4231,7 +4445,7 @@ static int upload_still(const uint16_t* bits, long pitch, int w, int h) {
     if (!rows) return 0;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) rows[(size_t)y * w + x] = R.rgb565_table[bits[(size_t)y * pitch + x]];
-    d3d11rt_update_subresource((ID3D11Resource*)R.still_tex, 0, NULL, rows, (UINT)w * 4, 0);
+    d3d11rt_update_subresource((ID3D11Resource*)R.still_tex, 0, NULL, rows, (UINT)w * 4, 0, D3D11RT_DATA_OTHER);
     R.still_bits = bits;
     R.still_key = key;
     R.still_uploads++;
@@ -4290,7 +4504,7 @@ static void draw_ui_layer(UINT width, UINT height) {
         for (int x = 0; x < JPT_UI_CANVAS_W; x++) out[x] = in[x] == TSYNC_UNWRITTEN ? 0u : R.rgb565_table[in[x]];
     }
     d3d11rt_update_subresource((ID3D11Resource*)R.ui_tex, 0, NULL, R.ui_pixels,
-                                          JPT_UI_CANVAS_W * 4, 0);
+                                          JPT_UI_CANVAS_W * 4, 0, D3D11RT_DATA_OTHER);
     canvas = jpt_ui_canvas(R.ui.guest_w, R.ui.guest_h);
     jpt_ui_canvas_ndc(&canvas, R.ui.guest_w, R.ui.guest_h, rect);
     set_pass(rect, k_full_uv, NULL, 0.0f);
@@ -4349,7 +4563,7 @@ static void draw_pointer(UINT width, UINT height) {
     }
     if (R.fe.pointer_uploaded != R.fe.pointer_generation) {
         d3d11rt_update_subresource((ID3D11Resource*)R.fe.pointer_tex, 0, NULL, R.fe.pointer,
-                                              (UINT)size * 4, 0);
+                                              (UINT)size * 4, 0, D3D11RT_DATA_OTHER);
         R.fe.pointer_uploaded = R.fe.pointer_generation;
     }
     rect[0] = (float)R.fe.pointer_x / (float)R.fe.w * 2.0f - 1.0f;
@@ -4375,7 +4589,7 @@ static void draw_subtitle(UINT width, UINT height, const video_subtitle_image_t*
     }
     if (R.subtitle.uploaded != image->generation) {
         d3d11rt_update_subresource((ID3D11Resource*)R.subtitle.tex, 0, NULL, image->pixels,
-                                              (UINT)image->w * 4, 0);
+                                              (UINT)image->w * 4, 0, D3D11RT_DATA_OTHER);
         R.subtitle.uploaded = image->generation;
     }
     rect[0] = (float)image->x / (float)width * 2.0f - 1.0f;
@@ -4429,7 +4643,7 @@ static int draw_frontend(UINT width, UINT height) {
             box.back = 1;
             d3d11rt_update_subresource((ID3D11Resource*)R.fe.tex, 0, &box,
                                                   R.fe.pixels + (size_t)d.top * (size_t)R.fe.w + (size_t)d.left,
-                                                  (UINT)R.fe.w * 4, 0);
+                                                  (UINT)R.fe.w * 4, 0, D3D11RT_DATA_OTHER);
         }
         R.fe.pending = 0;
     }
@@ -4730,7 +4944,7 @@ static void keep_last_frame(d3dr_target_t* t) {
         R.last_h = t->height;
     }
     ID3D11DeviceContext_CopyResource(RCTX, (ID3D11Resource*)R.last_frame, (ID3D11Resource*)t->single);
-    count_copy(t->width, t->height);
+    count_copy(t->width, t->height, FM_COPY_HISTORY_BYTES);
     R.last_legacy_w = t->legacy_w;
     R.last_legacy_h = t->legacy_h;
     R.last_valid = 1;
@@ -4782,8 +4996,9 @@ static void log_metric_lines(const char* when) {
     host_log("renderer", "texture_memory %.1f MB (%llu textures with generated mipmaps, %llu of them dynamic: level 0 "
              "only; %.1f M mip texels built in %.0f ms)", R.texture_memory / (1024.0 * 1024.0), R.textures_mipped,
              R.textures_dynamic, R.mip_texels / 1e6, R.mip_ms);
-    host_log("renderer", "texture arrays: %u pages of %u slices (peak %u); draws that joined a batch with another "
-             "texture %llu", R.pool_pages, POOL_SLICES, R.pool_pages_peak, R.texture_joins);
+    host_log("renderer", "texture arrays: %u pages of %u to %u slices by texture size (peak %u); draws that joined a "
+             "batch with another texture %llu", R.pool_pages, POOL_SLICES, POOL_MAX_SLICES, R.pool_pages_peak,
+             R.texture_joins);
     log_pool_classes();
     log_address_space();
     host_log("renderer", "depth_buffer_active = %s", R.depth_active ? "true" : "false");
@@ -5038,11 +5253,15 @@ static void snapshot_counters(void) {
     R.detail.prev_selfmod_entries = selfmod_entries();
     for (int i = 0; i < PS_COUNT; i++) R.detail.prev_sections[i] = perf_section_total_ms((perf_section_t)i);
     R.detail.prev_water = R.detail.water_cpu.sum;
+    R.detail.prev_rt_wait = d3d11rt_guest_wait_ms();
     guest_profile_snapshot(R.detail.prev_samples);
 }
 
-/* Where a gameplay-stable frame went; guest sections include the host work they call. */
+/* Where a gameplay-stable frame went; guest sections include the host work they call. With a render thread, Present
+ * runs beside the guest thread: what the guest lost to it is its wait for a queue slot or an idle render thread. */
 static void note_stable_breakdown(double frame_ms) {
+    const int threaded = d3d11rt_threaded();
+    const double rt_wait = threaded ? d3d11rt_guest_wait_ms() - R.detail.prev_rt_wait : 0.0;
     double host = 0.0, selfmod = selfmod_total_ms() - R.detail.prev_selfmod, per_slot[GUEST_PROFILE_MAX_SLOTS];
     unsigned samples[GUEST_PROFILE_MAX_SLOTS], slots = guest_profile_slots();
     if (slots > GUEST_PROFILE_MAX_SLOTS) slots = GUEST_PROFILE_MAX_SLOTS;
@@ -5055,8 +5274,13 @@ static void note_stable_breakdown(double frame_ms) {
     R.detail.stable_awake += R.detail.physics.awake;
     for (int i = 0; i < PERF_COUNT; i++) {
         double d = cumulative_ms(i) - R.detail.prev_ms[i];
-        host += d;
+        if (!(threaded && i == PERF_PRESENT)) host += d;
         perf_stat_add(&R.detail.stable_host[i], d);
+    }
+    host += rt_wait;
+    if (threaded) {
+        perf_stat_add(&R.detail.stable_rt_wait, rt_wait);
+        R.detail.stable_threaded++;
     }
     perf_stat_add(&R.detail.stable_selfmod, selfmod);
     for (int i = 0; i < PS_COUNT; i++)
@@ -5151,11 +5375,17 @@ static void log_stable_breakdown(void) {
                                                         "D3D11 submission (draws)", "texture uploads and mipmaps",
                                                         "render-target readbacks", "CPU composite (overlays)",
                                                         "present (includes the VSync wait)" };
+    const int threaded = R.detail.stable_threaded * 2u > R.detail.stable_frames;
     if (!R.detail.stable_frames) return;
-    host_log("perf-detail", "gameplay-stable frame breakdown (%llu frames):", R.detail.stable_frames);
+    host_log("perf-detail", "gameplay-stable frame breakdown (%llu frames%s):", R.detail.stable_frames,
+             threaded ? ", render thread: Present is not guest thread time" : "");
     for (int i = 0; i < PS_COUNT; i++)
         log_breakdown_row(perf_section_name((perf_section_t)i), &R.detail.stable_section[i]);
-    for (int i = 0; i < PERF_COUNT; i++) log_breakdown_row(host_names[i], &R.detail.stable_host[i]);
+    for (int i = 0; i < PERF_COUNT; i++)
+        log_breakdown_row(threaded && i == PERF_PRESENT ? "present on the render thread (beside the guest thread)"
+                                                        : host_names[i],
+                          &R.detail.stable_host[i]);
+    if (threaded) log_breakdown_row("guest thread waiting for the render thread", &R.detail.stable_rt_wait);
     log_breakdown_row("SelfMod native spans", &R.detail.stable_selfmod);
     log_breakdown_row("ASSAO GPU (per sample)", &R.detail.assao_gpu);
     log_breakdown_row("guest and everything else (physics, scene, culling...)", &R.detail.stable_rest);
@@ -5245,12 +5475,13 @@ static void log_detail(void) {
              R.detail.frame.n, per_frame, per_frame > 0.0 ? 1000.0 / per_frame : 0.0,
              perf_stat_percentile(&R.detail.frame, 0.5), perf_stat_percentile(&R.detail.frame, 0.95), R.detail.frame.max);
     host_log("perf-detail", "per frame ms (share of the %.2f ms frame): translate %.2f (%.0f%%) | draws %.2f (%.0f%%) | "
-             "uploads %.2f (%.0f%%) | readbacks %.2f (%.0f%%) | overlays %.2f (%.0f%%) | present %.2f (%.0f%%)",
+             "uploads %.2f (%.0f%%) | readbacks %.2f (%.0f%%) | overlays %.2f (%.0f%%) | present%s %.2f (%.0f%%)",
              per_frame, p->ms[PERF_TRANSLATE] / frames, 100.0 * p->ms[PERF_TRANSLATE] / frames / per_frame,
              p->ms[PERF_DRAW] / frames, 100.0 * p->ms[PERF_DRAW] / frames / per_frame, p->ms[PERF_UPLOAD] / frames,
              100.0 * p->ms[PERF_UPLOAD] / frames / per_frame, p->ms[PERF_READBACK] / frames,
              100.0 * p->ms[PERF_READBACK] / frames / per_frame, p->ms[PERF_OVERLAY] / frames,
-             100.0 * p->ms[PERF_OVERLAY] / frames / per_frame, p->ms[PERF_PRESENT] / frames,
+             100.0 * p->ms[PERF_OVERLAY] / frames / per_frame,
+             R.detail.stable_threaded ? " (render thread, beside the guest thread)" : "", p->ms[PERF_PRESENT] / frames,
              100.0 * p->ms[PERF_PRESENT] / frames / per_frame);
     {
         const perf_stat_t* s = &R.detail.present;
@@ -5437,11 +5668,18 @@ void d3dr_present_dib(HWND window, const BYTE* bits, LONG pitch, const RECT* sou
     R.subtitle.pending = NULL;
 }
 
+static void configure_shader_cache(const jpt_win_renderer_cfg_t* cfg) {
+    R.shader_cache[0] = 0;
+    if (cfg->shader_cache && cfg->cache_dir && cfg->cache_dir[0])
+        _snprintf(R.shader_cache, sizeof R.shader_cache - 1, "%s\\d3d11_shaders.cache", cfg->cache_dir);
+}
+
 static void d3d11_be_configure_hw(const jpt_win_renderer_cfg_t* cfg) {
     if (!cfg) return;
     d3d11_be_configure_raw(1, cfg->box_w, cfg->box_h, cfg->filter, cfg->anisotropy, cfg->msaa);
     d3d11rt_configure(cfg->threaded, cfg->frame_queue);
     d3d11_present_set_low_latency(cfg->low_latency);
+    configure_shader_cache(cfg);
 }
 
 static void d3d11_be_configure_sw(const jpt_win_renderer_cfg_t* cfg) {
@@ -5449,6 +5687,7 @@ static void d3d11_be_configure_sw(const jpt_win_renderer_cfg_t* cfg) {
     d3d11_be_configure_raw(0, cfg->box_w, cfg->box_h, cfg->filter, cfg->anisotropy, cfg->msaa);
     d3d11rt_configure(0, 1);
     d3d11_present_set_low_latency(cfg->low_latency);
+    configure_shader_cache(cfg);
 }
 
 static int d3d11_be_startup_hw(void) {

@@ -485,7 +485,8 @@ int present_take_text_layer(void** texture, int* legacy_w, int* legacy_h, int* l
     box.right = (UINT)(region.right - source.left);
     box.bottom = (UINT)(region.bottom - source.top);
     box.back = 1;
-    d3d11rt_update_subresource((ID3D11Resource*)s_p.text_tex, 0, &box, s_p.text_scratch, (UINT)(region.right - region.left) * 4, 0);
+    d3d11rt_update_subresource((ID3D11Resource*)s_p.text_tex, 0, &box, s_p.text_scratch, (UINT)(region.right - region.left) * 4, 0,
+                               D3D11RT_DATA_OTHER);
     *texture = s_p.text_srv;
     *legacy_w = (int)s_p.text_w;
     *legacy_h = (int)s_p.text_h;

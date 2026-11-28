@@ -296,6 +296,7 @@ Add-Exes $s @(
     , @('frontend_tests', 'HD front end, original-art menus, loading screens, save pictures, DDF text, retail level previews', 25000)
     , @('frame_metrics_tests', 'frame pacing and renderer work: percentiles, 1% and 0.1% lows, CPU, present wait and late GPU samples, windows, gameplay warm-up and stalls, counters, log and overlay text, F6 modes', 40)
     , @('render_queue_tests', 'render thread queue: order, immutable packets, frame limit and backpressure, wraparound, stress, shutdown, worker failure, synchronous fallback, barriers by reason; frame rate limit, frame pacing and render thread metrics', 60)
+    , @('resource_tests', 'resource workers: pool lifetime, deduplication, bounds, cancellation, inline runs; texture preparation against the reference converters and mipmaps, textures changed, destroyed or dropped while queued, memory budget, buffer reuse; shader and pipeline cache file validation; threaded metrics and queue high water', 60)
 )
 
 $s = 'Gameplay, CE and Patch 1.1'

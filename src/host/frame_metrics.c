@@ -384,8 +384,8 @@ int fm_format_threading(const fm_summary_t* s, char* out, size_t cap) {
     if (!s->frames || (!s->threaded_frames && s->pacing_ms <= 0.0)) return 0;
     snprintf(out, cap, "render thread %.0f%% of frames (%.2f executed there, %.2f on the guest thread) | guest thread %.2f ms, "
              "queue slot wait %.2f ms, pacing wait %.2f ms, waits for an idle render thread %.2f ms (%.2f) | recording "
-             "closed %.2f ms, render thread busy %.2f ms (replay %.2f ms), idle %.2f ms | queue depth "
-             "%.2f (high %u), packets %.2f (%.0f bytes), snapshot %.3f MB",
+             "closed %.2f ms, render thread busy %.2f ms (replay %.2f ms), idle %.2f ms | packets pending after a "
+             "frame's submission %.2f (high %u), packets %.2f (%.0f bytes), upload data recorded %.3f MB",
              100.0 * (double)s->threaded_frames / (double)s->frames, c[FM_RT_FRAMES_ASYNC], c[FM_RT_FRAMES_SYNC], s->cpu_ms,
              s->producer_wait_ms, s->pacing_ms, t[FM_T_BARRIER_WAIT], c[FM_RT_BARRIERS], t[FM_T_RECORD], t[FM_T_RENDER_EXEC],
              t[FM_T_REPLAY], t[FM_T_CONSUMER_WAIT], c[FM_RT_QUEUE_DEPTH], s->queue_high_water,
@@ -393,9 +393,43 @@ int fm_format_threading(const fm_summary_t* s, char* out, size_t cap) {
     return 1;
 }
 
+static unsigned s_resource_workers;
+
+void fm_set_resource_workers(unsigned threads) { s_resource_workers = threads; }
+
+int fm_format_resources(const fm_summary_t* s, unsigned workers, char* out, size_t cap) {
+    const double* c = s->per_frame;
+    const double* t = s->timer_ms;
+    const double mb = 1048576.0;
+    double used = c[FM_TP_READY] + c[FM_TP_WAITED] + c[FM_TP_RAN_HERE];
+    if (!cap) return 0;
+    out[0] = 0;
+    if (!s->frames) return 0;
+    if (t[FM_T_TEX_PREP_GUEST] <= 0.0 && t[FM_T_TEX_PREP_WORKER] <= 0.0 && c[FM_TP_SUBMITTED] <= 0.0 &&
+        c[FM_COPY_HISTORY_BYTES] + c[FM_COPY_WATER_BYTES] + c[FM_COPY_RESOLVE_BYTES] + c[FM_COPY_TEXTURE_BYTES] <= 0.0 &&
+        c[FM_REC_GEOMETRY_BYTES] + c[FM_REC_TEXTURE_BYTES] + c[FM_REC_COMPOSITE_BYTES] + c[FM_REC_OTHER_BYTES] <= 0.0 &&
+        c[FM_SHADER_BUILDS] <= 0.0)
+        return 0;
+    snprintf(out, cap, "resources per frame: texture preparation %.3f ms on the guest thread, %.3f ms on %u workers "
+             "(conversion %.3f, mipmaps %.3f) | jobs %.2f, used %.2f (finished in time %.2f, waited %.2f for %.3f ms, run "
+             "on the guest thread %.2f), stale %.2f, refused %.2f, guest snapshot and check %.3f ms | buffers allocated "
+             "%.2f, reused %.2f | GPU copies: presented-picture history %.2f MB, water scene %.2f MB, MSAA resolves %.2f "
+             "MB, texture moves %.2f MB | recorded upload data: geometry %.3f MB, textures %.3f MB, CPU pixels %.3f MB, "
+             "other %.3f MB | shader and pipeline builds %.3f (%.3f from a persistent cache), first use in a frame %.3f "
+             "(%.3f ms)",
+             t[FM_T_TEX_PREP_GUEST], t[FM_T_TEX_PREP_WORKER], workers, t[FM_T_TEX_CONVERT], t[FM_T_TEX_MIPS],
+             c[FM_TP_SUBMITTED], used, c[FM_TP_READY], c[FM_TP_WAITED], t[FM_T_TP_WAIT], c[FM_TP_RAN_HERE],
+             c[FM_TP_STALE], c[FM_TP_REJECTED], t[FM_T_TP_GUEST], c[FM_STAGING_ALLOCS], c[FM_STAGING_REUSES],
+             c[FM_COPY_HISTORY_BYTES] / mb, c[FM_COPY_WATER_BYTES] / mb, c[FM_COPY_RESOLVE_BYTES] / mb,
+             c[FM_COPY_TEXTURE_BYTES] / mb, c[FM_REC_GEOMETRY_BYTES] / mb, c[FM_REC_TEXTURE_BYTES] / mb,
+             c[FM_REC_COMPOSITE_BYTES] / mb, c[FM_REC_OTHER_BYTES] / mb, c[FM_SHADER_BUILDS], c[FM_SHADER_CACHE_HITS],
+             c[FM_FIRST_USE_BUILDS], t[FM_T_FIRST_USE_BUILD]);
+    return 1;
+}
+
 static void log_scope(fm_log_fn log, fm_scope_t scope, const char* label) {
     fm_summary_t s;
-    char line[1400];
+    char line[1600];
     fm_summary(scope, &s);
     if (!s.frames) return;
     fm_format_timing(&s, label, line, sizeof line);
@@ -403,6 +437,7 @@ static void log_scope(fm_log_fn log, fm_scope_t scope, const char* label) {
     fm_format_work(&s, line, sizeof line);
     log(line);
     if (fm_format_threading(&s, line, sizeof line)) log(line);
+    if (fm_format_resources(&s, s_resource_workers, line, sizeof line)) log(line);
 }
 
 void fm_log_summary(fm_log_fn log) {

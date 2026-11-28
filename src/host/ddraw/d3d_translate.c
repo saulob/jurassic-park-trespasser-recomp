@@ -1009,6 +1009,33 @@ void d3dt_mip_downsample_reference(const uint32_t* src, unsigned w, unsigned h, 
     mip_downsample_impl(src, w, h, alpha_kind, dst, 0);
 }
 
+void d3dt_prepare_tables(void) { mip_reciprocals(); }
+
+uint64_t d3dt_rows_hash(const uint8_t* bits, size_t pitch, unsigned bytes_per_texel, unsigned left, unsigned top,
+                        unsigned right, unsigned bottom, uint32_t palette_sum, int keyed, uint32_t key_low, uint32_t key_high) {
+    uint32_t a = 2166136261u, b = 0x9E3779B9u;
+    size_t row_bytes = (size_t)(right - left) * bytes_per_texel;
+    for (unsigned y = top; y < bottom; y++) {
+        const uint8_t* row = bits + (size_t)y * pitch + (size_t)left * bytes_per_texel;
+        size_t i = 0;
+        uint32_t w0, w1;
+        for (; i + 8 <= row_bytes; i += 8) {
+            memcpy(&w0, row + i, 4);
+            memcpy(&w1, row + i + 4, 4);
+            a = (a ^ w0) * 16777619u;
+            b = (b ^ w1) * 2246822519u;
+        }
+        for (; i < row_bytes; i++) a = (a ^ row[i]) * 16777619u;
+        b = (b ^ y) * 2246822519u;
+    }
+    a = (a ^ palette_sum) * 16777619u;
+    if (keyed) {
+        a = (a ^ key_low) * 16777619u;
+        b = (b ^ key_high) * 2246822519u;
+    }
+    return (uint64_t)a << 32 | b;
+}
+
 void d3dt_build_mips(uint32_t* chain, unsigned w, unsigned h, unsigned levels, int alpha_kind) {
     uint32_t* level = chain;
     for (unsigned i = 1; i < levels; i++) {
