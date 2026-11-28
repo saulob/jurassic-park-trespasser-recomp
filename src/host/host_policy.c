@@ -514,15 +514,54 @@ float planar_gradient_limit(long raster_lines) {
     return (float)(PLANAR_GRADIENT_LIMIT_1998 * scale * scale);
 }
 
+/* Standard keeps the values the earlier releases used; High and Maximum were chosen from the engine's own measures at
+ * 1440 lines (about 1251 px per metre): High keeps a 4 m tree 3D to about 78 m (Standard 39 m), Maximum to about
+ * 208 m, where the 256 px impostor would be drawn under a fifth of its size. Their LOD factor of 4 keeps each mesh's
+ * finer level twice as far (the LOD metric is a projected area). */
+static const world_detail_t k_world_detail[] = {
+    { ENGINE_OBJECT_DISTANCE_SCALE, ENGINE_IMPOSTOR_SWITCH_PX, ENGINE_IMPOSTOR_RETURN_PX, ENGINE_FULL_3D_MIN,
+      ENGINE_FULL_3D_MAX, 0, 1.0f, 0, TERRAIN_PIXEL_TOL_480, TERRAIN_PIXEL_TOL_FAR_480, ENGINE_FAR_CLIP_MAX, 1.0f,
+      ENGINE_PIPELINE_HEAP_SCALE, TERRAIN_HEAP_SCALE },
+    { 2.0f, 128.0f, 144.0f, 50.0f, 300.0f, 1, 4.0f, 0, 3.0f, 9.0f, 1000.0f, 1.1f, 6u, 6u },
+    { 3.0f, 48.0f, 54.0f, 25.0f * 256.0f / 48.0f, 800.0f, 1, 4.0f, 1, 2.0f, 6.0f, 1000.0f, 1.1f, 8u, 8u },
+};
+#define WORLD_DETAIL_LEVELS (int)(sizeof k_world_detail / sizeof k_world_detail[0])
+static int s_world_configured, s_world_effective;
+
+const world_detail_t* world_detail_params(int level) {
+    return &k_world_detail[level < 0 ? 0 : level >= WORLD_DETAIL_LEVELS ? WORLD_DETAIL_LEVELS - 1 : level];
+}
+
+void engine_world_detail_set(int level) {
+    s_world_configured = s_world_effective = (int)(world_detail_params(level) - k_world_detail);
+}
+
+void engine_world_detail_lower(int level) {
+    int to = (int)(world_detail_params(level) - k_world_detail);
+    if (to < s_world_effective) s_world_effective = to;
+}
+
+int engine_world_detail_configured(void) { return s_world_configured; }
+
+int engine_world_detail_effective(void) { return s_world_effective; }
+
+const world_detail_t* engine_world_detail(void) { return &k_world_detail[s_world_effective]; }
+
+int world_detail_capacity_exceeded(unsigned polygons, unsigned capacity) {
+    return capacity && (float)polygons >= WORLD_DETAIL_CAPACITY_SHARE * (float)capacity;
+}
+
 engine_heap_t engine_heap_for(uint32_t bytes) {
+    const unsigned terrain = k_world_detail[s_world_configured].terrain_heap_scale,
+                   scene = k_world_detail[s_world_configured].scene_heap_scale;
     const engine_heap_t k[] = {
-        { 1758600u, 0, 0, TERRAIN_HEAP_SCALE },           /* CQuadRootTIN::AllocMemory(15000) */
-        { 543400u, 0, 0, TERRAIN_HEAP_SCALE },            /* NMultiResolution's scaling arrays (22000 nodes) */
-        { 160000u, 0, 0, TERRAIN_HEAP_SCALE },            /* CPolyIterator's 40000 triangles */
-        { 0x30D400u, GVA(0x00732EFC), 80000u, ENGINE_PIPELINE_HEAP_SCALE }, /* darvVertices: 80000 x 0x28 */
-        { 0x0004E200u, GVA(0x00732F4C), 80000u, ENGINE_PIPELINE_HEAP_SCALE }, /* daprvVertices: 80000 x 4 */
-        { 0x0025D780u, GVA(0x00732F34), 20000u, ENGINE_PIPELINE_HEAP_SCALE }, /* darpolyPolygons: 20000 x 0x7C */
-        { 0x00013880u, GVA(0x00732F1C), 20000u, ENGINE_PIPELINE_HEAP_SCALE }, /* darppolyPolygons: 20000 x 4 */
+        { 1758600u, 0, 0, terrain },           /* CQuadRootTIN::AllocMemory(15000) */
+        { 543400u, 0, 0, terrain },            /* NMultiResolution's scaling arrays (22000 nodes) */
+        { 160000u, 0, 0, terrain },            /* CPolyIterator's 40000 triangles */
+        { 0x30D400u, GVA(0x00732EFC), 80000u, scene }, /* darvVertices: 80000 x 0x28 */
+        { 0x0004E200u, GVA(0x00732F4C), 80000u, scene }, /* daprvVertices: 80000 x 4 */
+        { 0x0025D780u, GVA(0x00732F34), 20000u, scene }, /* darpolyPolygons: 20000 x 0x7C */
+        { 0x00013880u, GVA(0x00732F1C), 20000u, scene }, /* darppolyPolygons: 20000 x 4 */
     };
     engine_heap_t none = { bytes, 0, 0, 1 };
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++)
@@ -588,11 +627,13 @@ float engine_cull_distance(float radius, float max_at, float scale, float cap) {
 }
 
 float engine_object_cull_combined(int modern) {
-    return modern ? ENGINE_OBJECT_DISTANCE_SCALE * ENGINE_OBJECT_DISTANCE_SCALE : 1.0f;
+    const float scale = engine_world_detail()->object_distance_scale;
+    return modern ? scale * scale : 1.0f;
 }
 
 float engine_far_clip_limit(float level_far_clip) {
-    return level_far_clip > 0.0f && level_far_clip < ENGINE_FAR_CLIP_MAX ? level_far_clip : ENGINE_FAR_CLIP_MAX;
+    const float reach = engine_world_detail()->far_reach;
+    return level_far_clip > 0.0f && level_far_clip < reach ? level_far_clip : reach;
 }
 
 float engine_view_pixels_per_metre(float view_height, float tan_half_height) {
@@ -603,22 +644,23 @@ float engine_view_pixels_per_metre(float view_height, float tan_half_height) {
 static float positive_or_one(float v) { return v > 0.0f && v < 1e6f ? v : 1.0f; }
 
 static float distance_at_pixels(float radius, float pixels_per_metre, float cache_mul, float pixels) {
+    const world_detail_t* w = engine_world_detail();
     float mul = positive_or_one(cache_mul), ppm = pixels_per_metre > 0.0f ? pixels_per_metre
                                                                           : ENGINE_PIXELS_PER_METRE_DEFAULT;
-    float scale = ENGINE_IMPOSTOR_SWITCH_PX / pixels;
+    float scale = w->impostor_switch_px / pixels;
     float d = (radius > 0.0f ? 2.0f * radius * ppm / pixels : 0.0f) * mul;
-    if (d < ENGINE_FULL_3D_MIN * scale) d = ENGINE_FULL_3D_MIN * scale;
-    if (d > ENGINE_FULL_3D_MAX * scale) d = ENGINE_FULL_3D_MAX * scale;
+    if (d < w->full_3d_min * scale) d = w->full_3d_min * scale;
+    if (d > w->full_3d_max * scale) d = w->full_3d_max * scale;
     if (d < ENGINE_CACHE_DISTANCE_ORIGINAL * mul) d = ENGINE_CACHE_DISTANCE_ORIGINAL * mul;
     return d;
 }
 
 float engine_full_3d_distance(float radius, float pixels_per_metre, float cache_mul) {
-    return distance_at_pixels(radius, pixels_per_metre, cache_mul, ENGINE_IMPOSTOR_SWITCH_PX);
+    return distance_at_pixels(radius, pixels_per_metre, cache_mul, engine_world_detail()->impostor_switch_px);
 }
 
 float engine_return_3d_distance(float radius, float pixels_per_metre, float cache_mul) {
-    return distance_at_pixels(radius, pixels_per_metre, cache_mul, ENGINE_IMPOSTOR_RETURN_PX);
+    return distance_at_pixels(radius, pixels_per_metre, cache_mul, engine_world_detail()->impostor_return_px);
 }
 
 engine_part_kind_t engine_partition_kind(uint32_t vtable) {
@@ -630,7 +672,8 @@ engine_part_kind_t engine_partition_kind(uint32_t vtable) {
 
 float engine_cache_min_distance_held(int modern, int software, engine_part_kind_t kind, float radius,
                                      float pixels_per_metre, float cache_mul, int impostor_now) {
-    if (!modern || software || kind == ENGINE_PART_ENTITY) return ENGINE_CACHE_DISTANCE_ORIGINAL;
+    if (!modern || software || (kind == ENGINE_PART_ENTITY && !engine_world_detail()->entities_modern))
+        return ENGINE_CACHE_DISTANCE_ORIGINAL;
     return (impostor_now ? engine_return_3d_distance(radius, pixels_per_metre, cache_mul)
                          : engine_full_3d_distance(radius, pixels_per_metre, cache_mul)) /
            positive_or_one(cache_mul);
@@ -937,10 +980,10 @@ terrain_settings_t terrain_modern_settings(terrain_settings_t level, float far_c
     if (level.distance_scale > 0.0f && reach / level.distance_scale > level.dynamic_texture_distance)
         used.dynamic_texture_distance = reach / level.distance_scale;
     if (lines_scale > 0.0f) {
-        if (used.pixel_tolerance > TERRAIN_PIXEL_TOL_480 * lines_scale)
-            used.pixel_tolerance = TERRAIN_PIXEL_TOL_480 * lines_scale;
-        if (used.pixel_tolerance_far > TERRAIN_PIXEL_TOL_FAR_480 * lines_scale)
-            used.pixel_tolerance_far = TERRAIN_PIXEL_TOL_FAR_480 * lines_scale;
+        const world_detail_t* w = engine_world_detail();
+        if (used.pixel_tolerance > w->terrain_tol_480 * lines_scale) used.pixel_tolerance = w->terrain_tol_480 * lines_scale;
+        if (used.pixel_tolerance_far > w->terrain_tol_far_480 * lines_scale)
+            used.pixel_tolerance_far = w->terrain_tol_far_480 * lines_scale;
     }
     if (used.pixel_tolerance_far < used.pixel_tolerance) used.pixel_tolerance_far = used.pixel_tolerance;
     return used;

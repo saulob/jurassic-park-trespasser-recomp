@@ -122,7 +122,7 @@ opening `https://github.com/sponsors/saulob` in the browser and nothing else), Q
 | Play | status card, Game version (with more than one installed), Game files (Import Disc Image, Import Existing Installation, Add the Disc's Folder for an incomplete one, Reinstall, progress and Cancel), Remove version, Show this launcher |
 | Custom Levels | Import ZIP / 7z / RAR, Import Folder, Link External Folder and their outcome (reason, Bug Report, Close), Installed levels (N) and their order (newest, oldest, name), listed off the UI thread behind `Loading custom levels...` (imports show their phase, percentage and Cancel in place of the import buttons), one row per level, the start level first: name, scene, where it comes from (Imported Archive, Imported Folder, External Folder and its path), status in its colour (Ready in green, Limited Compatibility in yellow, Invalid / Unsafe in red, Folder unavailable) and Compatibility details with each reason and its kind; Play when Ready, Play Anyway when Limited Compatibility or when a Ready level leads to such levels (Compatibility Warning: the reasons, Cancel by default, Play Anyway for that start alone; mouse, keyboard and controller), nothing that starts an Invalid / Unsafe level; Readme when it can be played; Bug Report, the compatibility report, when it is not Ready (this session's log, [CUSTOM_LEVELS](CUSTOM_LEVELS.md#compatibility-report-and-bug-report)), Readme (only with instructions; opens the original file in the system's application), Open Folder, Delete for an imported package; Rescan and Unlink for a linked one, Relocate Folder and Unlink when its folder is gone ([CUSTOM_LEVELS](CUSTOM_LEVELS.md#linked-folders)) |
 | Display | Display mode, Window size, Monitor, Aspect ratio, Presentation |
-| Graphics | Renderer, Graphics card, Render resolution, Field of view, Anti-aliasing, Ambient occlusion, Fog, Shadows, Water refraction, Enhanced sky, Maximum object detail, Texture filtering, VSync, Threaded rendering, Frame queue, Low latency mode, Frame rate limit, Async resource preparation, Shader cache, Bindless textures |
+| Graphics | Renderer, Graphics card, Render resolution, Field of view, Anti-aliasing, Ambient occlusion, Fog, Shadows, Water refraction, Enhanced sky, World detail, Texture filtering, VSync, Frame rate limit, Performance optimizations |
 | Gameplay | Language, Enable Minimap, Enable Compass, Enable Waypoints, Skip Intro, Video subtitles, Frame rate in title, Frame counter, Render resolution in title; Trespasser CE: Dual stow, Active AI |
 | Controls | Gamepad (the controller connected now and its status, Controller glyphs, Look sensitivity X/Y, Invert look Y, Stick and Trigger deadzone); Gamepad controls (what every button does with the current bindings, in the shown glyph style); Gamepad bindings (one per action, Gamepad defaults); Keyboard & Mouse (Mouse sensitivity, Invert mouse, then every action with the keys the game loads from its `KeyMap`, including the mouse combinations for the hand); Port hotkeys (Quick Save and Quick Load, which can be changed, then the fixed ones; [CONTROLS](CONTROLS.md)) |
 | Cheats | Movement Speed, Jump Height, Invulnerability, Infinite Ammo, Freeze Dinosaurs, Super Health: what every session starts with ([Cheats](#cheats)) |
@@ -249,8 +249,10 @@ already installed finds it and copies nothing.
 replaced in one step. Booleans are written `1`/`0` and read as `1`/`on`/`yes`/`true` and `0`/`off`/`no`/`false`. A
 missing or invalid value is the default, in the launcher and the game alike. The command line overrides a setting
 for one run (`--renderer`, `--render-resolution`, `--aspect-ratio`, `--texture-filter`, `--msaa`, `--vsync`,
-`--display-mode`, `--monitor`, `--window-size`, `--presentation`, `--show-fps`, `--skip-intro`, `--threaded-rendering`,
-`--frame-queue`, `--low-latency`, `--fps-limit`, `--async-resources`, `--shader-cache`, `--bindless-textures`).
+`--display-mode`, `--monitor`, `--window-size`, `--presentation`, `--show-fps`, `--skip-intro`, `--fps-limit`,
+`--performance-optimizations`, `--world-detail`). For controlled comparisons `--threaded-rendering`, `--frame-queue`,
+`--low-latency`, `--shader-cache` and `--bindless-textures` override the Performance optimizations policy for one run;
+they are never read from or written to the file.
 
 | Key | Values | Default |
 |---|---|---|
@@ -259,7 +261,7 @@ for one run (`--renderer`, `--render-resolution`, `--aspect-ratio`, `--texture-f
 | `monitor` | 1-based, primary first | 1 |
 | `window_size` | `auto`, `WxH` | `auto` |
 | `presentation` | `letterbox`, `stretch` | `letterbox` |
-| `renderer` | `d3d11`, `software` | `d3d11` |
+| `renderer` | Windows: `d3d11`, `vulkan`, `software`; Linux: `auto`, `vulkan`, `software` | Windows `d3d11`; Linux `auto` (Vulkan) |
 | `graphics_card` | the card's name as the launcher lists it | empty: the first usable card |
 | `render_resolution` | `original`, `720p`, `1080p`, `1440p`, `4k`, `native`, `WxH` | `native` |
 | `aspect_ratio` | `4:3`, `16:9`, `16:10`, `21:9`, `32:9` | `16:9` |
@@ -270,19 +272,14 @@ for one run (`--renderer`, `--render-resolution`, `--aspect-ratio`, `--texture-f
 | `shadows_enabled` | 1, 0 | 1 |
 | `water_refraction` | 1, 0 | 1 |
 | `enhanced_sky` | 1, 0 | 1 |
-| `max_object_detail` | 1, 0 | 0 |
+| `world_detail` | `standard`, `high`, `maximum` | `standard` |
 | `dual_stow` | 1, 0 | 1 |
 | `active_ai` | `original`, `enhanced` | `enhanced` |
 | `official_patch_117` | 1, 0 | 1 |
 | `quick_save_key`, `quick_load_key` | `F6`, `F7`, `F8`, `F9`, `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown` | `F7`, `F8` |
 | `vsync` | 1, 0 | 1 |
-| `threaded_rendering` | 1, 0 | 0 |
-| `frame_queue` | 1, 2 | 1 |
-| `low_latency` | 1, 0 | 0 |
 | `fps_limit` | `unlimited`, `30`, `60`, `90`, `120`, `144`, `165`, `240`, `monitor` | `unlimited` |
-| `async_resources` | 1, 0 | 0 |
-| `shader_cache` | 1, 0 | 1 |
-| `bindless_textures` | 1, 0 | 0 |
+| `performance_optimizations` | 1, 0 | 0 |
 | `show_fps` | 1, 0 | 1 |
 | `show_frame_counter` | 1, 0 | 0 |
 | `show_resolution_title` | 1, 0 | 0 |
@@ -293,7 +290,7 @@ for one run (`--renderer`, `--render-resolution`, `--aspect-ratio`, `--texture-f
 | `cheat_invulnerability`, `cheat_infinite_ammo`, `cheat_freeze_dinosaurs`, `cheat_super_health` | 1, 0 | 0 |
 | `language`, `language_<version id>` | `en`, `pt-BR`, `fr`, `de`, `es`, `ru`, `it` | the language of the game version |
 | `launcher_x`, `_y`, `_width`, `_height`, `_maximized`, `_fullscreen` | the launcher window | |
-| `settings_version` | 3 | written with every change |
+| `settings_version` | 4 | written with every change |
 
 **Migration.** The first, experimental launcher (test 018) wrote no `settings_version`, and its file cannot tell a
 chosen value from one written while trying the page out. A file without `settings_version` therefore has its display
@@ -305,6 +302,14 @@ off (log 023). Once, at the next start, exactly those values are removed (`textu
 `1`, `vsync = 0`), so Anisotropic 16x, 4x MSAA and VSync On apply; every other value, and any other choice of those
 three keys, is kept, and the log says `held the earlier launcher's graphics defaults`. Files written since carry
 version 3 and are never reset, so choosing Original, Off or Off again sticks.
+
+Version 3 files may hold the separate performance keys (`threaded_rendering`, `frame_queue`, `low_latency`,
+`async_resources`, `shader_cache`, `bindless_textures`) and `max_object_detail`. Once, at the next start, the
+performance keys are removed (Performance optimizations replaces them and starts Off), `max_object_detail = 1` becomes
+`world_detail = maximum` unless the file already chose a World Detail, and on Windows `renderer = auto` becomes
+`d3d11`. A file holding none of them is left as it is. Whatever a file says, those performance keys are never read
+from it again, so an old value cannot turn a removed or automatic feature back on; the log says `the separate
+performance settings were removed once`.
 
 `recomp-registry.txt` stays the game's own registry; the Controls page edits its `InvertMouse` value, which the game's
 options menu also changes. The launcher does not touch the game's other options. The run log's `[settings]` lines show what a run uses.
@@ -566,44 +571,37 @@ is not part of this work.
   plane point the texture coordinates give (u = x · 1e-4 + 1.5 + scroll, v = y · 1e-4 + scroll) against the camera.
   Object, terrain and water fog are unchanged, and so is this haze with Fog Off. (The retail hardware haze is at most half
   fog, 1 - 1.5 x distance / 50 km clamped to 0.5; the software sky uses the same band on 1 - |z|.)
-- **Maximum object detail** (key `max_object_detail`, Off by default; a saved value is kept): as Trespasser CE's `ForceMaxObjectDetail`, the
-  renderer's `bDetailReduce` (render settings `[[0x006D2224]]+0x33`) is cleared, so the object pipeline (0x00519B20)
-  and the terrain shadow pass always take an object's top mesh instead of the lower-detail one 0x004A7F10 would pick
-  for its screen size. Impostor images and terrain shadows keep their own settings, as in CE. Off is the retail
-  choice. The log says `Maximum object detail: every object keeps its most detailed model` once.
+- **World detail** (key `world_detail`: `standard`, `high`, `maximum`; Standard by default): how far the world keeps
+  its real 3D models. Standard is the behaviour of the earlier releases. High draws every object 2.0x as far as its
+  level's culling (Standard 1.2x), keeps an object 3D until its bounding sphere spans 128 px instead of 256 px (a tree of
+  4 m radius about 78 m instead of 39 m at 1440 lines), lets entities at rest follow the same rule, keeps each mesh's
+  finer levels of detail twice as far (the render quality's `fDetailReductionScale` at 0x0066C4E8 + 0x24, read only by
+  the LOD choice 0x004A7F10, times 4), refines the terrain (TrrPixelTol 3 and TrrPixelTolFar 9 at 480 lines instead of
+  4 and 12; the terrain's own textures out to 1000 m instead of 750 m) and keeps an object drawn 10% farther once it is
+  drawn, so one at its cull distance does not flicker. Maximum draws 3.0x as far, keeps objects 3D until they span 48 px
+  (about 208 m for that tree, where the 256 px impostor would be drawn at a fifth of its size), keeps every mesh at its
+  most detailed level (`bDetailReduce` at `[[0x006D2224]]+0x33` cleared, as Trespasser CE's `ForceMaxObjectDetail`) and
+  refines the terrain to 2 and 6. The scene and terrain heaps are reserved larger with High and Maximum (scene 120000 and
+  160000 polygons, 1998: 20000). When a scene reaches 85% of its polygon or vertex capacity, Maximum is lowered to High
+  for the rest of that level and the log says why; nothing is left out silently. The level's far clip is never
+  extended. On Linux the mesh LOD part applies; the distances keep the 1998 engine limits the Linux host runs.
 - **VSync**: On keeps the game's own Flip request (waits for the refresh); Off never waits.
-- **Threaded rendering** (key `threaded_rendering`, Off by default; experimental; greyed out with Software): a render
-  thread executes the GPU work the game thread records, so the game prepares its next frame while the last one is
-  submitted and presented. Direct3D 11 records into a deferred context; Vulkan hands submission and Present to the
-  thread. Off renders on the game's thread exactly as before. docs\PERFORMANCE.md describes what stays synchronous.
-- **Frame queue** (key `frame_queue`, `1` or `2`, 1 by default; only with Threaded rendering, greyed out otherwise and
-  with Low latency mode): how many frames the game thread may submit before it waits for the render thread. Vulkan keeps
-  one, as its two frame slots allow.
-- **Low latency mode** (key `low_latency`, Off by default): one frame queued for display. Direct3D 11 uses a waitable
-  flip-model swap chain with a maximum frame latency of 1 and waits for it before the next frame starts (before the game
-  reads its input); without a waitable swap chain the device's maximum frame latency is set to 1. Vulkan waits for the
-  GPU to finish the previous frame (present-wait extensions are not used). It also keeps the Frame queue at 1.
 - **Frame rate limit** (key `fps_limit`: `unlimited`, `30`, `60`, `90`, `120`, `144`, `165`, `240`, `monitor`;
   Unlimited by default): the start of each frame is held to a deadline on a high-resolution timer, after the frame is
   presented and before the game samples input. Match monitor follows the refresh rate of the monitor showing the game.
   With VSync on, a limit at or above the refresh rate adds nothing. The game measures its own frame time, so the limit
   changes how often frames start, never the game's speed.
-- **Async resource preparation** (key `async_resources`, Off by default; experimental; greyed out with Software): up to
-  three worker threads (fewer on small CPUs, below the game's priority) convert a texture the game has finished writing,
-  classify its alpha and build its mipmaps while the game goes on; the upload uses that result only if the texture's
-  rows, size, format, palette and colour key are still exactly those it was made from, and otherwise prepares it on the
-  game thread as before. Direct3D 11 compiles its shaders side by side on them, and Vulkan creates the pipelines
-  remembered from earlier sessions on them. Nothing is ever drawn with a placeholder. docs\PERFORMANCE.md (Lot 3).
-- **Shader cache** (key `shader_cache`, On by default; the Software renderer's presentation uses it too): Direct3D 11
-  keeps its compiled shaders in `user_data\cache\d3d11_shaders.cache`; Vulkan keeps the driver's pipeline cache in
-  `user_data\cache\vulkan_pipeline.cache` and the list of pipelines it used in `vulkan_pipeline.cache.keys`. Each file
-  is checked against the graphics card, driver, shader set and port version, and a damaged, oversized (over 32 MB) or
-  foreign file is ignored and replaced. Off reads and writes none of them.
-- **Bindless textures** (key `bindless_textures`, Off by default; experimental; Vulkan only, greyed out with Direct3D 11
-  and Software): the world shaders read every texture from one update-after-bind descriptor set by a stable index, so
-  a batch no longer ends when it would need a 17th texture array. Used only when the device supports runtime descriptor
-  arrays, non-uniform sampled-image indexing, partially bound and update-after-bind descriptors; otherwise, and for a
-  texture when the set is full, the conventional per-batch descriptors draw as before. The log says which.
+- **Performance optimizations** (key `performance_optimizations`, Off by default; greyed out with Software): one switch
+  for the renderer's faster paths, chosen by `src/common/jpt_perf_policy.c` for the renderer and hardware. On: a render
+  thread (Direct3D 11 only when the driver records command lists itself; the runtime's emulation would be slower than
+  drawing directly), a frame queue of one, the Direct3D 11 shader cache and the Vulkan pipeline cache
+  (`user_data\cache`, checked against the card, driver, shader set and port version, rebuilt when foreign or damaged),
+  parallel shader compilation and Vulkan pipeline prewarming on worker threads, and Vulkan bindless textures when the
+  device supports descriptor indexing (otherwise the conventional descriptors draw). Off draws the dependable way: no
+  render thread, no persistent caches, no workers. Low latency mode is not part of it (its wait before each frame lowers
+  the frame rate) and stays a command-line choice. The picture is the same either way, and visual quality never
+  depends on it. The log's `[settings]` line names the requested and effective state of each part, and a part the
+  hardware cannot use says why.
 - **Frame rate in title** and **Render resolution in title** (Gameplay, as in the other ports; keys `show_fps`, On by
   default, and `show_resolution_title`, Off by default): the title is always `Jurassic Park: Trespasser Recompiled | x86 |
   D3D11` (the renderer's name), then ` | 2560x1920` and ` | FPS: 60.0` when they are on and known, in that order, never

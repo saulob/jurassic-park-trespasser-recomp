@@ -196,7 +196,8 @@ int main(int argc, char** argv) {
     CHECK(r.overrides_installed >= s.shared_installed, "the boot reports the installed count (%u)", r.overrides_installed);
     CHECK(s.world != 0 && s.player != 0, "a level is running: the world and Anne exist (%08X, %08X)", s.world, s.player);
     CHECK((s.player_flags & 0x100u) != 0, "the saved Invulnerability cheat reached the game's own CPlayer flags (%08X)", s.player_flags);
-    CHECK(s.detail == 0, "Maximum object detail cleared the renderer's bDetailReduce (%u)", s.detail);
+    CHECK(s.detail == 0, "World Detail Maximum (from the settings file's Maximum object detail) cleared the renderer's "
+          "bDetailReduce (%u)", s.detail);
     CHECK(s.terrain_calls > 0, "CQuadRootTIN::Update ran through the terrain override (%llu calls)", s.terrain_calls);
     CHECK(s.human_idof > 0, "Anne's skeleton steps ran through the Pelvic_IDOF override: the crouch clamps and the hand carrier (%llu steps)", s.human_idof);
     CHECK(s.cheats_open == 1 && s.cheats_hits && s.cheats_rows > 3 && s.cheats_has_invulnerable,

@@ -18,3 +18,7 @@ src/linux/linux_main.c whitespace=cr-at-eol
 tests/compass_tests.c whitespace=cr-at-eol
 tests/ce_tests.c whitespace=cr-at-eol
 tests/test_compile_commands.py whitespace=cr-at-eol
+src/host/cpu_polygons.c whitespace=cr-at-eol
+src/host/engine_limits.c whitespace=cr-at-eol
+src/host/terrain_quality.c whitespace=cr-at-eol
+tests/test_setting_parity.py whitespace=cr-at-eol

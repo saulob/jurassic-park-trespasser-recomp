@@ -2,12 +2,14 @@
 
 #include "ce_gameplay.h"
 #include "guest_abi.h"
+#include "host_policy.h"
 #include "level_actions.h"
 #include "custom_level_guide.h"
 #include "scene_options.h"
 
 void guest_features_configure(const jpt_config_t* cfg) {
-    ce_gameplay_configure(cfg->dual_stow, cfg->max_object_detail);
+    engine_world_detail_set(cfg->world_detail);
+    ce_gameplay_configure(cfg->dual_stow, cfg->world_detail);
     active_ai_configure(cfg->active_ai_enhanced);
     patch117_configure(cfg->official_patch_117);
     patch117_player_configure(cfg->official_patch_117);

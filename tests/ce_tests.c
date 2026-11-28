@@ -1,7 +1,8 @@
 /*
  * Headless checks of the Trespasser CE features reimplemented in the port: Quick Save / Quick Load decisions and files,
  * the Save dialog's list without the Quick Save, Dual stow's choices over the retail stow handler, their settings and
- * the F7 / F8 keys. Build: CMake target ce_tests.
+ * the F7 / F8 keys; the settings that replaced the separate performance and detail options (Performance optimizations
+ * and its policy, World Detail and its migration). Build: CMake target ce_tests.
  */
 #include <math.h>
 #include "test_profile.h"
@@ -13,6 +14,8 @@
 #include "ce_policy.h"
 #include "host_policy.h"
 #include "jpt_config.h"
+#include "jpt_perf_policy.h"
+#include "jpt_renderer.h"
 
 #ifndef JPT_SOURCE_DIR
 #define JPT_SOURCE_DIR "."
@@ -191,15 +194,18 @@ static void test_footsteps(void) {
 static void test_settings(void) {
     jpt_config_t c;
     jpt_config_defaults(&c);
-    CHECK(c.dual_stow && !c.max_object_detail);
+    CHECK(c.dual_stow && c.world_detail == JPT_WORLD_DETAIL_STANDARD);
     CHECK(c.ambient_occlusion == JPT_AO_MEDIUM);
     CHECK(c.hotkey_vk[JPT_HOTKEY_QUICK_SAVE] == VK_F7_ && c.hotkey_vk[JPT_HOTKEY_QUICK_LOAD] == VK_F8_);
-    CHECK(!strcmp(jpt_default_value(JPT_KEY_DUAL_STOW), "1") && !strcmp(jpt_default_value(JPT_KEY_MAX_OBJECT_DETAIL), "0"));
+    CHECK(!strcmp(jpt_default_value(JPT_KEY_DUAL_STOW), "1") && !strcmp(jpt_default_value(JPT_KEY_WORLD_DETAIL), "standard"));
+    CHECK(!jpt_default_value(JPT_KEY_LEGACY_MAX_OBJECT_DETAIL) && !jpt_default_value(JPT_KEY_LEGACY_ASYNC_RESOURCES));
     CHECK(!strcmp(jpt_default_value(JPT_KEY_QUICK_SAVE), "F7") && !strcmp(jpt_default_value(JPT_KEY_QUICK_LOAD), "F8"));
     CHECK(!strcmp(jpt_default_value(JPT_KEY_AMBIENT_OCCLUSION), "medium"));
     CHECK(jpt_config_apply(&c, JPT_KEY_DUAL_STOW, "off") && !c.dual_stow);
-    CHECK(jpt_config_apply(&c, JPT_KEY_MAX_OBJECT_DETAIL, "1") && c.max_object_detail);
-    CHECK(jpt_config_apply(&c, JPT_KEY_MAX_OBJECT_DETAIL, "0") && !c.max_object_detail);
+    CHECK(jpt_config_apply(&c, JPT_KEY_WORLD_DETAIL, "maximum") && c.world_detail == JPT_WORLD_DETAIL_MAXIMUM);
+    CHECK(jpt_config_apply(&c, JPT_KEY_WORLD_DETAIL, "High") && c.world_detail == JPT_WORLD_DETAIL_HIGH);
+    CHECK(!jpt_config_apply(&c, JPT_KEY_WORLD_DETAIL, "ultra") && c.world_detail == JPT_WORLD_DETAIL_HIGH);
+    CHECK(!jpt_config_apply(&c, JPT_KEY_LEGACY_ASYNC_RESOURCES, "1"));
     CHECK(!jpt_config_apply(&c, JPT_KEY_DUAL_STOW, "maybe") && !c.dual_stow);
     CHECK(jpt_config_apply(&c, JPT_KEY_QUICK_SAVE, "f9") && c.hotkey_vk[JPT_HOTKEY_QUICK_SAVE] == VK_F9_);
     CHECK(jpt_config_apply(&c, JPT_KEY_QUICK_LOAD, "PageDown") && c.hotkey_vk[JPT_HOTKEY_QUICK_LOAD] == 0x22);
@@ -690,14 +696,14 @@ static void test_migration_and_reset(void) {
     CHECK(jpt_config_migrate(path) == JPT_MIGRATED_NOTHING);
     CHECK(jpt_config_load(path, &c));
     CHECK(!c.hardware && c.ambient_occlusion == JPT_AO_HIGH);
-    CHECK(c.dual_stow && !c.max_object_detail && c.hotkey_vk[JPT_HOTKEY_QUICK_SAVE] == VK_F7_ &&
+    CHECK(c.dual_stow && c.world_detail == JPT_WORLD_DETAIL_STANDARD && c.hotkey_vk[JPT_HOTKEY_QUICK_SAVE] == VK_F7_ &&
           c.hotkey_vk[JPT_HOTKEY_QUICK_LOAD] == VK_F8_);
     CHECK(jpt_ini_set(path, keys, off, 1));
     CHECK(jpt_config_load(path, &c) && !c.dual_stow && !c.hardware && c.ambient_occlusion == JPT_AO_HIGH);
     remove(path);
 }
 
-static int load_max_object_detail(const char* text, int* value) {
+static int load_world_detail(const char* text, int* value) {
     char path[] = "ce_tests_detail.ini";
     FILE* f = fopen(path, "w");
     jpt_config_t c;
@@ -709,19 +715,192 @@ static int load_max_object_detail(const char* text, int* value) {
     CHECK(jpt_config_migrate(path) != JPT_MIGRATED_EXPERIMENTAL);
     jpt_config_defaults(&c);
     loaded = jpt_config_load(path, &c);
-    *value = c.max_object_detail;
+    *value = c.world_detail;
     remove(path);
     return loaded;
 }
 
 /* A new config starts with the game's own LOD; a saved choice, from any settings version, is kept. */
-static void test_max_object_detail(void) {
+/* Maximum object detail On (settings 3 and earlier) is World Detail Maximum, by the migration or when a file is read
+ * without it; a world_detail the file holds wins. */
+static jpt_perf_policy_t decide(int on, int renderer, int windows) {
+    jpt_perf_request_t r;
+    jpt_perf_policy_t p;
+    memset(&r, 0, sizeof r);
+    r.requested = on;
+    r.renderer = renderer;
+    r.is_windows = windows;
+    r.force_threaded = r.force_frame_queue = r.force_low_latency = r.force_shader_cache = r.force_bindless = -1;
+    jpt_perf_policy_decide(&r, &p);
+    return p;
+}
+
+static void test_performance_policy(void) {
+    jpt_perf_policy_t p;
+    jpt_perf_request_t r;
+    char line[512];
+    jpt_config_t c;
+    jpt_config_defaults(&c);
+    CHECK(!c.performance_optimizations && c.force_threaded == -1 && c.force_frame_queue == -1 && c.force_bindless == -1);
+    p = decide(0, JPT_RENDERER_D3D11, 1);
+    CHECK(!p.threaded && !p.shader_cache && !p.bindless && !p.workers && !p.low_latency && p.frame_queue == 1);
+    p = decide(1, JPT_RENDERER_D3D11, 1);
+    CHECK(p.threaded && p.threaded_needs_driver_lists && p.shader_cache && p.workers && !p.bindless && !p.low_latency &&
+          p.frame_queue == 1);
+    p = decide(1, JPT_RENDERER_AUTO, 1);
+    CHECK(p.threaded && p.threaded_needs_driver_lists && !p.bindless);
+    p = decide(1, JPT_RENDERER_VULKAN, 1);
+    CHECK(p.threaded && !p.threaded_needs_driver_lists && p.bindless && p.shader_cache && p.workers);
+    p = decide(1, JPT_RENDERER_AUTO, 0);
+    CHECK(p.threaded && p.bindless);
+    p = decide(1, JPT_RENDERER_SOFTWARE, 1);
+    CHECK(!p.threaded && !p.shader_cache && !p.bindless && !p.workers);
+    memset(&r, 0, sizeof r);
+    r.requested = 0;
+    r.renderer = JPT_RENDERER_D3D11;
+    r.is_windows = 1;
+    r.force_threaded = 1;
+    r.force_frame_queue = 2;
+    r.force_low_latency = -1;
+    r.force_shader_cache = -1;
+    r.force_bindless = 1;
+    jpt_perf_policy_decide(&r, &p);
+    CHECK(p.threaded && !p.threaded_needs_driver_lists && p.frame_queue == 2 && !p.bindless && !p.shader_cache);
+    jpt_perf_policy_describe(&r, &p, line, sizeof line);
+    CHECK(strstr(line, "performance optimizations off") && strstr(line, "render thread on (command line)") &&
+          strstr(line, "bindless textures n/a"));
+    r.force_low_latency = 1;
+    jpt_perf_policy_decide(&r, &p);
+    CHECK(p.low_latency && p.frame_queue == 1);
+    CHECK(jpt_config_apply(&c, JPT_KEY_PERFORMANCE_OPTIMIZATIONS, "on") && c.performance_optimizations);
+    CHECK(jpt_config_apply(&c, JPT_KEY_THREADED_RENDERING, "off") && c.force_threaded == 0);
+    CHECK(jpt_config_apply(&c, JPT_KEY_FRAME_QUEUE, "2") && c.force_frame_queue == 2);
+}
+
+static int write_text(const char* path, const char* text) {
+    FILE* f = fopen(path, "w");
+    if (!f) return 0;
+    fputs(text, f);
+    fclose(f);
+    return 1;
+}
+
+static int file_has(const char* path, const char* text) {
+    char buf[4096];
+    size_t n;
+    FILE* f = fopen(path, "r");
+    if (!f) return 0;
+    n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return strstr(buf, text) != NULL;
+}
+
+/* Settings 3 held the separate performance options: they are removed once and never read again, so a file that turned
+ * async preparation or a render thread on cannot turn them back on. */
+static void test_performance_settings_migration(void) {
+    const char path[] = "ce_tests_performance.ini";
+    jpt_config_t c;
+    CHECK(write_text(path, "renderer = vulkan\nthreaded_rendering = 1\nframe_queue = 2\nlow_latency = 1\n"
+                           "async_resources = 1\nshader_cache = 0\nbindless_textures = 1\nvsync = 0\n"
+                           "settings_version = 3\n"));
+    CHECK(jpt_config_load(path, &c) && c.force_threaded == -1 && c.force_frame_queue == -1 &&
+          c.force_low_latency == -1 && c.force_shader_cache == -1 && c.force_bindless == -1 &&
+          !c.performance_optimizations);
+    CHECK(jpt_config_migrate(path) == JPT_MIGRATED_PERFORMANCE_SETTINGS);
+    CHECK(!file_has(path, "threaded_rendering") && !file_has(path, "async_resources") && !file_has(path, "bindless") &&
+          !file_has(path, "shader_cache") && !file_has(path, "frame_queue") && !file_has(path, "low_latency"));
+    CHECK(file_has(path, "renderer = vulkan") && file_has(path, "vsync = 0") && file_has(path, "settings_version = 4"));
+    CHECK(jpt_config_migrate(path) == JPT_MIGRATED_NOTHING);
+    CHECK(jpt_config_load(path, &c) && c.renderer == JPT_RENDERER_VULKAN && !c.vsync);
+    CHECK(write_text(path, "renderer = auto\nmax_object_detail = 1\nsettings_version = 3\n"));
+    CHECK(jpt_config_migrate(path) == JPT_MIGRATED_PERFORMANCE_SETTINGS);
+    CHECK(file_has(path, "world_detail = maximum") && !file_has(path, "max_object_detail"));
+#ifdef _WIN32
+    CHECK(file_has(path, "renderer = d3d11"));
+    CHECK(!strcmp(jpt_default_value(JPT_KEY_RENDERER), "d3d11"));
+#else
+    CHECK(file_has(path, "renderer = auto"));
+    CHECK(!strcmp(jpt_default_value(JPT_KEY_RENDERER), "auto"));
+#endif
+    CHECK(write_text(path, "renderer = software\nsettings_version = 3\n"));
+    CHECK(jpt_config_migrate(path) == JPT_MIGRATED_NOTHING && file_has(path, "settings_version = 3"));
+    CHECK(write_text(path, "renderer = nonsense\nsettings_version = 4\n"));
+    CHECK(jpt_config_load(path, &c) && !strcmp(jpt_renderer_key((jpt_renderer_t)c.renderer),
+                                               jpt_default_value(JPT_KEY_RENDERER)));
+    remove(path);
+}
+
+/* The three levels from the engine's own measures: farther objects, later impostors, finer terrain, larger heaps; Standard
+ * is exactly the earlier behaviour. */
+static void test_world_detail_levels(void) {
+    const world_detail_t* s = world_detail_params(JPT_WORLD_DETAIL_STANDARD);
+    const world_detail_t* h = world_detail_params(JPT_WORLD_DETAIL_HIGH);
+    const world_detail_t* m = world_detail_params(JPT_WORLD_DETAIL_MAXIMUM);
+    const float ppm = ENGINE_PIXELS_PER_METRE_DEFAULT;
+    float tree[3];
+    CHECK(s->object_distance_scale == ENGINE_OBJECT_DISTANCE_SCALE && s->impostor_switch_px == ENGINE_IMPOSTOR_SWITCH_PX &&
+          s->full_3d_max == ENGINE_FULL_3D_MAX && s->lod_scale == 1.0f && !s->top_lod && !s->entities_modern &&
+          s->cull_hysteresis == 1.0f && s->far_reach == ENGINE_FAR_CLIP_MAX);
+    CHECK(s->object_distance_scale < h->object_distance_scale && h->object_distance_scale < m->object_distance_scale);
+    CHECK(s->impostor_switch_px > h->impostor_switch_px && h->impostor_switch_px > m->impostor_switch_px);
+    CHECK(h->impostor_return_px > h->impostor_switch_px && m->impostor_return_px > m->impostor_switch_px);
+    CHECK(s->terrain_tol_far_480 > h->terrain_tol_far_480 && h->terrain_tol_far_480 > m->terrain_tol_far_480);
+    CHECK(h->lod_scale == 4.0f && m->top_lod && h->cull_hysteresis > 1.0f);
+    CHECK(s->scene_heap_scale <= h->scene_heap_scale && h->scene_heap_scale <= m->scene_heap_scale &&
+          20000u * m->scene_heap_scale * 0x7Cu < (32u << 20));
+    for (int level = 0; level < 3; level++) {
+        engine_world_detail_set(level);
+        tree[level] = engine_full_3d_distance(4.0f, ppm, 1.0f);
+        CHECK(engine_return_3d_distance(4.0f, ppm, 1.0f) < tree[level]);
+        CHECK(engine_full_3d_distance(500.0f, ppm, 1.0f) == world_detail_params(level)->full_3d_max);
+        CHECK(fabsf(engine_object_cull_combined(1) - world_detail_params(level)->object_distance_scale *
+                                                         world_detail_params(level)->object_distance_scale) < 1e-5f);
+        CHECK(engine_far_clip_limit(1000.0f) == world_detail_params(level)->far_reach);
+        CHECK(engine_far_clip_limit(500.0f) == 500.0f);
+    }
+    CHECK(fabsf(tree[0] - 39.1f) < 0.2f && fabsf(tree[1] - 78.2f) < 0.3f && fabsf(tree[2] - 208.5f) < 0.5f);
+    engine_world_detail_set(JPT_WORLD_DETAIL_HIGH);
+    CHECK(engine_cache_min_distance(1, 0, ENGINE_PART_ENTITY, 4.0f, ppm, 1.0f) > ENGINE_CACHE_DISTANCE_ORIGINAL);
+    CHECK(engine_cache_min_distance(1, 1, ENGINE_PART_STATIC, 4.0f, ppm, 1.0f) == ENGINE_CACHE_DISTANCE_ORIGINAL);
+    engine_world_detail_set(JPT_WORLD_DETAIL_STANDARD);
+    CHECK(engine_cache_min_distance(1, 0, ENGINE_PART_ENTITY, 4.0f, ppm, 1.0f) == ENGINE_CACHE_DISTANCE_ORIGINAL);
+    engine_world_detail_set(JPT_WORLD_DETAIL_MAXIMUM);
+    CHECK(engine_heap_for(0x0025D780u).scale == m->scene_heap_scale && engine_heap_for(1758600u).scale == m->terrain_heap_scale);
+    engine_world_detail_lower(JPT_WORLD_DETAIL_HIGH);
+    CHECK(engine_world_detail_effective() == JPT_WORLD_DETAIL_HIGH &&
+          engine_world_detail_configured() == JPT_WORLD_DETAIL_MAXIMUM);
+    CHECK(engine_heap_for(0x0025D780u).scale == m->scene_heap_scale);
+    CHECK(fabsf(engine_full_3d_distance(4.0f, ppm, 1.0f) - tree[1]) < 0.01f);
+    engine_world_detail_lower(JPT_WORLD_DETAIL_MAXIMUM);
+    CHECK(engine_world_detail_effective() == JPT_WORLD_DETAIL_HIGH);
+    CHECK(!world_detail_capacity_exceeded(67999u, 80000u) && world_detail_capacity_exceeded(68000u, 80000u) &&
+          !world_detail_capacity_exceeded(5u, 0u));
+    engine_world_detail_set(JPT_WORLD_DETAIL_STANDARD);
+    CHECK(world_detail_params(-3) == s && world_detail_params(99) == m);
+    {
+        terrain_settings_t level = { 230.0f, 10.0f, 50.0f, 1.5f, 0.5f }, used;
+        used = terrain_modern_settings(level, 1000.0f, 3.0f);
+        CHECK(used.pixel_tolerance == 10.0f && used.pixel_tolerance_far == 36.0f);
+        engine_world_detail_set(JPT_WORLD_DETAIL_MAXIMUM);
+        used = terrain_modern_settings(level, 1000.0f, 3.0f);
+        CHECK(used.pixel_tolerance == 6.0f && used.pixel_tolerance_far == 18.0f &&
+              fabsf(used.dynamic_texture_distance * level.distance_scale - 1000.0f) < 0.01f);
+        engine_world_detail_set(JPT_WORLD_DETAIL_STANDARD);
+    }
+}
+
+static void test_world_detail_migration(void) {
     int value = -1;
-    CHECK(load_max_object_detail("renderer = d3d11\nsettings_version = 3\n", &value) && value == 0);
-    CHECK(load_max_object_detail("max_object_detail = 1\nsettings_version = 3\n", &value) && value == 1);
-    CHECK(load_max_object_detail("max_object_detail = off\nsettings_version = 3\n", &value) && value == 0);
-    CHECK(load_max_object_detail("max_object_detail = on\nsettings_version = 2\nmsaa = 1\n", &value) && value == 1);
-    CHECK(load_max_object_detail("max_object_detail = 1\nsettings_version = 1\nvsync = 0\n", &value) && value == 1);
+    const int max = JPT_WORLD_DETAIL_MAXIMUM, standard = JPT_WORLD_DETAIL_STANDARD;
+    CHECK(load_world_detail("renderer = d3d11\nsettings_version = 3\n", &value) && value == standard);
+    CHECK(load_world_detail("max_object_detail = 1\nsettings_version = 3\n", &value) && value == max);
+    CHECK(load_world_detail("max_object_detail = off\nsettings_version = 3\n", &value) && value == standard);
+    CHECK(load_world_detail("max_object_detail = on\nsettings_version = 2\nmsaa = 1\n", &value) && value == max);
+    CHECK(load_world_detail("max_object_detail = 1\nsettings_version = 1\nvsync = 0\n", &value) && value == max);
+    CHECK(load_world_detail("max_object_detail = 1\nworld_detail = high\nsettings_version = 3\n", &value) &&
+          value == JPT_WORLD_DETAIL_HIGH);
+    CHECK(load_world_detail("max_object_detail = 1\nsettings_version = 4\n", &value) && value == max);
     /* Off leaves the game's bDetailReduce as its own LOD set it; On clears it. */
     CHECK(ce_detail_reduce(0, 0) == 0 && ce_detail_reduce(0, 1) == 1 && ce_detail_reduce(0, 0xFF) == 0xFF);
     CHECK(ce_detail_reduce(1, 0) == 0 && ce_detail_reduce(1, 1) == 0 && ce_detail_reduce(1, 0xFF) == 0);
@@ -887,7 +1066,10 @@ int main(void) {
     test_water_neighbour();
     test_water_plan();
     test_migration_and_reset();
-    test_max_object_detail();
+    test_world_detail_migration();
+    test_performance_policy();
+    test_performance_settings_migration();
+    test_world_detail_levels();
     test_keys();
     test_script_user_keys();
     test_quick_save_input_order();

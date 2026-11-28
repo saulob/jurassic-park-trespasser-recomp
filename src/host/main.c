@@ -25,6 +25,7 @@
 #include "frame_pacing.h"
 #include "resource_workers.h"
 #include "jpt_frame_pacer.h"
+#include "jpt_perf_policy.h"
 #include "jpt_display.h"
 #include "vk_context.h"
 #include "vk_shaders.h"
@@ -190,9 +191,10 @@ static void usage(void) {
            "                  [--msaa 0|2|4|8] [--vsync on|off] [--display-mode windowed|borderless] [--monitor N]\n"
            "                  [--window-size auto|WxH] [--presentation letterbox|stretch] [--show-fps on|off]\n"
            "                  [--skip-intro on|off] [--ambient-occlusion off|low|medium|high|ultra]\n"
+           "                  [--performance-optimizations on|off] [--world-detail standard|high|maximum]\n"
            "                  [--threaded-rendering on|off] [--frame-queue 1|2] [--low-latency on|off]\n"
            "                  [--fps-limit unlimited|30|60|90|120|144|165|240|monitor]\n"
-           "                  [--async-resources on|off] [--shader-cache on|off] [--bindless-textures on|off]\n"
+           "                  [--shader-cache on|off] [--bindless-textures on|off]\n"
            "                  [--original-engine-limits] [--debug-d3d-output MODE] [--ddraw-cert-dialog]\n"
            "                  [--legacy-safemode-dialog] [--software-water] [--lifted-water] [--perf-log]\n"
            "                  [--analyze-custom-level PACKAGE [--json]]\n"
@@ -256,7 +258,8 @@ static int parse_options(int argc, char** argv, options_t* o) {
         { "--frame-queue", JPT_KEY_FRAME_QUEUE },
         { "--low-latency", JPT_KEY_LOW_LATENCY },
         { "--fps-limit", JPT_KEY_FPS_LIMIT },
-        { "--async-resources", JPT_KEY_ASYNC_RESOURCES },
+        { "--performance-optimizations", JPT_KEY_PERFORMANCE_OPTIMIZATIONS },
+        { "--world-detail", JPT_KEY_WORLD_DETAIL },
         { "--shader-cache", JPT_KEY_SHADER_CACHE },
         { "--bindless-textures", JPT_KEY_BINDLESS_TEXTURES },
     };
@@ -470,21 +473,35 @@ static int start_custom_level(const jpt_custom_level_request_t* request, jpt_use
     return 1;
 }
 
+static void perf_policy_for(const jpt_config_t* c, jpt_perf_request_t* request, jpt_perf_policy_t* policy) {
+    memset(request, 0, sizeof *request);
+    request->requested = c->performance_optimizations;
+    request->renderer = c->renderer;
+    request->is_windows = 1;
+    request->force_threaded = c->force_threaded;
+    request->force_frame_queue = c->force_frame_queue;
+    request->force_low_latency = c->force_low_latency;
+    request->force_shader_cache = c->force_shader_cache;
+    request->force_bindless = c->force_bindless;
+    jpt_perf_policy_decide(request, policy);
+}
+
 static void log_settings(const jpt_config_t* c, jpt_size_t box, int monitor_w, int monitor_h) {
     const jpt_size_t hardware = jpt_gameplay_mode(box, c->aspect, 1), software = jpt_gameplay_mode(box, c->aspect, 0);
     const jpt_size_t target = jpt_render_target(box, hardware.width, hardware.height);
     const jpt_size_t menus = jpt_render_target(box, 640, 480);
     const char* preset = c->render_preset >= 0 ? jpt_render_presets[c->render_preset].label : "custom";
-    char save[16], load[16];
+    char save[16], load[16], policy_line[512];
+    jpt_perf_request_t request;
+    jpt_perf_policy_t policy;
+    perf_policy_for(c, &request, &policy);
+    jpt_perf_policy_describe(&request, &policy, policy_line, sizeof policy_line);
     host_log("settings", "renderer %s, texture filter %s%s, MSAA %ux, VSync %s, Ambient Occlusion %s",
              jpt_renderer_key((jpt_renderer_t)c->renderer), jpt_filter_keys[c->texture_filter],
              c->renderer == JPT_RENDERER_SOFTWARE ? " (not used: the software renderer samples textures itself)" : "",
              c->msaa, c->vsync ? "on" : "off", jpt_ao_names[c->ambient_occlusion]);
-    host_log("settings", "threaded rendering %s, frame queue %u, low latency mode %s, frame rate limit %s",
-             c->threaded_rendering ? "on" : "off", c->frame_queue, c->low_latency ? "on" : "off",
-             jpt_fps_limit_keys[c->fps_limit]);
-    host_log("settings", "async resource preparation %s, shader cache %s, bindless textures %s (Vulkan)",
-             c->async_resources ? "on" : "off", c->shader_cache ? "on" : "off", c->bindless_textures ? "on" : "off");
+    host_log("settings", "%s; frame rate limit %s; World Detail %s", policy_line, jpt_fps_limit_keys[c->fps_limit],
+             jpt_world_detail_keys[c->world_detail]);
     if (box.width > 0) {
         const char* hw_name = (c->renderer == JPT_RENDERER_VULKAN)  ? "Vulkan"
                               : (c->renderer == JPT_RENDERER_D3D11) ? "D3D11"
@@ -512,8 +529,7 @@ static void log_settings(const jpt_config_t* c, jpt_size_t box, int monitor_w, i
              c->window_w ? "fixed" : "auto", c->stretch ? "stretch" : "letterbox", c->show_fps ? "on" : "off");
     host_log("settings", "Skip Intro %s%s", c->skip_intro ? "on" : "off",
              c->skip_intro ? ": the opening video before the main menu and the one after New Game are not shown" : "");
-    host_log("settings", "Trespasser CE: Dual stow %s, Maximum object detail %s; Quick Save %s, Quick Load %s",
-             c->dual_stow ? "on" : "off", c->max_object_detail ? "on" : "off",
+    host_log("settings", "Trespasser CE: Dual stow %s; Quick Save %s, Quick Load %s", c->dual_stow ? "on" : "off",
              jpt_key_label(c->hotkey_vk[JPT_HOTKEY_QUICK_SAVE], save, sizeof save),
              jpt_key_label(c->hotkey_vk[JPT_HOTKEY_QUICK_LOAD], load, sizeof load));
 }
@@ -552,6 +568,7 @@ static int host_main(int argc, char** argv) {
     jpt_custom_level_request_t custom_level = { "", "" };
     jpt_user_data_t user;
     jpt_config_t cfg;
+    jpt_perf_policy_t perf;
     jpt_size_t box = { 0, 0 };
     int monitor_w = 0, monitor_h = 0, filter, held;
     unsigned anisotropy;
@@ -638,6 +655,11 @@ static int host_main(int argc, char** argv) {
     case JPT_MIGRATED_GRAPHICS_DEFAULTS:
         host_log("settings", "%s held the earlier launcher's graphics defaults (texture filter original, MSAA off, "
                  "VSync off): those were reset once to the current defaults, other choices kept", settings_file);
+        break;
+    case JPT_MIGRATED_PERFORMANCE_SETTINGS:
+        host_log("settings", "%s: the separate performance settings were removed once (Performance optimizations "
+                 "replaces them); Maximum object detail On became World Detail Maximum; an Auto renderer became "
+                 "Direct3D 11", settings_file);
         break;
     default: break;
     }
@@ -776,7 +798,9 @@ static int host_main(int argc, char** argv) {
     renderer_filter(&cfg, opt.dev_filter, &filter, &anisotropy);
     {
         jpt_win_renderer_cfg_t rcfg;
+        jpt_perf_request_t request;
         char vk_cache[MAX_PATH], cache_dir[MAX_PATH];
+        perf_policy_for(&cfg, &request, &perf);
         memset(&rcfg, 0, sizeof rcfg);
         _snprintf(vk_cache, sizeof vk_cache - 1, "%s\\cache\\vulkan_pipeline.cache", user.root);
         vk_cache[sizeof vk_cache - 1] = 0;
@@ -785,9 +809,9 @@ static int host_main(int argc, char** argv) {
         rcfg.requested = (jpt_renderer_t)cfg.renderer;
         rcfg.system_ddraw = opt.system_ddraw;
         rcfg.gpu_request = cfg.graphics_card;
-        rcfg.cache_path = cfg.shader_cache ? vk_cache : NULL;
-        rcfg.shader_cache = cfg.shader_cache;
-        rcfg.bindless = cfg.bindless_textures;
+        rcfg.cache_path = perf.shader_cache ? vk_cache : NULL;
+        rcfg.shader_cache = perf.shader_cache;
+        rcfg.bindless = perf.bindless;
         rcfg.cache_dir = cache_dir;
         rcfg.box_w = (unsigned)box.width;
         rcfg.box_h = (unsigned)box.height;
@@ -800,17 +824,18 @@ static int host_main(int argc, char** argv) {
         rcfg.ao_level = cfg.ambient_occlusion;
         rcfg.water_refraction = cfg.water_refraction;
         rcfg.enhanced_sky = cfg.enhanced_sky;
-        rcfg.threaded = cfg.threaded_rendering;
-        rcfg.frame_queue = jpt_frame_queue_depth(cfg.threaded_rendering, cfg.frame_queue, cfg.low_latency);
-        rcfg.low_latency = cfg.low_latency;
+        rcfg.threaded = perf.threaded;
+        rcfg.threaded_needs_driver_lists = perf.threaded_needs_driver_lists;
+        rcfg.frame_queue = jpt_frame_queue_depth(perf.threaded, perf.frame_queue, perf.low_latency);
+        rcfg.low_latency = perf.low_latency;
         renderer_backend_configure(&rcfg);
     }
-    if (cfg.async_resources && cfg.renderer != JPT_RENDERER_SOFTWARE) {
+    if (perf.workers) {
         if (rw_start(0))
-            host_log("renderer", "async resource preparation: %u worker threads (%u logical processors)", rw_threads(),
-                     jpt_wp_logical_processors());
+            host_log("renderer", "shader compilation and pipeline prewarming: %u worker threads (%u logical processors)",
+                     rw_threads(), jpt_wp_logical_processors());
         else
-            host_log("renderer", "async resource preparation: no worker thread could start; textures are prepared on "
+            host_log("renderer", "shader compilation and pipeline prewarming: no worker thread could start; done on "
                      "the game thread");
         fm_set_resource_workers(rw_threads());
     }

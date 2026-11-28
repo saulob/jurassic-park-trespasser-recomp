@@ -92,7 +92,7 @@ static void install_config(jpt_config_t* c) {
     jpt_config_defaults(c);
     c->active_ai_enhanced = 1;
     c->dual_stow = 1;
-    c->max_object_detail = 1;
+    c->world_detail = JPT_WORLD_DETAIL_MAXIMUM;
     c->official_patch_117 = 1;
     c->fov = 90;
 }

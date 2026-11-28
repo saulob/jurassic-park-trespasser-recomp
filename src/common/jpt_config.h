@@ -24,6 +24,12 @@ extern "C" {
 #define JPT_KEY_WINDOW_SIZE "window_size"
 #define JPT_KEY_PRESENTATION "presentation"
 #define JPT_KEY_RENDERER "renderer"
+/* Direct3D 11 on Windows; Linux resolves auto to Vulkan. */
+#ifdef _WIN32
+#define JPT_RENDERER_DEFAULT "d3d11"
+#else
+#define JPT_RENDERER_DEFAULT "auto"
+#endif
 /* An adapter label (jpt_gpu.h); empty or not found: the first usable adapter. */
 #define JPT_KEY_GRAPHICS_CARD "graphics_card"
 #define JPT_KEY_RENDER_RESOLUTION "render_resolution"
@@ -31,21 +37,16 @@ extern "C" {
 #define JPT_KEY_TEXTURE_FILTER "texture_filter"
 #define JPT_KEY_MSAA "msaa"
 #define JPT_KEY_VSYNC "vsync"
-/* A render thread executes the GPU work the guest thread records (Direct3D 11 and Vulkan); off renders on the guest
- * thread as before. */
+/* jpt_perf_policy.h: what the renderer turns on for performance. */
+#define JPT_KEY_PERFORMANCE_OPTIMIZATIONS "performance_optimizations"
+/* Command-line overrides of that policy for controlled comparisons; never read from or written to the settings file. */
 #define JPT_KEY_THREADED_RENDERING "threaded_rendering"
-/* Frames recorded ahead of the render thread: 1 or 2. */
 #define JPT_KEY_FRAME_QUEUE "frame_queue"
-/* One frame queued for display, the wait for it before the next frame starts. */
 #define JPT_KEY_LOW_LATENCY "low_latency"
+#define JPT_KEY_SHADER_CACHE "shader_cache"
+#define JPT_KEY_BINDLESS_TEXTURES "bindless_textures"
 /* jpt_fps_limit_keys (jpt_frame_pacer.h). */
 #define JPT_KEY_FPS_LIMIT "fps_limit"
-/* Texture conversion and mipmaps prepared on worker threads while the game runs (Direct3D 11 and Vulkan). */
-#define JPT_KEY_ASYNC_RESOURCES "async_resources"
-/* Compiled shaders (Direct3D 11) and pipelines (Vulkan) kept between sessions in the user data cache folder. */
-#define JPT_KEY_SHADER_CACHE "shader_cache"
-/* Vulkan descriptor indexing for world textures, when the device has it. */
-#define JPT_KEY_BINDLESS_TEXTURES "bindless_textures"
 #define JPT_KEY_AMBIENT_OCCLUSION "ambient_occlusion"
 #define JPT_KEY_SHOW_FPS "show_fps"
 /* The frame counter over the game, shown from the start; F6 toggles it for the session only. */
@@ -62,7 +63,11 @@ extern "C" {
 #define JPT_KEY_LEGACY_SUBTITLE_LANGUAGE "subtitle_language"
 /* Trespasser CE features reimplemented natively; Off is the retail behaviour. */
 #define JPT_KEY_DUAL_STOW "dual_stow"
-#define JPT_KEY_MAX_OBJECT_DETAIL "max_object_detail"
+/* jpt_world_detail_keys: object distance, 3D-versus-impostor distance, mesh LOD and terrain detail. */
+#define JPT_KEY_WORLD_DETAIL "world_detail"
+/* Settings version 3 and earlier; read once to choose world_detail, then removed. */
+#define JPT_KEY_LEGACY_MAX_OBJECT_DETAIL "max_object_detail"
+#define JPT_KEY_LEGACY_ASYNC_RESOURCES "async_resources"
 #define JPT_KEY_ACTIVE_AI "active_ai"
 #define JPT_KEY_WATER_REFRACTION "water_refraction"
 #define JPT_KEY_ENHANCED_SKY "enhanced_sky"
@@ -85,7 +90,7 @@ extern "C" {
 /* The cheats the launcher saves (jpt_cheats.h): the values F10 starts each session from. */
 /* Written with every change; a file without it was written by the first, experimental launcher. */
 #define JPT_KEY_SETTINGS_VERSION "settings_version"
-#define JPT_SETTINGS_VERSION "3"
+#define JPT_SETTINGS_VERSION "4"
 
 #define JPT_FOV_DEFAULT 75
 #define JPT_FOV_MIN 60
@@ -161,13 +166,10 @@ typedef struct {
     int texture_filter;
     unsigned msaa;            /* 1, 2, 4 or 8 */
     int vsync;
-    int threaded_rendering;
-    unsigned frame_queue;     /* 1 or 2 */
-    int low_latency;
+    int performance_optimizations;
+    /* command-line overrides of the performance policy; -1 when not given */
+    int force_threaded, force_frame_queue, force_low_latency, force_shader_cache, force_bindless;
     int fps_limit;            /* JPT_FPS_LIMIT_* */
-    int async_resources;
-    int shader_cache;
-    int bindless_textures;
     int ambient_occlusion;    /* JPT_AO_* */
     int show_fps;
     int show_frame_counter;
@@ -175,7 +177,7 @@ typedef struct {
     int skip_intro;
     int video_subtitles;
     int dual_stow;
-    int max_object_detail;
+    int world_detail;         /* JPT_WORLD_DETAIL_* */
     int active_ai_enhanced; /* 0: the retail 3 active animals, 1: 6 */
     int water_refraction;
     int enhanced_sky;
@@ -203,7 +205,10 @@ typedef struct {
     const char* default_value;
 } jpt_setting_t;
 
-#define JPT_SETTING_COUNT (42 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
+enum { JPT_WORLD_DETAIL_STANDARD, JPT_WORLD_DETAIL_HIGH, JPT_WORLD_DETAIL_MAXIMUM, JPT_WORLD_DETAIL_COUNT };
+extern const char* const jpt_world_detail_keys[JPT_WORLD_DETAIL_COUNT];
+
+#define JPT_SETTING_COUNT (37 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
 extern const jpt_setting_t jpt_settings[JPT_SETTING_COUNT];
 
 void jpt_config_defaults(jpt_config_t* c);
@@ -236,10 +241,13 @@ enum {
     JPT_MIGRATED_EXPERIMENTAL,
     JPT_MIGRATED_GRAPHICS_DEFAULTS,
     JPT_MIGRATED_VERSION_ONLY,
+    JPT_MIGRATED_PERFORMANCE_SETTINGS,
 };
 /* Runs once per file. No settings_version: the experimental launcher's display and graphics keys are removed, as its
  * choices cannot be told apart from its defaults. Version 2: texture_filter original, msaa 0/1 and vsync off were
- * that launcher's defaults, so those values are removed and the current defaults apply; other values are kept. */
+ * that launcher's defaults, so those values are removed and the current defaults apply; other values are kept.
+ * Version 3: the separate performance keys are removed (Performance optimizations replaces them), Maximum object detail
+ * On becomes World Detail Maximum, and on Windows the Auto renderer becomes Direct3D 11. */
 int jpt_config_migrate(const char* path);
 /* Writes the language the two earlier language settings gave and removes them; 1 when the file was changed. */
 int jpt_config_migrate_language(const char* path);

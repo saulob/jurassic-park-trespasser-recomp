@@ -1,5 +1,5 @@
-/* The process's resource preparation workers (Graphics page: Async resource preparation). Started by the renderer
- * that uses them, on the guest thread; every caller falls back to doing the work itself when they are off. */
+/* The process's worker threads for shader compilation and pipeline prewarming (Performance optimizations). Started on
+ * the guest thread; every caller falls back to doing the work itself when they are off. */
 #ifndef JPT_RESOURCE_WORKERS_H
 #define JPT_RESOURCE_WORKERS_H
 

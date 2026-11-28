@@ -1,8 +1,7 @@
 /*
- * Resource preparation (headless, the same source runs on Linux): the worker pool's lifetime, deduplication, bounds,
- * cancellation and inline runs; texture preparation against the reference converters and mipmaps, with textures
- * changed, destroyed or dropped while their job waits; the shader/pipeline cache file's validation; and the threaded
- * frame metrics (overlapping Present, queue high water by packet and by frame).
+ * Resource workers and caches (headless, the same source runs on Linux): the worker pool's lifetime, deduplication,
+ * bounds, cancellation and inline runs; the shader/pipeline cache file's validation; and the threaded frame metrics
+ * (overlapping Present, queue high water by packet and by frame).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +22,6 @@
 #include "jpt_render_queue.h"
 #include "jpt_worker_pool.h"
 #include "resource_workers.h"
-#include "texture_prep.h"
 
 static int g_checks, g_failures;
 
@@ -203,294 +201,6 @@ static void test_pool_dedup_bounds_cancel(void) {
     jpt_wp_destroy(p);
 }
 
-/* ---- texture preparation ---- */
-
-typedef struct {
-    int format;
-    unsigned w, h, pitch;
-    int keyed;
-    uint32_t key_low, key_high;
-} tex_case_t;
-
-static uint32_t g_rand = 12345u;
-
-static uint32_t next_rand(void) {
-    g_rand = g_rand * 1664525u + 1013904223u;
-    return g_rand >> 8;
-}
-
-static void fill_texture(uint8_t* bits, const tex_case_t* c) {
-    for (size_t i = 0; i < (size_t)c->pitch * c->h; i++) bits[i] = (uint8_t)next_rand();
-    if (c->format == D3DT_FMT_ARGB1555 || c->format == D3DT_FMT_ARGB4444)
-        for (unsigned y = 0; y < c->h; y++)
-            for (unsigned x = 0; x < c->w / 3; x++) memset(bits + (size_t)y * c->pitch + (size_t)x * 2, 0, 2);
-}
-
-static void make_params(const tex_case_t* c, tp_params_t* p) {
-    memset(p, 0, sizeof *p);
-    p->width = c->w;
-    p->height = c->h;
-    p->levels = d3dt_mip_count(c->w, c->h);
-    p->pitch = c->pitch;
-    p->format = c->format;
-    p->keyed = c->keyed;
-    p->key_low = c->key_low;
-    p->key_high = c->key_high;
-    if (c->format == D3DT_FMT_PAL8) {
-        uint32_t sum = 2166136261u;
-        for (int i = 0; i < 256; i++) {
-            p->palette[i] = 0xFF000000u | next_rand();
-            sum = (sum ^ p->palette[i]) * 16777619u;
-        }
-        p->palette_sum = sum;
-    }
-}
-
-/* The renderer's own conversion, written out with the reference (non-SIMD) loops. */
-static void reference_chain(const tp_params_t* p, const uint8_t* bits, uint32_t* chain, int* alpha_kind) {
-    uint32_t* level = chain;
-    for (unsigned y = 0; y < p->height; y++) {
-        const uint8_t* in = bits + (size_t)y * p->pitch;
-        if (p->format == D3DT_FMT_PAL8)
-            d3dt_convert_row_pal8(in, chain + (size_t)y * p->width, p->width, p->palette, p->keyed, p->key_low, p->key_high);
-        else
-            d3dt_convert_row_reference(p->format, in, chain + (size_t)y * p->width, p->width, p->keyed, p->key_low,
-                                       p->key_high);
-    }
-    *alpha_kind = d3dt_alpha_kind_reference(chain, (size_t)p->width * p->height);
-    for (unsigned i = 1; i < p->levels; i++) {
-        unsigned lw, lh;
-        d3dt_mip_size(p->width, p->height, i - 1, &lw, &lh);
-        d3dt_mip_downsample_reference(level, lw, lh, *alpha_kind, level + (size_t)lw * lh);
-        level += (size_t)lw * lh;
-    }
-}
-
-static const tex_case_t k_cases[] = {
-    { D3DT_FMT_RGB565, 64, 32, 160, 0, 0, 0 },     { D3DT_FMT_XRGB1555, 32, 32, 64, 0, 0, 0 },
-    { D3DT_FMT_ARGB1555, 128, 64, 256, 0, 0, 0 },  { D3DT_FMT_ARGB4444, 64, 64, 136, 0, 0, 0 },
-    { D3DT_FMT_RGB565, 32, 16, 64, 1, 0x0000, 0x0841 }, { D3DT_FMT_PAL8, 64, 64, 72, 1, 0, 3 },
-    { D3DT_FMT_XRGB4444, 16, 8, 32, 0, 0, 0 },     { D3DT_FMT_RGB565, 256, 256, 512, 0, 0, 0 },
-};
-
-static void test_prep_equivalence(void) {
-    int owners[8] = { 0 };
-    for (unsigned k = 0; k < sizeof k_cases / sizeof k_cases[0]; k++) {
-        const tex_case_t* c = &k_cases[k];
-        uint8_t* bits = (uint8_t*)malloc((size_t)c->pitch * c->h);
-        tp_params_t p;
-        tp_result_t r;
-        uint32_t* expect;
-        int alpha = -1, took;
-        size_t texels;
-        fill_texture(bits, c);
-        make_params(c, &p);
-        texels = d3dt_mip_chain_texels(p.width, p.height, p.levels);
-        expect = (uint32_t*)malloc(texels * 4u);
-        reference_chain(&p, bits, expect, &alpha);
-        CHECK(tp_submit(&owners[k], &p, bits) == 1, "case %u submitted", k);
-        took = tp_take(&owners[k], &p, bits, &r);
-        CHECK(took == 1, "case %u taken", k);
-        if (took) {
-            CHECK(!memcmp(r.chain, expect, texels * 4u), "case %u: the workers' texels and mipmaps equal the reference", k);
-            CHECK(r.alpha_kind == alpha, "case %u: alpha class %d, expected %d", k, r.alpha_kind, alpha);
-            CHECK(r.hash == d3dt_rows_hash(bits, c->pitch, (unsigned)d3dt_format_bytes(c->format), 0, 0, c->w, c->h,
-                                           p.palette_sum, p.keyed, p.key_low, p.key_high),
-                  "case %u: change hash equals the renderer's", k);
-            tp_finish(&owners[k]);
-        }
-        {
-            uint32_t* now = (uint32_t*)malloc(texels * 4u);
-            int kind = -1;
-            tp_prepare_now(&p, bits, c->pitch, now, &kind, NULL, NULL);
-            CHECK(!memcmp(now, expect, texels * 4u) && kind == alpha, "case %u: the guest-thread path matches too", k);
-            free(now);
-        }
-        free(expect);
-        free(bits);
-    }
-}
-
-static void test_prep_changes_while_queued(void) {
-    jpt_worker_pool_t* pool = rw_pool();
-    const tex_case_t c = { D3DT_FMT_ARGB4444, 64, 64, 128, 0, 0, 0 };
-    uint8_t bits[128 * 64];
-    jpt_wp_job_t* held[4];
-    unsigned workers = rw_threads();
-    int owner_mutated = 0, owner_destroyed = 0, owner_palette = 0, owner_key = 0, owners_level[3] = { 0, 0, 0 };
-    tp_params_t p, q;
-    tp_result_t r;
-    tp_state_t st;
-    if (!pool || workers > 4) {
-        CHECK(0, "workers");
-        return;
-    }
-    fill_texture(bits, &c);
-    make_params(&c, &p);
-    close_gates(pool, held, workers);
-
-    CHECK(tp_submit(&owner_mutated, &p, bits), "mutated: submitted");
-    bits[100] ^= 0x5A;
-    CHECK(tp_take(&owner_mutated, &p, bits, &r) == 0, "a texture written after its job started is never used stale");
-
-    CHECK(tp_submit(&owner_destroyed, &p, bits), "destroyed: submitted");
-    tp_forget(&owner_destroyed);
-    CHECK(tp_take(&owner_destroyed, &p, bits, &r) == 0, "a destroyed texture's job is gone");
-
-    q = p;
-    q.format = D3DT_FMT_PAL8;
-    q.pitch = 64;
-    q.palette_sum = 1u;
-    CHECK(tp_submit(&owner_palette, &q, bits), "palette: submitted");
-    q.palette[7] ^= 1u;
-    q.palette_sum = 2u;
-    CHECK(tp_take(&owner_palette, &q, bits, &r) == 0, "a new palette needs a new preparation");
-
-    q = p;
-    CHECK(tp_submit(&owner_key, &q, bits), "key: submitted");
-    q.keyed = 1;
-    q.key_high = 0x0FFF;
-    CHECK(tp_take(&owner_key, &q, bits, &r) == 0, "a new colour key needs a new preparation");
-
-    for (int i = 0; i < 3; i++) CHECK(tp_submit(&owners_level[i], &p, bits), "level change: submitted");
-    tp_forget_all();
-    tp_get_state(&st);
-    CHECK(st.in_flight == 0 && st.bytes == 0, "a level change or device loss drops every job (in flight %u, %zu bytes)",
-          st.in_flight, st.bytes);
-    for (int i = 0; i < 3; i++) CHECK(tp_take(&owners_level[i], &p, bits, &r) == 0, "nothing left to take");
-
-    open_gates(pool, held, workers);
-    tp_forget_all();
-    tp_get_state(&st);
-    CHECK(st.in_flight == 0, "no job left behind");
-}
-
-static void test_prep_budget_and_reuse(void) {
-    jpt_worker_pool_t* pool = rw_pool();
-    const tex_case_t c = { D3DT_FMT_RGB565, 512, 512, 1024, 0, 0, 0 };
-    uint8_t* bits = (uint8_t*)malloc(1024 * 512);
-    jpt_wp_job_t* held[4];
-    unsigned workers = rw_threads();
-    int owners[TP_SLOTS + 4], accepted = 0, refused = 0;
-    tp_params_t p;
-    tp_result_t r;
-    tp_state_t before, after;
-    if (!pool || !bits) {
-        CHECK(0, "setup");
-        free(bits);
-        return;
-    }
-    fill_texture(bits, &c);
-    make_params(&c, &p);
-    close_gates(pool, held, workers);
-    for (unsigned i = 0; i < TP_SLOTS + 4; i++) {
-        if (tp_submit(&owners[i], &p, bits)) accepted++;
-        else refused++;
-    }
-    tp_get_state(&after);
-    CHECK(refused > 0 && after.bytes + after.free_bytes <= TP_BUDGET_BYTES,
-          "the memory budget refuses jobs (%d accepted, %d refused, %zu bytes in jobs, %zu kept for reuse)", accepted,
-          refused, after.bytes, after.free_bytes);
-    open_gates(pool, held, workers);
-    tp_forget_all();
-
-    tp_get_state(&before);
-    CHECK(tp_submit(&owners[0], &p, bits) && tp_take(&owners[0], &p, bits, &r), "one texture");
-    tp_finish(&owners[0]);
-    CHECK(tp_submit(&owners[1], &p, bits) && tp_take(&owners[1], &p, bits, &r), "the next one");
-    tp_finish(&owners[1]);
-    tp_get_state(&after);
-    CHECK(after.reuses > before.reuses, "preparation buffers are reused (%llu -> %llu)", before.reuses, after.reuses);
-    CHECK(after.bytes + after.free_bytes <= TP_BUDGET_BYTES, "buffers kept for reuse count against the budget");
-    tp_forget_all();
-    free(bits);
-}
-
-static void wait_all_finished(void) {
-    tp_state_t st;
-    for (int i = 0; i < 5000; i++) {
-        tp_get_state(&st);
-        if (st.ready == st.in_flight) return;
-        sleep_ms(1);
-    }
-}
-
-static void session_counts(fm_summary_t* s) {
-    fm_frame_presented(16.0, 0);
-    fm_summary(FM_SCOPE_SESSION, s);
-}
-
-/* Every job ends exactly once: used, stale, cancelled before start, or discarded after preparation with a reason. */
-static void test_prep_lifecycle_and_admission(void) {
-    const tex_case_t c = { D3DT_FMT_RGB565, 16, 16, 32, 0, 0, 0 };
-    uint8_t bits[32 * 16];
-    int multi = 0, once = 0, idle[TP_SLOTS + 1];
-    tp_params_t p;
-    tp_result_t r;
-    fm_summary_t s;
-    const double* n = s.per_frame;
-    double ended;
-    fill_texture(bits, &c);
-    make_params(&c, &p);
-    tp_forget_all();
-    fm_reset();
-    fm_frame_presented(0.0, 0);
-
-    for (int w = 0; w < 3; w++) CHECK(tp_submit(&multi, &p, bits) == 1, "first cycle, write %d: no history, prepared", w);
-    CHECK(tp_take(&multi, &p, bits, &r) == 1, "the last write's result is used");
-    tp_finish(&multi);
-    CHECK(tp_submit(&multi, &p, bits) == 0 && tp_submit(&multi, &p, bits) == 0,
-          "a texture written 3 times per upload is not prepared at its first two writes");
-    CHECK(tp_submit(&multi, &p, bits) == 1 && tp_take(&multi, &p, bits, &r) == 1, "its third write is, and is used");
-    tp_finish(&multi);
-    CHECK(tp_submit(&multi, &p, bits) == 0 && tp_take(&multi, &p, bits, &r) == 0,
-          "an upload after fewer writes than predicted prepares on the guest thread");
-    CHECK(tp_submit(&multi, &p, bits) == 1, "and the prediction follows the new cycle (one write)");
-    CHECK(tp_take(&multi, &p, bits, &r) == 1, "used");
-    tp_finish(&multi);
-
-    for (unsigned i = 0; i <= TP_SLOTS; i++) {
-        CHECK(tp_submit(&idle[i], &p, bits) == 1, "idle texture %u prepared", i);
-        if (i + 1 == TP_SLOTS) wait_all_finished();
-    }
-    CHECK(tp_submit(&idle[0], &p, bits) == 0, "a texture whose result was evicted unused skips its next write");
-    CHECK(tp_take(&idle[0], &p, bits, &r) == 0, "its upload prepares on the guest thread");
-    CHECK(tp_submit(&idle[0], &p, bits) == 1, "an upload asking for it admits its next write");
-    CHECK(tp_take(&idle[0], &p, bits, &r) == 1, "used");
-    tp_finish(&idle[0]);
-
-    CHECK(tp_submit(&once, &p, bits) == 1, "released: submitted");
-    tp_forget(&once);
-    tp_forget_all();
-    session_counts(&s);
-    ended = n[FM_TP_READY] + n[FM_TP_WAITED] + n[FM_TP_RAN_HERE] + n[FM_TP_STALE] + n[FM_TP_CANCELLED] +
-            n[FM_TP_SUPERSEDED] + n[FM_TP_EVICTED] + n[FM_TP_RELEASED];
-    CHECK(n[FM_TP_SUBMITTED] == ended, "every job ended once: %.0f submitted, %.0f ended", n[FM_TP_SUBMITTED], ended);
-    CHECK(n[FM_TP_NOT_ADMITTED] == 4.0, "writes not admitted: %.0f", n[FM_TP_NOT_ADMITTED]);
-    CHECK(n[FM_TP_SUPERSEDED] + n[FM_TP_CANCELLED] >= 2.0, "first-cycle writes were superseded or cancelled");
-    CHECK(n[FM_TP_EVICTED] >= 1.0, "an unused result was evicted (%.0f)", n[FM_TP_EVICTED]);
-    CHECK(n[FM_TP_COMPLETED] <= n[FM_TP_SUBMITTED] && n[FM_TP_COMPLETED] >= n[FM_TP_READY] + n[FM_TP_WAITED],
-          "completed jobs (%.0f) lie between used and submitted", n[FM_TP_COMPLETED]);
-    {
-        char line[1600];
-        CHECK(fm_format_resources(&s, 2, line, sizeof line) && strstr(line, "not admitted 4.00") &&
-                  strstr(line, "discarded after preparation"),
-              "resources line: %s", line);
-    }
-}
-
-static void test_prep_without_workers(void) {
-    const tex_case_t c = { D3DT_FMT_RGB565, 16, 16, 32, 0, 0, 0 };
-    uint8_t bits[32 * 16];
-    int owner = 0;
-    tp_params_t p;
-    tp_result_t r;
-    fill_texture(bits, &c);
-    make_params(&c, &p);
-    CHECK(!tp_active() && tp_submit(&owner, &p, bits) == 0 && tp_take(&owner, &p, bits, &r) == 0,
-          "with the workers off nothing is prepared ahead and every upload converts on its own thread");
-}
-
 /* ---- the shader and pipeline cache file ---- */
 
 static char g_dir[512];
@@ -626,18 +336,15 @@ static void test_resources_line(void) {
     char line[1600];
     fm_reset();
     fm_frame_presented(0.0, 0);
-    fm_count(FM_TP_SUBMITTED, 2);
-    fm_count(FM_TP_READY, 1);
-    fm_count(FM_TP_RAN_HERE, 1);
-    fm_time(FM_T_TEX_PREP_WORKER, 0.4);
+    fm_time(FM_T_TEX_PREP_GUEST, 0.4);
     fm_count(FM_COPY_HISTORY_BYTES, 1048576u * 14u);
     fm_count(FM_REC_GEOMETRY_BYTES, 1048576u / 2u);
     fm_count(FM_REC_FRAMES, 1);
     fm_frame_presented(16.0, 0);
     fm_summary(FM_SCOPE_SESSION, &s);
     CHECK(fm_format_resources(&s, 3, line, sizeof line) == 1, "a frame with resource work has a resources line");
-    CHECK(strstr(line, "on 3 workers") && strstr(line, "jobs 2.00, used 2.00") && strstr(line, "history 14.00 MB") &&
-              strstr(line, "geometry 0.500 MB"),
+    CHECK(strstr(line, "texture preparation 0.400 ms") && strstr(line, "3 worker threads") &&
+              strstr(line, "history 14.00 MB") && strstr(line, "geometry 0.500 MB") && !strstr(line, "jobs"),
           "resources line: %s", line);
     fm_reset();
     fm_frame_presented(0.0, 0);
@@ -702,13 +409,8 @@ int main(void) {
     test_pool_run_and_wait();
     test_pool_dedup_bounds_cancel();
     CHECK(rw_start(2) == 1 && rw_threads() == 2, "resource workers start");
-    test_prep_equivalence();
-    test_prep_changes_while_queued();
-    test_prep_budget_and_reuse();
-    test_prep_lifecycle_and_admission();
-    tp_forget_all();
     rw_stop();
-    test_prep_without_workers();
+    CHECK(rw_pool() == NULL && rw_threads() == 0, "resource workers stop");
     test_blob_cache();
     test_threaded_guest_time();
     test_resources_line();

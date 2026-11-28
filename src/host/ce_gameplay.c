@@ -1,7 +1,7 @@
 /*
  * Gameplay features reimplemented from Trespasser CE over the retail code, on both hosts: Dual stow (the retail stow
- * handler with CE's stow-only and back-retrieve choices) and Maximum object detail (the renderer's bDetailReduce cleared,
- * as CE's ForceMaxObjectDetail). Always on: collision sounds (footsteps) re-armed when a load sets the game time back,
+ * handler with CE's stow-only and back-retrieve choices) and World Detail's mesh LOD (High: the LOD scale raised;
+ * Maximum: the renderer's bDetailReduce cleared, as CE's ForceMaxObjectDetail). Always on: collision sounds (footsteps) re-armed when a load sets the game time back,
  * the legacy disk-space check bypassed and the Quick Save kept out of the Save dialog.
  */
 #include "ce_gameplay.h"
@@ -10,6 +10,7 @@
 
 #include "ce_policy.h"
 #include "guest_abi.h"
+#include "host_policy.h"
 
 #define SAVE_LIST_VA GVA(0x00410540)
 #define DISK_SPACE_CHECK_VA GVA(0x0040DA00)
@@ -49,8 +50,16 @@
 #define EFFECTS_MAX 4096
 
 
+#define QUALITY_SETTINGS GVA(0x0066C4E8) /* qdQualitySettings[5], 0x5C each */
+#define QUALITY_STRIDE 0x5Cu
+#define QUALITY_DETAIL_REDUCTION 0x24u     /* fDetailReductionScale, read only by the LOD choice (0x004A7F10) */
+#define QUALITY_ROWS 5u
+
 static struct {
     int dual_stow, max_detail;
+    float lod_scale;
+    float lod_game[QUALITY_ROWS];
+    int lod_saved;
     recomp_func_t save_list_lifted, stow_lifted;
     uint32_t pose_player;
     int pose_valid, stow_only;
@@ -59,9 +68,27 @@ static struct {
     float last_game_time;
 } C;
 
-void ce_gameplay_configure(int dual_stow, int max_object_detail) {
+void ce_gameplay_configure(int dual_stow, int world_detail) {
+    const world_detail_t* w = world_detail_params(world_detail);
     C.dual_stow = dual_stow != 0;
-    C.max_detail = max_object_detail != 0;
+    C.max_detail = w->top_lod;
+    C.lod_scale = w->lod_scale;
+}
+
+/* The LOD choice keeps a finer level while (radius x scale)^2 / distance^2 times this factor stays above the level's
+ * threshold, so a factor of 4 keeps each finer level twice as far. */
+static void apply_lod_scale(void) {
+    uint32_t row = QUALITY_SETTINGS + QUALITY_DETAIL_REDUCTION;
+    if (C.lod_scale <= 1.0f || !guest_readable(row, QUALITY_STRIDE * QUALITY_ROWS)) return;
+    for (unsigned i = 0; i < QUALITY_ROWS; i++) {
+        float* v = (float*)ADDR(row + i * QUALITY_STRIDE);
+        if (!C.lod_saved) C.lod_game[i] = *v;
+        if (*v == C.lod_game[i]) *v = C.lod_game[i] * C.lod_scale;
+    }
+    if (!C.lod_saved++)
+        host_log("graphics", "World Detail: each mesh keeps its finer levels of detail twice as far (detail reduction "
+                 "scale %.1f at render quality 4, was %.1f)", C.lod_game[QUALITY_ROWS - 1] * C.lod_scale,
+                 C.lod_game[QUALITY_ROWS - 1]);
 }
 
 static void apply_max_detail(void) {
@@ -73,7 +100,7 @@ static void apply_max_detail(void) {
     game = MEM8(settings + SETTINGS_DETAIL_REDUCE);
     wanted = ce_detail_reduce(C.max_detail, game);
     if (wanted == game) return;
-    if (!C.detail_logged++) host_log("graphics", "Maximum object detail: every object keeps its most detailed model");
+    if (!C.detail_logged++) host_log("graphics", "World Detail Maximum: every object keeps its most detailed model");
     MEM8(settings + SETTINGS_DETAIL_REDUCE) = wanted;
 }
 
@@ -112,6 +139,7 @@ static void watch_game_time(void) {
 void ce_gameplay_step(void) {
     watch_game_time();
     apply_max_detail();
+    apply_lod_scale();
 }
 
 /* CSaveGameWnd's list (the vector at +0x3C) without the Quick Save: the retail Save dialog would overwrite the row

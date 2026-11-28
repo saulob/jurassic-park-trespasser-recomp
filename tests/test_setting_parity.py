@@ -113,6 +113,10 @@ class SettingParity(unittest.TestCase):
                  for m in re.finditer(r"static const char\* const (modes|presentations|renderers)\[\] = \{", CONFIG_C)}
         unordered = {"display_mode": local["modes"], "presentation": local["presentations"], "renderer": local["renderers"]}
         by_key = {row["key"]: row for row in ROWS}
+        lists = re.findall(r"const std::vector<trg::Option> renderers = \{(.*?)\};", LAUNCHER)
+        self.assertEqual(len(lists), 2, "one renderer list per platform")
+        by_key["renderer"] = {"options": sorted({k for body in lists for k in re.findall(r'\{\s*"([^"]+)"\s*,', body)})}
+        self.assertNotIn('"auto"', lists[0], "Windows offers Direct3D 11 itself, not Auto")
         for key, runtime in ordered.items():
             with self.subTest(setting=key):
                 self.assertEqual(by_key[key]["options"], runtime)

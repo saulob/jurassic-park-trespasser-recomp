@@ -12,7 +12,6 @@
 #include "linux_ddraw.h"
 #include "linux_log.h"
 #include "sky_layers.h"
-#include "texture_prep.h"
 #include "frame_metrics.h"
 #include "jpt_render_queue.h"
 
@@ -446,8 +445,6 @@ static void front_written(int slot) {
         if (s_targets[i].device && lx_ddraw_surface_view(s_targets[i].slot, &v) && v.root == slot) tsync_front_changed(&s_targets[i].sync);
 }
 
-static void prepare_written_texture(int slot, const lx_surface_view_t* v);
-
 void lx_d3d_cpu_written(int slot, const int32_t* rect) {
     target_t* t;
     lx_surface_view_t v;
@@ -469,7 +466,6 @@ void lx_d3d_cpu_written(int slot, const int32_t* rect) {
     if (v.caps & DDSCAPS_TEXTURE) {
         if (!rect) s_textures[slot].stale = 1;
         d3dt_rect_union(&s_textures[slot].dirty, &r);
-        prepare_written_texture(slot, &v);
     }
 }
 
@@ -496,7 +492,6 @@ void lx_d3d_surface_freed(int slot) {
                                v.bits ? (uintptr_t)v.bits + (uintptr_t)v.pitch * v.height : 0);
     for (unsigned i = 0; i < LX_GPU_WAVE_SLOTS; i++)
         if (s_waves[i].drawn == slot) s_waves[i].drawn = -1;
-    tp_forget(e);
     if (gpu && e->id) gpu->texture_destroy(e->id);
     memset(e, 0, sizeof *e);
     if (s_front_from_gpu == slot) s_front_from_gpu = -1;
@@ -559,20 +554,6 @@ static uint32_t palette_bgra(const lx_surface_view_t* v, uint32_t out[PALETTE_EN
     return sum;
 }
 
-static void prep_params(const lx_surface_view_t* v, int fmt, unsigned levels, const uint32_t* palette, uint32_t sum,
-                        tp_params_t* p) {
-    p->width = v->width;
-    p->height = v->height;
-    p->levels = levels;
-    p->pitch = (size_t)v->pitch;
-    p->format = fmt;
-    p->keyed = v->has_src_key != 0;
-    p->key_low = v->has_src_key ? v->src_key[0] : 0;
-    p->key_high = v->has_src_key ? v->src_key[1] : 0;
-    p->palette_sum = sum;
-    if (fmt == D3DT_FMT_PAL8) memcpy(p->palette, palette, sizeof p->palette);
-}
-
 static int send(const lx_gpu_ops_t* gpu, texture_t* e, const jpt_render_tex_desc_t* desc, const uint32_t* texels,
                 const jpt_render_rect_t* rect) {
     s_stats.texture_uploads++;
@@ -584,9 +565,8 @@ static int send(const lx_gpu_ops_t* gpu, texture_t* e, const jpt_render_tex_desc
     return gpu->texture_update(e->id, desc, texels, rect);
 }
 
-/* A whole mipmapped texture uses the resource workers' preparation when it was made from these exact rows. */
 static int upload(const lx_gpu_ops_t* gpu, texture_t* e, const lx_surface_view_t* v, int fmt, const jpt_render_rect_t* rect,
-                  const uint32_t* palette, uint32_t sum) {
+                  const uint32_t* palette) {
     const size_t texels = (size_t)v->width * v->height;
     const size_t chain = e->levels > 1 ? d3dt_mip_chain_texels(v->width, v->height, e->levels) : texels;
     const uint32_t x0 = rect ? (uint32_t)rect->x : 0, y0 = rect ? (uint32_t)rect->y : 0;
@@ -605,21 +585,6 @@ static int upload(const lx_gpu_ops_t* gpu, texture_t* e, const lx_surface_view_t
     desc.has_colorkey = v->has_src_key;
     desc.colorkey_lo = low;
     desc.colorkey_hi = high;
-    if (tp_active()) {
-        tp_result_t prepared;
-        tp_params_t p;
-        if (e->levels > 1) {
-            int ok;
-            prep_params(v, fmt, e->levels, palette, sum, &p);
-            if (tp_take(e, &p, v->bits, &prepared)) {
-                ok = send(gpu, e, &desc, prepared.chain, NULL);
-                tp_finish(e);
-                return ok;
-            }
-        } else {
-            tp_forget(e);
-        }
-    }
     start = jpt_rq_now_ns();
     rows = (uint32_t*)grow(&s_texel_buf, chain * 4u);
     if (!rows) return 0;
@@ -641,23 +606,6 @@ static int upload(const lx_gpu_ops_t* gpu, texture_t* e, const lx_surface_view_t
 
 static unsigned levels_for(const lx_gpu_ops_t* gpu, const texture_t* e, const lx_surface_view_t* v) {
     return !e->dynamic && gpu->uses_mips() ? d3dt_mip_count(v->width, v->height) : 1;
-}
-
-/* The game finished writing a texture its next upload sends whole with mipmaps: the workers prepare it meanwhile. */
-static void prepare_written_texture(int slot, const lx_surface_view_t* v) {
-    const lx_gpu_ops_t* gpu = lx_d3d_gpu();
-    texture_t* e = &s_textures[slot];
-    uint32_t palette[PALETTE_ENTRIES], sum = 0;
-    unsigned levels;
-    tp_params_t p;
-    int fmt;
-    if (!tp_active() || !gpu || !v->bits || e->override_id || e->dynamic) return;
-    if ((fmt = format_of(v)) == D3DT_FMT_UNKNOWN) return;
-    levels = e->id ? e->levels : levels_for(gpu, e, v);
-    if (levels < 2) return;
-    if (fmt == D3DT_FMT_PAL8) sum = palette_bgra(v, palette);
-    prep_params(v, fmt, levels, palette, sum, &p);
-    tp_submit(e, &p, v->bits);
 }
 
 #define OVERRIDE_POOL_SIDE 256u
@@ -755,7 +703,7 @@ static uint64_t texture_for(const lx_gpu_ops_t* gpu, int slot) {
         partial = !d3dt_rect_empty(&d);
         if (partial) box = as_rect(&d);
     }
-    if (!upload(gpu, e, &v, fmt, partial ? &box : NULL, palette, sum)) {
+    if (!upload(gpu, e, &v, fmt, partial ? &box : NULL, palette)) {
         e->stale = 1;
         return 0;
     }

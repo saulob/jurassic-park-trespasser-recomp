@@ -22,7 +22,8 @@ typedef struct {
     int ao_level;
     int water_refraction;
     int enhanced_sky;
-    int threaded;          /* the Threaded rendering setting */
+    int threaded;          /* a render thread (jpt_perf_policy.h) */
+    int threaded_needs_driver_lists; /* Direct3D 11: only when the driver records command lists itself */
     unsigned frame_queue;  /* jpt_frame_queue_depth: frames recorded ahead of the render thread */
     int low_latency;
     int shader_cache;      /* keep compiled shaders and pipelines under cache_dir */

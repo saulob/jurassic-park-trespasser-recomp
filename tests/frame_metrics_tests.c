@@ -349,9 +349,27 @@ static void test_swap_chain_wait_is_not_cpu(void) {
     CHECK(!strstr(line, "swap-chain"), "a backend without that wait keeps the line it had: %s", line);
 }
 
+/* Every renderer's slow-frame accounting reads which frames the gameplay scope counted (Vulkan logs said 0 of 0). */
+static void test_last_frame_gameplay(void) {
+    double interval = 0.0;
+    unsigned counted = 0, slow = 0;
+    start();
+    for (unsigned i = 0; i < FM_WARMUP_FRAMES + 10u; i++) {
+        frame(i % 2 ? 30.0 : 16.0, 1);
+        if (fm_last_frame_gameplay(&interval)) {
+            counted++;
+            slow += interval > 25.0;
+        }
+    }
+    CHECK(counted == 10u && slow == 5u, "gameplay frames after the warm-up: %u, over 25 ms: %u", counted, slow);
+    frame(16.0, 0);
+    CHECK(!fm_last_frame_gameplay(&interval) && close_to(interval, 16.0, 1e-9), "a menu frame is not gameplay");
+}
+
 int main(void) {
     test_uniform_frames();
     test_swap_chain_wait_is_not_cpu();
+    test_last_frame_gameplay();
     test_percentiles_and_lows();
     test_cpu_present_and_rendered();
     test_counters_and_timers();

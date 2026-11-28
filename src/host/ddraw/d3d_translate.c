@@ -1009,8 +1009,6 @@ void d3dt_mip_downsample_reference(const uint32_t* src, unsigned w, unsigned h, 
     mip_downsample_impl(src, w, h, alpha_kind, dst, 0);
 }
 
-void d3dt_prepare_tables(void) { mip_reciprocals(); }
-
 uint64_t d3dt_rows_hash(const uint8_t* bits, size_t pitch, unsigned bytes_per_texel, unsigned left, unsigned top,
                         unsigned right, unsigned bottom, uint32_t palette_sum, int keyed, uint32_t key_low, uint32_t key_high) {
     uint32_t a = 2166136261u, b = 0x9E3779B9u;

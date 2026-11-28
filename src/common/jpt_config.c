@@ -59,20 +59,15 @@ const jpt_setting_t jpt_settings[JPT_SETTING_COUNT] = {
     { JPT_KEY_MONITOR, "1" },
     { JPT_KEY_WINDOW_SIZE, "auto" },
     { JPT_KEY_PRESENTATION, "letterbox" },
-    { JPT_KEY_RENDERER, "auto" },
+    { JPT_KEY_RENDERER, JPT_RENDERER_DEFAULT },
     { JPT_KEY_GRAPHICS_CARD, "" },
     { JPT_KEY_RENDER_RESOLUTION, "native" },
     { JPT_KEY_ASPECT_RATIO, "16:9" },
     { JPT_KEY_TEXTURE_FILTER, "anisotropic16" },
     { JPT_KEY_MSAA, "4" },
     { JPT_KEY_VSYNC, "1" },
-    { JPT_KEY_THREADED_RENDERING, "0" },
-    { JPT_KEY_FRAME_QUEUE, "1" },
-    { JPT_KEY_LOW_LATENCY, "0" },
+    { JPT_KEY_PERFORMANCE_OPTIMIZATIONS, "0" },
     { JPT_KEY_FPS_LIMIT, "unlimited" },
-    { JPT_KEY_ASYNC_RESOURCES, "0" },
-    { JPT_KEY_SHADER_CACHE, "1" },
-    { JPT_KEY_BINDLESS_TEXTURES, "0" },
     { JPT_KEY_AMBIENT_OCCLUSION, "medium" },
     { JPT_KEY_SHOW_FPS, "1" },
     { JPT_KEY_SHOW_FRAME_COUNTER, "0" },
@@ -82,7 +77,7 @@ const jpt_setting_t jpt_settings[JPT_SETTING_COUNT] = {
     { JPT_KEY_LANGUAGE, JPT_L10N_ENGLISH },
     { JPT_KEY_GAME_VERSION, "" },
     { JPT_KEY_DUAL_STOW, "1" },
-    { JPT_KEY_MAX_OBJECT_DETAIL, "0" },
+    { JPT_KEY_WORLD_DETAIL, "standard" },
     { JPT_KEY_ACTIVE_AI, "enhanced" },
     { JPT_KEY_WATER_REFRACTION, "1" },
     { JPT_KEY_ENHANCED_SKY, "1" },
@@ -119,6 +114,17 @@ const jpt_setting_t jpt_settings[JPT_SETTING_COUNT] = {
     { "gamepad_bind_wrist", "leftshoulder" },
     { "gamepad_bind_arm", "rightshoulder" },
 };
+
+const char* const jpt_world_detail_keys[JPT_WORLD_DETAIL_COUNT] = { "standard", "high", "maximum" };
+
+/* Keys a settings file may hold from earlier versions or a hand edit that must not take effect from it. */
+static int command_line_only(const char* key) {
+    static const char* const keys[] = { JPT_KEY_THREADED_RENDERING, JPT_KEY_FRAME_QUEUE, JPT_KEY_LOW_LATENCY,
+                                        JPT_KEY_SHADER_CACHE, JPT_KEY_BINDLESS_TEXTURES };
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        if (!strcmp(key, keys[i])) return 1;
+    return 0;
+}
 
 const char* jpt_default_value(const char* key) {
     for (int i = 0; i < JPT_SETTING_COUNT; i++)
@@ -190,25 +196,26 @@ static int apply(jpt_config_t* c, const char* key, const char* value) {
         }
     if (!strcmp(key, JPT_KEY_SHOW_LAUNCHER)) return jpt_parse_bool(value, &c->show_launcher);
     if (!strcmp(key, JPT_KEY_VSYNC)) return jpt_parse_bool(value, &c->vsync);
-    if (!strcmp(key, JPT_KEY_THREADED_RENDERING)) return jpt_parse_bool(value, &c->threaded_rendering);
-    if (!strcmp(key, JPT_KEY_LOW_LATENCY)) return jpt_parse_bool(value, &c->low_latency);
-    if (!strcmp(key, JPT_KEY_ASYNC_RESOURCES)) return jpt_parse_bool(value, &c->async_resources);
-    if (!strcmp(key, JPT_KEY_SHADER_CACHE)) return jpt_parse_bool(value, &c->shader_cache);
-    if (!strcmp(key, JPT_KEY_BINDLESS_TEXTURES)) return jpt_parse_bool(value, &c->bindless_textures);
+    if (!strcmp(key, JPT_KEY_PERFORMANCE_OPTIMIZATIONS)) return jpt_parse_bool(value, &c->performance_optimizations);
+    if (!strcmp(key, JPT_KEY_THREADED_RENDERING)) return jpt_parse_bool(value, &c->force_threaded);
+    if (!strcmp(key, JPT_KEY_LOW_LATENCY)) return jpt_parse_bool(value, &c->force_low_latency);
+    if (!strcmp(key, JPT_KEY_SHADER_CACHE)) return jpt_parse_bool(value, &c->force_shader_cache);
+    if (!strcmp(key, JPT_KEY_BINDLESS_TEXTURES)) return jpt_parse_bool(value, &c->force_bindless);
     if (!strcmp(key, JPT_KEY_FPS_LIMIT))
         return (n = parse_choice(value, jpt_fps_limit_keys, JPT_FPS_LIMIT_COUNT)) >= 0 ? (c->fps_limit = n, 1) : 0;
     if (!strcmp(key, JPT_KEY_FRAME_QUEUE)) {
         if (strcmp(value, "1") && strcmp(value, "2")) return 0;
-        c->frame_queue = (unsigned)(value[0] - '0');
+        c->force_frame_queue = value[0] - '0';
         return 1;
     }
+    if (!strcmp(key, JPT_KEY_WORLD_DETAIL))
+        return (n = parse_choice(value, jpt_world_detail_keys, JPT_WORLD_DETAIL_COUNT)) >= 0 ? (c->world_detail = n, 1) : 0;
     if (!strcmp(key, JPT_KEY_SHOW_FPS)) return jpt_parse_bool(value, &c->show_fps);
     if (!strcmp(key, JPT_KEY_SHOW_FRAME_COUNTER)) return jpt_parse_bool(value, &c->show_frame_counter);
     if (!strcmp(key, JPT_KEY_SKIP_INTRO)) return jpt_parse_bool(value, &c->skip_intro);
     if (!strcmp(key, JPT_KEY_VIDEO_SUBTITLES)) return jpt_parse_bool(value, &c->video_subtitles);
     if (!strcmp(key, JPT_KEY_SHOW_RESOLUTION_TITLE)) return jpt_parse_bool(value, &c->show_resolution_title);
     if (!strcmp(key, JPT_KEY_DUAL_STOW)) return jpt_parse_bool(value, &c->dual_stow);
-    if (!strcmp(key, JPT_KEY_MAX_OBJECT_DETAIL)) return jpt_parse_bool(value, &c->max_object_detail);
     if (!strcmp(key, JPT_KEY_WATER_REFRACTION)) return jpt_parse_bool(value, &c->water_refraction);
     if (!strcmp(key, JPT_KEY_ENHANCED_SKY)) return jpt_parse_bool(value, &c->enhanced_sky);
     if (!strcmp(key, JPT_KEY_FOG_ENABLED)) return jpt_parse_bool(value, &c->fog_enabled);
@@ -336,6 +343,7 @@ int jpt_config_valid(const char* key, const char* value) {
 
 void jpt_config_defaults(jpt_config_t* c) {
     memset(c, 0, sizeof *c);
+    c->force_threaded = c->force_frame_queue = c->force_low_latency = c->force_shader_cache = c->force_bindless = -1;
     for (int i = 0; i < JPT_SETTING_COUNT; i++) apply(c, jpt_settings[i].key, jpt_settings[i].default_value);
     /* uCMD_USER1 to uCMD_USER8 on 1 to 8: none of the game's default controls or the port's hotkeys. */
     for (int n = 0; n < JPT_SCRIPT_USER_KEYS; n++) c->script_user_vk[n] = (uint32_t)('1' + n);
@@ -387,6 +395,7 @@ static void note_earlier_language(earlier_language_t* e, const char* key, const 
 int jpt_config_load(const char* path, jpt_config_t* c) {
     char line[MAX_LINE], key[128], value[MAX_LINE];
     earlier_language_t earlier;
+    int has_world_detail = 0, legacy_max_detail = 0;
     FILE* f;
     memset(&earlier, 0, sizeof earlier);
     jpt_config_defaults(c);
@@ -396,6 +405,12 @@ int jpt_config_load(const char* path, jpt_config_t* c) {
         line[strcspn(line, "\r\n")] = 0;
         if (!jpt_ini_parse_line(line, 0, key, sizeof key, value, sizeof value)) continue;
         note_earlier_language(&earlier, key, value);
+        if (command_line_only(key)) continue;
+        if (!strcmp(key, JPT_KEY_LEGACY_MAX_OBJECT_DETAIL)) {
+            jpt_parse_bool(value, &legacy_max_detail);
+            continue;
+        }
+        if (!strcmp(key, JPT_KEY_WORLD_DETAIL)) has_world_detail = 1;
         if (jpt_config_apply(c, key, value)) {
             if (!strcmp(key, JPT_KEY_RENDERER)) c->renderer_from_ini = 1;
             if (!strcmp(key, JPT_KEY_LANGUAGE)) {
@@ -405,6 +420,7 @@ int jpt_config_load(const char* path, jpt_config_t* c) {
         }
     }
     fclose(f);
+    if (!has_world_detail && legacy_max_detail) c->world_detail = JPT_WORLD_DETAIL_MAXIMUM;
     if (!earlier.has_language) {
         strcpy(c->language, jpt_l10n_infer_language(earlier.game_text, earlier.subtitles));
         if (strcmp(c->language, JPT_L10N_ENGLISH)) strcpy(c->earlier_language, c->language);
@@ -575,13 +591,50 @@ int jpt_config_migrate_language(const char* path) {
     return jpt_ini_set(path, keys + first, values + first, 3 - first);
 }
 
+/* Writes nothing when the file holds none of the keys version 4 changed. */
+static int migrate_performance_settings(const char* path, int* changed) {
+    static const char* const removed[] = { JPT_KEY_THREADED_RENDERING, JPT_KEY_FRAME_QUEUE, JPT_KEY_LOW_LATENCY,
+                                           JPT_KEY_LEGACY_ASYNC_RESOURCES, JPT_KEY_SHADER_CACHE,
+                                           JPT_KEY_BINDLESS_TEXTURES, JPT_KEY_LEGACY_MAX_OBJECT_DETAIL };
+    const char* keys[9];
+    const char* values[9];
+    char value[64];
+    int count = 0, on = 0;
+    *changed = 0;
+    for (size_t i = 0; i < sizeof removed / sizeof removed[0]; i++)
+        if (jpt_ini_get(path, removed[i], value, sizeof value)) {
+            if (!strcmp(removed[i], JPT_KEY_LEGACY_MAX_OBJECT_DETAIL)) jpt_parse_bool(value, &on);
+            keys[count] = removed[i];
+            values[count++] = NULL;
+        }
+    if (on && !jpt_ini_get(path, JPT_KEY_WORLD_DETAIL, value, sizeof value)) {
+        keys[count] = JPT_KEY_WORLD_DETAIL;
+        values[count++] = jpt_world_detail_keys[JPT_WORLD_DETAIL_MAXIMUM];
+    }
+#ifdef _WIN32
+    if (jpt_ini_get(path, JPT_KEY_RENDERER, value, sizeof value) && !_stricmp(value, "auto")) {
+        keys[count] = JPT_KEY_RENDERER;
+        values[count++] = "d3d11";
+    }
+#endif
+    if (!count) return 1;
+    *changed = 1;
+    return jpt_ini_set(path, keys, values, count);
+}
+
 int jpt_config_migrate(const char* path) {
     char version[16];
-    int reset = 0;
+    int reset = 0, changed = 0, result = JPT_MIGRATED_NOTHING, from;
     if (!path || !jpt_fs_exists(path)) return JPT_MIGRATED_NOTHING;
     if (!jpt_ini_get(path, JPT_KEY_SETTINGS_VERSION, version, sizeof version))
         return reset_experimental(path) ? JPT_MIGRATED_EXPERIMENTAL : JPT_MIGRATED_NOTHING;
-    if (atoi(version) >= atoi(JPT_SETTINGS_VERSION)) return JPT_MIGRATED_NOTHING;
-    if (!reset_old_graphics_defaults(path, &reset)) return JPT_MIGRATED_NOTHING;
-    return reset ? JPT_MIGRATED_GRAPHICS_DEFAULTS : JPT_MIGRATED_VERSION_ONLY;
+    from = atoi(version);
+    if (from >= atoi(JPT_SETTINGS_VERSION)) return JPT_MIGRATED_NOTHING;
+    if (from < 3) {
+        if (!reset_old_graphics_defaults(path, &reset)) return JPT_MIGRATED_NOTHING;
+        result = reset ? JPT_MIGRATED_GRAPHICS_DEFAULTS : JPT_MIGRATED_VERSION_ONLY;
+    }
+    if (!migrate_performance_settings(path, &changed)) return result;
+    if (changed && result == JPT_MIGRATED_NOTHING) result = JPT_MIGRATED_PERFORMANCE_SETTINGS;
+    return result;
 }

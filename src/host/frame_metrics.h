@@ -39,20 +39,6 @@ typedef enum {
     FM_RT_SNAPSHOT_BYTES,   /* bytes copied into recorded commands (uploads, buffer writes) */
     FM_RT_PAYLOAD_BYTES,    /* bytes of the packets themselves */
     FM_RT_QUEUE_DEPTH,      /* packets pending right after each frame's submission, the executing one included */
-    FM_TP_SUBMITTED,        /* texture preparations started on the resource workers */
-    FM_TP_READY,            /* of the uploads that used one, it was finished before it was needed */
-    FM_TP_WAITED,           /* the upload waited for a worker still preparing it */
-    FM_TP_RAN_HERE,         /* no worker had started it: the guest thread ran it at upload */
-    FM_TP_STALE,            /* the texture changed after the job started: prepared again on the guest thread */
-    FM_TP_REJECTED,         /* no job slot or memory budget: prepared on the guest thread */
-    FM_TP_COMPLETED,        /* jobs whose preparation ran, whatever became of the result */
-    FM_TP_CANCELLED,        /* jobs dropped before any worker started them */
-    FM_TP_SUPERSEDED,       /* prepared, then discarded: the game wrote the texture again before its upload */
-    FM_TP_EVICTED,          /* prepared, then discarded to make room before any upload asked for it */
-    FM_TP_RELEASED,         /* prepared, then discarded: texture released or made dynamic, device or level reset */
-    FM_TP_NOT_ADMITTED,     /* writes not prepared ahead: this texture's earlier results went unused */
-    FM_STAGING_ALLOCS,      /* preparation buffers allocated */
-    FM_STAGING_REUSES,      /* preparation buffers taken from the reuse list */
     FM_COPY_HISTORY_BYTES,  /* GPU copies of the presented picture kept for a later front-buffer read */
     FM_COPY_WATER_BYTES,    /* GPU copies of the scene for water refraction (resolves included) */
     FM_COPY_RESOLVE_BYTES,  /* MSAA resolves before presentation */
@@ -83,12 +69,9 @@ typedef enum {
     FM_T_REPLAY,         /* render thread: replaying recorded commands (Present excluded) */
     FM_T_CONSUMER_WAIT,  /* render thread idle, waiting for work */
     FM_T_BARRIER_WAIT,   /* guest thread waiting for the render thread to go idle */
-    FM_T_TEX_PREP_GUEST, /* texture conversion, alpha class, mipmaps and change hash on the guest thread */
-    FM_T_TEX_PREP_WORKER,/* the same on the resource workers (used, stale and discarded jobs) */
-    FM_T_TEX_CONVERT,    /* of both, the conversion to BGRA */
-    FM_T_TEX_MIPS,       /* of both, the mipmap build */
-    FM_T_TP_GUEST,       /* guest thread cost of the workers: snapshot at submit, verification at upload */
-    FM_T_TP_WAIT,        /* guest thread waiting for a worker */
+    FM_T_TEX_PREP_GUEST, /* texture conversion, alpha class, mipmaps and change hash at upload */
+    FM_T_TEX_CONVERT,    /* of it, the conversion to BGRA */
+    FM_T_TEX_MIPS,       /* of it, the mipmap build */
     FM_T_FIRST_USE_BUILD,/* time in first-use pipeline creation inside frames */
     FM_TIMERS
 } fm_timer_t;
@@ -155,6 +138,8 @@ void fm_set_render_thread(int on);
 void fm_note_queue_depth(unsigned depth);
 /* now_ms from a monotonic clock. Returns FM_CLOSED_* for the windows this frame completed. */
 unsigned fm_frame_presented(double now_ms, int gameplay);
+/* Whether the frame fm_frame_presented just closed counted in the gameplay scope, and its interval. */
+int fm_last_frame_gameplay(double* interval_ms);
 
 /* The guest sections of perf_sections.c since the last call, as FM_T_TERRAIN..FM_T_CPU_POLYGONS. */
 void fm_sample_sections(void);
@@ -167,7 +152,7 @@ void fm_format_work(const fm_summary_t* s, char* out, size_t cap);
 void fm_format_overlay(const fm_summary_t* s, char* out, size_t cap);
 /* The render thread and pacing line; 0 (nothing written) when neither was active in the scope. */
 int fm_format_threading(const fm_summary_t* s, char* out, size_t cap);
-/* Resource preparation, copies by kind and recorded upload bytes; 0 when the scope had none. */
+/* Texture preparation, copies by kind, recorded upload bytes and shader builds; 0 when the scope had none. */
 int fm_format_resources(const fm_summary_t* s, unsigned workers, char* out, size_t cap);
 /* The worker count fm_log_summary prints with the resources line. */
 void fm_set_resource_workers(unsigned threads);

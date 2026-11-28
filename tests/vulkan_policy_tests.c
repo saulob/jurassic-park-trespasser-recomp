@@ -64,7 +64,11 @@ static void test_renderer_policy(void) {
     /* Config parsing integration */
     jpt_config_t cfg;
     jpt_config_defaults(&cfg);
-    CHECK(cfg.renderer == JPT_RENDERER_AUTO && cfg.hardware == 1, "default config is auto hardware");
+#ifdef _WIN32
+    CHECK(cfg.renderer == JPT_RENDERER_D3D11 && cfg.hardware == 1, "the Windows default is Direct3D 11");
+#else
+    CHECK(cfg.renderer == JPT_RENDERER_AUTO && cfg.hardware == 1, "the Linux default is auto (Vulkan)");
+#endif
     CHECK(jpt_config_apply(&cfg, JPT_KEY_RENDERER, "vulkan") && cfg.renderer == JPT_RENDERER_VULKAN && cfg.hardware == 1,
           "config vulkan");
     CHECK(jpt_config_apply(&cfg, JPT_KEY_RENDERER, "software") && cfg.renderer == JPT_RENDERER_SOFTWARE &&

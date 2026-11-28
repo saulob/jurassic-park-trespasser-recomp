@@ -26,7 +26,6 @@
 #include "jpt_lit.h"
 #include "jpt_texhw.h"
 #include "resource_workers.h"
-#include "texture_prep.h"
 #include "texhw_fixture.h"
 
 #define W 320
@@ -1006,9 +1005,10 @@ static void scene_async(unsigned unused) {
     quad(0, 0, W, H, WALL_Z, FLOOR_Z, 0xFFFFFFFFu, 255, 255);
 }
 
-/* A mipmapped texture rewritten between frames draws the same pixels when the resource workers prepared it as when the
- * game thread did, including a texture written twice while its first job waits. */
-static void test_async_textures(void) {
+/* Textures are prepared at upload on the game thread whether or not the worker pool runs (it serves shader
+ * compilation only): the same pixels, and no texture job reaches the pool, for a texture written twice between draws
+ * too. */
+static void test_textures_beside_workers(void) {
     static uint32_t on_guest[3][W * H * 16];
     jpt_wp_stats_t ws;
     size_t pixels = 0;
@@ -1032,17 +1032,13 @@ static void test_async_textures(void) {
     for (unsigned round = 0; round < 3; round++) {
         if (round == 2) write_async_texture(0);
         write_async_texture(round);
-        CHECK(render(0, JPT_AO_OFF, scene_async, 0), "on the workers: round %u", round);
-        CHECK(!memcmp(on_guest[round], g_picture[0], pixels * 4), "round %u: the workers' preparation draws the same "
-              "pixels", round);
+        CHECK(render(0, JPT_AO_OFF, scene_async, 0), "with the worker pool running: round %u", round);
+        CHECK(!memcmp(on_guest[round], g_picture[0], pixels * 4), "round %u: the same pixels", round);
     }
     jpt_wp_get_stats(rw_pool(), &ws);
-    CHECK(ws.submitted >= 4 && ws.run_on_workers + ws.run_inline >= 3,
-          "texture jobs ran (%llu submitted, %llu on workers, %llu on the game thread)", ws.submitted, ws.run_on_workers,
-          ws.run_inline);
+    CHECK(ws.submitted == 0, "no texture job reached the worker pool (%llu submitted)", ws.submitted);
     ops->surface_freed(&s_async);
     s_async.gpu_texture = NULL;
-    tp_forget_all();
     rw_stop();
     use_filter(D3DR_FILTER_POINT);
 }
@@ -1145,7 +1141,7 @@ int main(void) {
     test_threaded_rendering();
     test_gpu_timing();
     test_shader_cache();
-    test_async_textures();
+    test_textures_beside_workers();
     CHECK(P.submits > 0, "frames were presented");
     close_game();
     ops->device_lost();

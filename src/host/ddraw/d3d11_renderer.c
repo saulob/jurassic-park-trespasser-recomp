@@ -33,7 +33,6 @@
 #include "target_sync.h"
 #include "text_layer.h"
 #include "texture_gpu_policy.h"
-#include "texture_prep.h"
 #include "resource_workers.h"
 #include "jpt_blob_cache.h"
 
@@ -1674,7 +1673,6 @@ static void d3d11_be_detach(d3d_device_t* dev) {
 }
 
 static void d3d11_be_surface_freed(dd_surface_t* s) {
-    tp_forget(s);
     if (R.batch_water == s) flush_for(FLUSH_SURFACE);
     fx_water_surface_freed(s, (uintptr_t)s->bits, s->bits ? (uintptr_t)s->bits + (uintptr_t)s->pitch * s->height : 0);
     for (int i = 0; i < FX_WAVE_TEXTURES; i++)
@@ -1689,7 +1687,6 @@ static void d3d11_be_surface_freed(dd_surface_t* s) {
 
 static void d3d11_be_device_lost(void) {
     d3d11rt_stop();
-    tp_forget_all();
     R.nverts = R.nindices = 0;
     R.batch_arrays = 0;
     R.bound.valid = 0;
@@ -2356,34 +2353,26 @@ static void make_dynamic(d3dr_texture_t* t) {
     R.textures_dynamic++;
 }
 
-/* The whole texture with every generated level: a changed row changes each level above it. A preparation the
- * resource workers made from these exact rows replaces the conversion and the mipmap build. */
-static void upload_with_mips(dd_surface_t* s, d3dr_texture_t* t, int format, const uint32_t* palette,
-                             const tp_result_t* prepared) {
+/* The whole texture with every generated level: a changed row changes each level above it. */
+static void upload_with_mips(dd_surface_t* s, d3dr_texture_t* t, int format, const uint32_t* palette) {
     D3D11_BOX all = { 0, 0, 0, t->width, t->height, 1 };
     const uint32_t* level;
     int64_t begin = ticks(), start = begin, mark;
-    if (prepared) {
-        t->alpha_kind = prepared->alpha_kind;
-        level = prepared->chain;
-        mark = begin;
-    } else {
-        uint32_t* chain = mip_chain(d3dt_mip_chain_texels(t->width, t->height, t->levels));
-        if (!chain) return;
-        convert_rows(s, format, palette, &all, chain);
-        mark = ticks();
-        R.upload_convert_ms += ticks_ms(start, mark);
-        fm_time(FM_T_TEX_CONVERT, ticks_ms(start, mark));
-        t->alpha_kind = d3dt_alpha_kind(chain, (size_t)t->width * t->height);
-        start = ticks();
-        R.upload_alpha_ms += ticks_ms(mark, start);
-        d3dt_build_mips(chain, t->width, t->height, t->levels, t->alpha_kind);
-        mark = ticks();
-        R.upload_build_ms += ticks_ms(start, mark);
-        fm_time(FM_T_TEX_MIPS, ticks_ms(start, mark));
-        fm_time(FM_T_TEX_PREP_GUEST, ticks_ms(begin, mark));
-        level = chain;
-    }
+    uint32_t* chain = mip_chain(d3dt_mip_chain_texels(t->width, t->height, t->levels));
+    if (!chain) return;
+    convert_rows(s, format, palette, &all, chain);
+    mark = ticks();
+    R.upload_convert_ms += ticks_ms(start, mark);
+    fm_time(FM_T_TEX_CONVERT, ticks_ms(start, mark));
+    t->alpha_kind = d3dt_alpha_kind(chain, (size_t)t->width * t->height);
+    start = ticks();
+    R.upload_alpha_ms += ticks_ms(mark, start);
+    d3dt_build_mips(chain, t->width, t->height, t->levels, t->alpha_kind);
+    mark = ticks();
+    R.upload_build_ms += ticks_ms(start, mark);
+    fm_time(FM_T_TEX_MIPS, ticks_ms(start, mark));
+    fm_time(FM_T_TEX_PREP_GUEST, ticks_ms(begin, mark));
+    level = chain;
     for (UINT i = 0; i < t->levels; i++) {
         unsigned lw, lh;
         d3dt_mip_size(t->width, t->height, i, &lw, &lh);
@@ -2549,41 +2538,6 @@ static d3dr_texture_t* override_for(const dd_surface_t* s) {
     return override_picture(s->override_id, override_class(format), format);
 }
 
-static void prep_params(const dd_surface_t* s, int format, UINT levels, const uint32_t* palette, uint32_t palette_sum,
-                        tp_params_t* p) {
-    p->width = s->width;
-    p->height = s->height;
-    p->levels = levels;
-    p->pitch = (size_t)s->pitch;
-    p->format = format;
-    p->keyed = s->has_src_key;
-    p->key_low = s->has_src_key ? s->src_key.dwColorSpaceLowValue : 0;
-    p->key_high = s->has_src_key ? s->src_key.dwColorSpaceHighValue : 0;
-    p->palette_sum = palette_sum;
-    if (format == D3DT_FMT_PAL8) memcpy(p->palette, palette, sizeof p->palette);
-}
-
-/* The game finished writing a texture its next upload sends whole with mipmaps: the workers prepare it meanwhile. */
-static void prepare_written_texture(dd_surface_t* s) {
-    const d3dr_texture_t* t = (const d3dr_texture_t*)s->gpu_texture;
-    int format;
-    UINT levels;
-    uint32_t palette[256], palette_sum = 0;
-    tp_params_t p;
-    if (!tp_active() || !s->bits || s->override_id) return;
-    if (!(format = pixelformat_texture_format(&s->format))) return;
-    if (t && t->generation == R.generation) {
-        if (t->history.dynamic) return;
-        levels = t->levels;
-    } else {
-        levels = d3dt_filter_uses_mips(R.filter) ? d3dt_mip_count(s->width, s->height) : 1;
-    }
-    if (levels < 2) return;
-    if (format == D3DT_FMT_PAL8) palette_sum = palette_bgra(s, palette);
-    prep_params(s, format, levels, palette, palette_sum, &p);
-    tp_submit(s, &p, s->bits);
-}
-
 static d3dr_texture_t* texture_for(dd_surface_t* s) {
     d3dr_texture_t* t = (d3dr_texture_t*)s->gpu_texture;
     int format = pixelformat_texture_format(&s->format);
@@ -2592,8 +2546,7 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
     uint32_t* rows;
     uint32_t palette[256], palette_sum = 0;
     int64_t upload_start;
-    int uploaded = 0, whole, have_prepared = 0;
-    tp_result_t prepared;
+    int uploaded = 0, whole;
     if (s->override_id) {
         d3dr_texture_t* picture = override_for(s);
         if (picture) return picture;
@@ -2666,33 +2619,19 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
     box.back = 1;
     if (t->levels > 1 && d3dt_note_upload(&t->history, R.frames_hw)) make_dynamic(t);
     whole = t->levels > 1 && !t->history.dynamic;
-    if (tp_active()) {
-        if (whole) {
-            tp_params_t p;
-            prep_params(s, format, t->levels, palette, palette_sum, &p);
-            have_prepared = tp_take(s, &p, s->bits, &prepared);
-        } else {
-            tp_forget(s);
-        }
-    }
     {
         D3D11_BOX sent = { 0, 0, 0, s->width, s->height, 1 };
         int64_t hash_start = ticks();
         uint64_t hash;
         if (!whole) sent = box;
-        if (have_prepared) {
-            hash = prepared.hash;
-        } else {
-            hash = upload_hash(s, &sent, palette_sum);
-            R.upload_hash_ms += elapsed_ms(hash_start);
-            if (whole) fm_time(FM_T_TEX_PREP_GUEST, elapsed_ms(hash_start));
-        }
+        hash = upload_hash(s, &sent, palette_sum);
+        R.upload_hash_ms += elapsed_ms(hash_start);
+        if (whole) fm_time(FM_T_TEX_PREP_GUEST, elapsed_ms(hash_start));
         if (t->sent_valid && t->sent_hash == hash && !memcmp(&t->sent_box, &sent, sizeof sent)) {
             R.uploads_identical++;
             R.uploads_identical_texels += (size_t)(sent.right - sent.left) * (sent.bottom - sent.top);
             fm_count(FM_UPLOADS_IDENTICAL, 1);
             memset(&s->texture_dirty, 0, sizeof s->texture_dirty);
-            if (have_prepared) tp_finish(s);
             return t;
         }
         t->sent_box = sent;
@@ -2702,8 +2641,7 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
     settle_batch_texture(t);
     upload_start = ticks();
     if (whole) {
-        upload_with_mips(s, t, format, palette, have_prepared ? &prepared : NULL);
-        if (have_prepared) tp_finish(s);
+        upload_with_mips(s, t, format, palette);
         uploaded = 1;
         count_upload(t->uploads ? UPLOAD_WITH_MIPS : UPLOAD_FIRST, d3dt_mip_chain_texels(t->width, t->height, t->levels),
                      upload_start);
@@ -4400,7 +4338,6 @@ static void d3d11_be_surface_cpu_written(dd_surface_t* s, const RECT* r) {
             add.bottom = r->bottom;
         }
         d3dt_rect_union(&s->texture_dirty, &add);
-        prepare_written_texture(s);
     }
 }
 
@@ -5434,7 +5371,6 @@ static void note_frame_time(double ms) {
             log_slow_frame(ms);
         }
     }
-    cpu_polygons_frame_end(R.detail.stable_run >= 120, ms > 25.0);
     snapshot_counters();
 }
 
@@ -5677,7 +5613,7 @@ static void configure_shader_cache(const jpt_win_renderer_cfg_t* cfg) {
 static void d3d11_be_configure_hw(const jpt_win_renderer_cfg_t* cfg) {
     if (!cfg) return;
     d3d11_be_configure_raw(1, cfg->box_w, cfg->box_h, cfg->filter, cfg->anisotropy, cfg->msaa);
-    d3d11rt_configure(cfg->threaded, cfg->frame_queue);
+    d3d11rt_configure(cfg->threaded, cfg->frame_queue, cfg->threaded_needs_driver_lists);
     d3d11_present_set_low_latency(cfg->low_latency);
     configure_shader_cache(cfg);
 }
@@ -5685,7 +5621,7 @@ static void d3d11_be_configure_hw(const jpt_win_renderer_cfg_t* cfg) {
 static void d3d11_be_configure_sw(const jpt_win_renderer_cfg_t* cfg) {
     if (!cfg) return;
     d3d11_be_configure_raw(0, cfg->box_w, cfg->box_h, cfg->filter, cfg->anisotropy, cfg->msaa);
-    d3d11rt_configure(0, 1);
+    d3d11rt_configure(0, 1, 0);
     d3d11_present_set_low_latency(cfg->low_latency);
     configure_shader_cache(cfg);
 }

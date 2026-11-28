@@ -146,8 +146,8 @@ static void slow_frame_families_summary(void) {
         if (n < 0 || (size_t)n >= sizeof line - 1) break;
     }
     line[sizeof line - 1] = 0;
-    host_log("perf-detail", "slow-frame CPU polygon families (stable gameplay frames over 25 ms: %llu of "
-             "%llu; frames = slow frames the family drew in): %s", s_slow_frames, s_gameplay_frames,
+    host_log("perf-detail", "slow-frame CPU polygon families (gameplay frames of the [perf] gameplay scope over 25 ms: "
+             "%llu of %llu; frames = slow frames the family drew in): %s", s_slow_frames, s_gameplay_frames,
              line[0] ? line : "none");
 }
 

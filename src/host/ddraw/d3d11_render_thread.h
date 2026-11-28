@@ -24,7 +24,9 @@ typedef struct {
     int64_t done_ns;
 } d3d11rt_presented_t;
 
-void d3d11rt_configure(int threaded, unsigned max_frames);
+/* needs_driver_lists: no render thread when the runtime would emulate deferred contexts (it replays them serially on
+ * the immediate context, so the extra recording only costs time). */
+void d3d11rt_configure(int threaded, unsigned max_frames, int needs_driver_lists);
 /* Device created or recreated. Returns 1 when commands are recorded for a render thread from now on. */
 int d3d11rt_start(ID3D11Device* device, ID3D11DeviceContext* immediate);
 /* Executes everything recorded, joins the render thread and releases the deferred context. */

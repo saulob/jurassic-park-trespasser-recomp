@@ -48,18 +48,6 @@ std::string CanonicalCheatValue(const jpt_cheat_info_t& cheat, const std::string
 
 bool Direct3DEffectsAvailable(const std::string& renderer) { return renderer != "software"; }
 
-bool BindlessAvailable(const std::string& renderer) {
-#ifdef _WIN32
-    return renderer == "vulkan";
-#else
-    return renderer != "software";
-#endif
-}
-
-bool FrameQueueAvailable(const std::string& renderer, bool threaded, bool low_latency) {
-    return renderer != "software" && threaded && !low_latency;
-}
-
 std::string ResolutionLabel(int preset, jpt_size_t box) {
     std::string label = Tr(jpt_render_presets[preset].label);
     if (preset == JPT_RENDER_ORIGINAL) return label + "   " + Tr("(compatibility size)");

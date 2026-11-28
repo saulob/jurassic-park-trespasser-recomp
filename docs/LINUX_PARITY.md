@@ -9,7 +9,7 @@ Statuses: **PASS** is proved by suites that exist and passed in the run. **WINDO
 (justified)** name a platform-specific implementation and say why. **MISSING (blocked)** is a gap with a reason; no global
 feature may have one.
 
-201 features. 150 PASS / PASS; 29 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
+203 features. 151 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
 
 | Feature | Scope | Windows | Linux | Windows evidence | Linux evidence | Justification |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -111,7 +111,7 @@ feature may have one.
 | `frame-counter` | global | PASS | PASS | `hotkey_tests`, `frame_metrics_tests`, `host_tests`, `debug_menu_tests`, `launcher_tests` | `hotkey_tests`, `frame_metrics_tests`, `linux_hotkey_tests` | - |
 | `performance-metrics` | global | PASS | PASS | `frame_metrics_tests`, `vulkan_render_tests`, `ao_fog_tests` | `frame_metrics_tests`, `vulkan_render_tests` | - |
 | `threaded-rendering` | global | PASS | PASS | `render_queue_tests`, `ao_fog_tests` | `render_queue_tests` | - |
-| `async-resources` | global | PASS | PASS | `resource_tests` | `resource_tests` | - |
+| `async-resources` | global | PASS | PASS | `resource_tests`, `ao_fog_tests` | `resource_tests` | - |
 | `bindless-textures` | global | PASS | PASS | `vulkan_render_tests`, `test_vulkan_shaders.py` | `vulkan_render_tests`, `test_vulkan_shaders.py` | - |
 | `objectives` | global | PASS | PASS | `test_objectives_retail.py`, `debug_menu_tests` | `test_objectives_retail.py`, `linux_panel_tests`, `linux_features_tests` | - |
 | `minimap` | global | PASS | PASS | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `debug_menu_tests` | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `linux_panel_tests` | - |
@@ -121,6 +121,8 @@ feature may have one.
 | `dual-stow` | global | PASS | PASS | `ce_tests` | `linux_overrides_tests` | - |
 | `active-ai` | global | PASS | PASS | `active_ai_tests` | `linux_features_tests`, `active_ai_tests` | - |
 | `max-object-detail` | global | PASS | PASS | `ce_tests` | `linux_features_tests` | - |
+| `performance-optimizations` | global | PASS | PASS | `ce_tests` | `ce_tests` | - |
+| `world-detail-distances` | windows | PASS | WINDOWS ONLY (justified) | `ce_tests` | - | the Linux host runs the 1998 engine limits (src/linux/linux_engine.c): the overrides of bInRange, bShouldCache and the terrain update that carry these distances are Windows-only |
 | `fog-shadows-options` | global | PASS | PASS | `ce_tests`, `launcher_tests` | `ce_tests` | - |
 | `footstep-fix` | global | PASS | PASS | `ce_tests` | `linux_overrides_tests` | - |
 | `patch-1.1` | global | PASS | PASS | `patch117_tests` | `linux_features_tests`, `linux_overrides_tests` | - |

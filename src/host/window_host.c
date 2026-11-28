@@ -631,10 +631,14 @@ double window_host_refresh_hz(void) {
 /* The only frame source: a successful IDXGISwapChain::Present, whatever the renderer. */
 void window_host_frame_presented(void) {
     int64_t now = s_presented_at ? s_presented_at : qpc_now();
+    unsigned closed;
+    double interval;
+    int gameplay;
     fm_set_detail(s.frame_counter == FM_OVERLAY_PERF || host_perf_logging());
-    if ((fm_frame_presented((double)now * 1000.0 / (double)s.qpc_frequency.QuadPart, gameplay_frame()) & FM_CLOSED_WINDOW) &&
-        host_perf_logging())
-        log_perf_window();
+    closed = fm_frame_presented((double)now * 1000.0 / (double)s.qpc_frequency.QuadPart, gameplay_frame());
+    gameplay = fm_last_frame_gameplay(&interval);
+    cpu_polygons_frame_end(gameplay, interval > 25.0);
+    if ((closed & FM_CLOSED_WINDOW) && host_perf_logging()) log_perf_window();
     jpt_surface_frame_presented(&s.surf);
     if (fps_counter_present(&s.fps, now)) {
         s.fps_ready = 1;

@@ -199,8 +199,6 @@ enum { D3DT_ALPHA_OPAQUE, D3DT_ALPHA_BINARY, D3DT_ALPHA_BLENDED };
 int d3dt_alpha_kind(const uint32_t* bgra, size_t count);
 void d3dt_mip_downsample(const uint32_t* src, unsigned w, unsigned h, int alpha_kind, uint32_t* dst);
 void d3dt_build_mips(uint32_t* chain, unsigned w, unsigned h, unsigned levels, int alpha_kind);
-/* Fills the shared lookup tables; call before converting on more than one thread. */
-void d3dt_prepare_tables(void);
 /* The rows of a box as the game holds them, with what else decides the uploaded texels (palette, colour key). */
 uint64_t d3dt_rows_hash(const uint8_t* bits, size_t pitch, unsigned bytes_per_texel, unsigned left, unsigned top,
                         unsigned right, unsigned bottom, uint32_t palette_sum, int keyed, uint32_t key_low, uint32_t key_high);

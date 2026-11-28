@@ -127,11 +127,11 @@ void terrain_quality_install(void) {
 }
 
 void terrain_quality_log(void) {
+    const world_detail_t* w = engine_world_detail();
     if (!s_installed || !engine_limits_modern()) return;
     host_log("graphics", "  terrain: own (dynamic) textures out to the camera's far clip, at most %.0f m (levels: "
              "230 m times 1.5 at quality 4); mesh error at most TrrPixelTol %.0f / TrrPixelTolFar %.0f at 480 lines%s; "
-             "terrain heaps reserved %ux", ENGINE_FAR_CLIP_MAX, TERRAIN_PIXEL_TOL_480,
-             TERRAIN_PIXEL_TOL_FAR_480,
+             "terrain heaps reserved %ux", w->far_reach, w->terrain_tol_480, w->terrain_tol_far_480,
              engine_heaps_enlarged() ? " (scaled to the render height)" : " (levels' own: heaps not enlarged)",
-             engine_heaps_enlarged() ? TERRAIN_HEAP_SCALE : 1u);
+             engine_heaps_enlarged() ? w->terrain_heap_scale : 1u);
 }

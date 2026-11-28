@@ -410,7 +410,7 @@ int safemode_prompt_args(uint32_t func, uint32_t type, uint32_t title_id, uint32
 uint32_t icall_ring_caller(const uint32_t* targets, const uint32_t* from, uint32_t next, unsigned size,
                            const uint32_t* wrappers, unsigned wrapper_count);
 
-/* Engine limits lifted with Direct3D 11 (engine_limits.c). */
+/* Engine limits lifted with Direct3D 11 (engine_limits.c). The ENGINE_ values below are World Detail Standard's. */
 #define ENGINE_CULL_SCALE_ORIGINAL 1.25f /* render quality 4 */
 #define ENGINE_CULL_MAX_ORIGINAL 900.0f
 #define ENGINE_CULL_MIN 20.0f
@@ -441,6 +441,29 @@ float engine_far_clip_limit(float level_far_clip);
 #define ENGINE_CULL_PIXELS 1.5f
 #define ENGINE_PIXELS_PER_METRE_DEFAULT 1251.0f /* 1440 lines, the game's 4:3 tan(half width) 0.7673 */
 float engine_view_pixels_per_metre(float view_height, float tan_half_height);
+
+/* World Detail (jpt_config.h JPT_WORLD_DETAIL_*): what each level changes in the engine's choices. */
+typedef struct {
+    float object_distance_scale;          /* every object's cull distance, a level's Culling included */
+    float impostor_switch_px, impostor_return_px;
+    float full_3d_min, full_3d_max;       /* metres at the switch threshold, before CacheMul */
+    int entities_modern;                  /* entities at rest follow the same 3D distance as static objects */
+    float lod_scale;                      /* multiplies each render quality's fDetailReductionScale */
+    int top_lod;                          /* bDetailReduce cleared: every mesh at its most detailed level */
+    float terrain_tol_480, terrain_tol_far_480, far_reach;
+    float cull_hysteresis;                /* an object drawn last frame stays drawn this much farther */
+    unsigned scene_heap_scale, terrain_heap_scale;
+} world_detail_t;
+const world_detail_t* world_detail_params(int level);
+/* The session's level (heap sizes) and the effective one (distances, impostors), which a capacity fallback lowers. */
+void engine_world_detail_set(int level);
+void engine_world_detail_lower(int level);
+int engine_world_detail_configured(void);
+int engine_world_detail_effective(void);
+const world_detail_t* engine_world_detail(void);
+/* Scene polygons a frame may use before Maximum steps down to High for the rest of the level. */
+#define WORLD_DETAIL_CAPACITY_SHARE 0.85f
+int world_detail_capacity_exceeded(unsigned polygons, unsigned capacity);
 /* How far an object of this radius stays 3D (metres from its centre plus cylinder radius, as bShouldCache measures). */
 float engine_full_3d_distance(float radius, float pixels_per_metre, float cache_mul);
 /* Where an impostor turns back into the 3D object: nearer, by the ratio of the two thresholds. */

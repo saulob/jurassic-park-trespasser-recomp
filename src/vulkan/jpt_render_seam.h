@@ -121,7 +121,6 @@ typedef struct {
     int ao_level;
     int water_refraction;
     int enhanced_sky;
-    int max_object_detail;
     int fov_degrees;
 } jpt_render_frame_config_t;
 

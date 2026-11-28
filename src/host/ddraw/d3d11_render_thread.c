@@ -21,7 +21,7 @@ typedef struct {
 typedef char packet_fits[sizeof(packet_t) <= JPT_RQ_PAYLOAD_MAX ? 1 : -1];
 
 static struct {
-    int configured;
+    int configured, needs_driver_lists;
     unsigned max_frames;
     ID3D11Device* dev;
     ID3D11DeviceContext* imm;
@@ -37,8 +37,9 @@ static struct {
     void (*after_frame)(ID3D11DeviceContext* immediate);
 } T;
 
-void d3d11rt_configure(int threaded, unsigned max_frames) {
+void d3d11rt_configure(int threaded, unsigned max_frames, int needs_driver_lists) {
     T.configured = threaded != 0;
+    T.needs_driver_lists = needs_driver_lists != 0;
     T.max_frames = max_frames < 1u ? 1u : max_frames > JPT_RQ_MAX_FRAMES ? JPT_RQ_MAX_FRAMES : max_frames;
 }
 
@@ -107,6 +108,12 @@ int d3d11rt_start(ID3D11Device* device, ID3D11DeviceContext* immediate) {
     if (FAILED(ID3D11Device_CheckFeatureSupport(device, D3D11_FEATURE_THREADING, &threading, sizeof threading)))
         memset(&threading, 0, sizeof threading);
     T.driver_lists = threading.DriverCommandLists != 0;
+    if (T.needs_driver_lists && !T.driver_lists) {
+        T.fallback = JPT_RQ_FALLBACK_UNSUPPORTED;
+        host_log("renderer", "threaded rendering off: the driver does not record command lists itself (the runtime "
+                 "would emulate them, slower than rendering directly); rendering on the guest thread");
+        return 0;
+    }
     hr = ID3D11Device_CreateDeferredContext(device, 0, &T.def);
     if (FAILED(hr) || !T.def) {
         T.def = NULL;

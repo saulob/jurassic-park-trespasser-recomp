@@ -3,7 +3,8 @@
 This page covers what the port measures about frame pacing and renderer work, how to compare two builds on the same
 scene, what Lot 1 of the Graphics & Performance update found and changed, what Lot 2 (render thread, frame queue,
 low-latency presentation, frame rate limit) implements, Lot 3 (resource workers, shader cache, copy accounting), and
-Lot 4 (the Vulkan build and metric corrections, resource job accounting and admission, the geometry pipeline analysis).
+Lot 4 (the Vulkan build and metric corrections, resource job accounting and admission, the geometry pipeline analysis),
+and Lot 4B (async texture preparation removed, Performance optimizations, World Detail).
 
 ## What is measured
 
@@ -273,6 +274,9 @@ What these runs establish:
   and other in the new resources line. Lot 2's 4.4 MB per frame is not comparable with the new value.
 
 ## Lot 3: resource workers, shader cache and copy accounting
+
+The texture preparation below and its setting were removed in Lot 4B (see there); the worker pool, shader cache and
+copy accounting remain.
 
 Lot 3 keeps Lot 2's render thread and queue and adds resource preparation beside the guest thread. Its two settings are
 on the Graphics page: **Async resource preparation** (Off by default, experimental) and **Shader cache** (On by default;
@@ -623,6 +627,108 @@ MSAA Off, AO Off, Nearest, water refraction and enhanced sky On, Threaded render
    exit line.
 
 A difference smaller than the spread between runs of one configuration is not a result.
+
+## Lot 4B: fewer settings, async texture preparation removed, World Detail
+
+### Logs 454, 455 and 456
+
+Vulkan, RTX 4070, 2560x1440, VSync Off, Bindless and Threaded rendering On; copies in `build\perf-reference\lot4_*`.
+Observational runs with different routes: the difference between them is not an isolated measurement.
+
+| `[perf] gameplay` | 454 (VSync On, async On) | 455 (async On) | 456 (async Off) |
+|---|---|---|---|
+| FPS / average | 46.1 / 21.70 ms | 52.4 / 19.07 ms | 56.7 / 17.62 ms |
+| 1% low | 17.0 FPS | 23.9 FPS | 25.0 FPS |
+| CPU (guest thread) | 20.33 ms | 19.01 ms | 17.57 ms |
+| texture preparation | 6.825 ms on workers | 4.773 ms on workers, 0.291 ms snapshots | 0.143 ms on the game thread |
+| jobs / used / discarded / cancelled | 34.20 / 1.45 / 28.65 / 4.09 | 21.19 / 1.35 / 17.34 / 2.50 | none |
+
+17.30 of 455's 17.34 discarded jobs were "written again before the upload", and the admission prediction refused
+0.08 writes a frame: the textures the game rewrites are rewritten before nearly every upload, so preparing ahead cannot
+be made useful. 456 also reports no failed D3D call, no bindless fallback and a normal exit.
+
+### Removed
+
+Speculative texture preparation: `src/host/texture_prep.c` (jobs, snapshots, the admission table, cancellation and
+eviction, preparation buffers), its calls in the Direct3D 11, Windows Vulkan and Linux Vulkan texture paths, the
+`async_resources` setting, `--async-resources`, the resources line's job fields and their tests. Every texture is
+converted, its alpha classified and its mipmaps built at upload on the game thread, by the same functions as before
+(`ao_fog_tests` draws rewritten mipmapped textures with the worker pool running and requires the same pixels and no
+texture job). The worker pool stays for parallel shader compilation and Vulkan pipeline prewarming.
+
+### Performance optimizations
+
+One setting replaces Threaded rendering, Frame queue, Low latency mode, Async resource preparation, Shader cache and
+Bindless textures. `src/common/jpt_perf_policy.c` decides for both hosts:
+
+| Part | Off | On | Why |
+|---|---|---|---|
+| Render thread | off | on; Direct3D 11 only with the driver's own command lists | runtime-emulated deferred contexts replay serially on the immediate context: extra recording for nothing |
+| Frame queue | 1 | 1 | no measurement showed 2 better; 2 adds a frame of delay |
+| Low latency | off | off | its wait lowers the frame rate; `--low-latency on` for comparisons |
+| Shader and pipeline caches | off | on | cold starts compile 20 shaders and create pipelines inside frames |
+| Workers (shader compilation, pipeline prewarm) | none | 1-3 threads | only start-up work; no per-frame jobs |
+| Vulkan bindless | off | on when the device supports it | removes batch breaks for the 17th texture array; same pixels; conventional descriptors otherwise |
+
+Off is the default until manual runs show On helps. The detailed command-line options remain for controlled
+comparisons and are logged as such.
+
+### Direct3D 11 by default
+
+Windows defaults to Direct3D 11 (new files, missing or invalid values, Reset); the launcher no longer offers Auto on
+Windows, and the version 4 migration turns `renderer = auto` into `d3d11`. Vulkan and Software stay; an explicit
+choice is kept. Linux keeps Auto (Vulkan).
+
+### World Detail
+
+Values from the engine's own measures (1440 lines, about 1251 px per metre at 1 m; the LOD metric 0x00476F40 is
+(radius x scale)^2 over the squared distance, so a factor of 4 doubles each LOD distance):
+
+| | Standard | High | Maximum |
+|---|---|---|---|
+| object draw distance (times the level's culling) | 1.2x | 2.0x | 3.0x |
+| a 1 m object drawn to | 150 m (about 17 px) | 250 m (about 10 px) | 375 m (about 7 px) |
+| 3D until the bounding sphere spans | 256 px | 128 px | 48 px |
+| a 4 m tree stays 3D to | 39 m | 78 m | 208 m |
+| 3D distance clamp | 25-150 m | 50-300 m | 133-800 m |
+| entities at rest | 15 m (1998) | as static objects | as static objects |
+| mesh LOD | the game's | finer levels twice as far | always the most detailed |
+| terrain mesh error at 480 lines (near / far) | 4 / 12 | 3 / 9 | 2 / 6 |
+| terrain own textures to | 750 m | 1000 m | 1000 m |
+| distance hysteresis once drawn | none | 10% | 10% |
+| scene heaps (polygons) | 80000 | 120000 | 160000 |
+| terrain heaps | 4x | 6x | 8x |
+
+Every distance stays within the level's far clip, which is never changed, and static meshes under 1.5 px are still not
+drawn. A scene at 85% of its polygon or vertex capacity lowers Maximum to High for the rest of that level (logged);
+the heaps' commits stay inside their reservations as before. Address space: Maximum reserves about 34 MB more than
+Standard (log 449's peak was 1511 MB of 2048 MB). On Linux only the mesh LOD part applies: the Linux host runs the
+1998 engine limits (`src/linux/linux_engine.c`).
+
+Not done, and why: mesh LOD counters need an override of the LOD choice 0x004A7F10 (new lift artifacts), so the log
+says LOD levels are not visible to the host; keeping an impostor's texture while its object is 3D needs the render
+cache to survive `bShouldCache`'s `DeleteRenderCache` (also new overrides); dithered LOD blending needs per-object
+alpha the D3DTLVERTEX stream does not carry; group impostors follow the same pixel rule as their members.
+
+### Telemetry
+
+- The slow-frame CPU polygon line counted only Direct3D 11 frames (every Vulkan log said `0 of 0`): it now counts the
+  `[perf] gameplay` scope's frames for every renderer.
+- New `[graphics] World Detail` exit line: meshes drawn and objects drawn as impostors per frame, the farthest mesh
+  drawn, the farthest object kept 3D, the scene arrays' peak against their capacity, and a capacity fallback.
+
+### Comparing (maintainer runs)
+
+Build: `.\tools\build.ps1 -Config Release`. Same save, level, camera positions and route; `--perf-log`; quit from the
+menu; three runs per configuration.
+
+1. Direct3D 11, VSync Off, Frame rate limit Unlimited, World detail Standard: Performance optimizations Off, then On.
+2. Direct3D 11, the faster of 1: World detail Standard, High, Maximum, with screenshots (the system's screen capture, for example Win+Shift+S)
+   from the same spots: a tree line at 50-150 m, rocks and buildings at 100-300 m, terrain towards the horizon.
+3. Vulkan: the same as 1 and 2 once.
+
+Compare the `[perf] gameplay` line, the `World Detail` exit line, `image cache` and `pop-in sources`, `address space
+... (peak ...)` and the `[terrain]` lines. No gain is claimed before these runs.
 
 ## Upstream references
 

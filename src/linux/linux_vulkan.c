@@ -14,14 +14,15 @@
 #include "frame_pacing.h"
 #include "render_queue_metrics.h"
 #include "perf_sections.h"
+#include "jpt_perf_policy.h"
 #include "resource_workers.h"
-#include "texture_prep.h"
 #include "vk_context.h"
 #include "vk_renderer.h"
 
 typedef struct {
     int configured;
     jpt_config_t cfg;
+    jpt_perf_policy_t perf;
     char env_renderer[32];
     char cli_renderer[32];
     char cli_gpu[JPT_GPU_LABEL_MAX];
@@ -88,6 +89,21 @@ void lx_vk_configure(const jpt_config_t* cfg, const char* cache_dir) {
 
     if (cfg) g_vk.cfg = *cfg;
     else jpt_config_defaults(&g_vk.cfg);
+    {
+        jpt_perf_request_t request;
+        char line[512];
+        memset(&request, 0, sizeof request);
+        request.requested = g_vk.cfg.performance_optimizations;
+        request.renderer = g_vk.cfg.renderer;
+        request.force_threaded = g_vk.cfg.force_threaded;
+        request.force_frame_queue = g_vk.cfg.force_frame_queue;
+        request.force_low_latency = g_vk.cfg.force_low_latency;
+        request.force_shader_cache = g_vk.cfg.force_shader_cache;
+        request.force_bindless = g_vk.cfg.force_bindless;
+        jpt_perf_policy_decide(&request, &g_vk.perf);
+        jpt_perf_policy_describe(&request, &g_vk.perf, line, sizeof line);
+        lx_log("settings", "%s; World Detail %s", line, jpt_world_detail_keys[g_vk.cfg.world_detail]);
+    }
     frame_pacing_configure(g_vk.cfg.fps_limit, g_vk.cfg.vsync);
     frame_pacing_set_refresh_source(lx_display_refresh_hz);
 
@@ -109,7 +125,7 @@ void lx_vk_configure(const jpt_config_t* cfg, const char* cache_dir) {
     req = rsel.requested;
     gpu_req = g_vk.cfg.graphics_card;
 
-    if (cache_dir && cache_dir[0] && g_vk.cfg.shader_cache)
+    if (cache_dir && cache_dir[0] && g_vk.perf.shader_cache)
         snprintf(g_vk.cache_path, sizeof g_vk.cache_path, "%s/vulkan_pipeline.cache", cache_dir);
     else
         g_vk.cache_path[0] = 0;
@@ -120,12 +136,12 @@ void lx_vk_configure(const jpt_config_t* cfg, const char* cache_dir) {
     g_vk.active = (g_vk.decision.chosen == JPT_RENDERER_VULKAN) ? 1 : 0;
     g_vk.configured = 1;
     lx_d3d_set_gpu(g_vk.active ? &k_gpu_ops : NULL);
-    if (g_vk.active && g_vk.cfg.async_resources && !rw_pool()) {
+    if (g_vk.active && g_vk.perf.workers && !rw_pool()) {
         if (rw_start(0))
-            lx_log("renderer", "async resource preparation: %u worker threads (%u logical processors)", rw_threads(),
-                   jpt_wp_logical_processors());
+            lx_log("renderer", "shader compilation and pipeline prewarming: %u worker threads (%u logical processors)",
+                   rw_threads(), jpt_wp_logical_processors());
         else
-            lx_log("renderer", "async resource preparation: no worker thread could start; textures are prepared on the "
+            lx_log("renderer", "shader compilation and pipeline prewarming: no worker thread could start; done on the "
                    "game thread");
         fm_set_resource_workers(rw_threads());
     }
@@ -177,7 +193,7 @@ int lx_vk_attach_window(struct SDL_Window* window, uint32_t width, uint32_t heig
     desc.gpu_request = g_vk.cfg.graphics_card;
     desc.cache_path = g_vk.cache_path[0] ? g_vk.cache_path : NULL;
     desc.workers = rw_pool();
-    desc.bindless = g_vk.cfg.bindless_textures;
+    desc.bindless = g_vk.perf.bindless;
     desc.log_fn = vk_log_bridge;
 
     jpt_size_t box = render_box(width, height);
@@ -195,7 +211,6 @@ int lx_vk_attach_window(struct SDL_Window* window, uint32_t width, uint32_t heig
     desc.cfg.ao_level = g_vk.cfg.ambient_occlusion;
     desc.cfg.water_refraction = g_vk.cfg.water_refraction;
     desc.cfg.enhanced_sky = g_vk.cfg.enhanced_sky;
-    desc.cfg.max_object_detail = g_vk.cfg.max_object_detail;
     desc.cfg.fov_degrees = g_vk.cfg.fov;
 
     g_vk.renderer = jpt_vk_renderer_create(&desc, err, sizeof err);
@@ -205,7 +220,7 @@ int lx_vk_attach_window(struct SDL_Window* window, uint32_t width, uint32_t heig
         return 0;
     }
 
-    if (g_vk.cfg.threaded_rendering) {
+    if (g_vk.perf.threaded) {
         int threaded = jpt_vk_renderer_set_threading(g_vk.renderer, 1, queued_frame_presented, NULL);
         jpt_vk_renderer_queue_stats(g_vk.renderer, &g_vk.rq_fed);
         fm_set_render_thread(threaded && g_vk.rq_fed.fallback == JPT_RQ_FALLBACK_NONE);
@@ -339,7 +354,7 @@ static void close_frame(void) {
     }
     feed_frame_metrics();
     g_vk.scene_begun = 0;
-    if (ok) frame_pacing_end_frame(g_vk.cfg.low_latency ? latency_wait : NULL);
+    if (ok) frame_pacing_end_frame(g_vk.perf.low_latency ? latency_wait : NULL);
 }
 
 /* The picture in its own shape inside the whole window (as the SDL renderer shows it), whatever shape the 3D target has. */
@@ -382,7 +397,6 @@ void lx_vk_present_scene(const lx_scene_frame_t* frame) {
 }
 
 void lx_vk_shutdown(void) {
-    tp_forget_all();
     if (g_vk.renderer) {
         jpt_vk_renderer_stats_t st;
         jpt_vk_renderer_get_stats(g_vk.renderer, &st);

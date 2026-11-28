@@ -121,30 +121,10 @@ constexpr char kAmbientOcclusionHelp[] =
     "Higher levels look smoother and cost more. Vulkan only.";
 #endif
 constexpr char kVSyncHelp[] = "On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.";
-constexpr char kThreadedRenderingHelp[] =
-    "Experimental. A render thread sends the frames to the graphics card while the game prepares the next one. Off "
-    "renders on the game's own thread, as before.";
-constexpr char kThreadedRenderingSoftwareHelp[] = "The Software renderer draws on the game's own thread.";
-constexpr char kFrameQueueHelp[] =
-    "How many frames the game may prepare ahead of the render thread. 2 can smooth uneven frames at the cost of one more "
-    "frame of delay. Vulkan keeps 1. Needs Threaded rendering; Low latency mode keeps 1.";
-constexpr char kLowLatencyHelp[] =
-    "Keeps one frame waiting for the display and starts the next frame only when there is room for it, so the game "
-    "reads the controls later and shows them sooner. May lower the frame rate.";
-constexpr char kAsyncResourcesHelp[] =
-    "Experimental. Worker threads convert textures and build their mipmaps while the game runs, and compile "
-    "shaders and pipelines side by side. The picture is the same: a texture is never drawn before it is ready. Off "
-    "prepares everything on the game's own thread, as before.";
-constexpr char kShaderCacheHelp[] =
-    "Keeps compiled shaders (Direct3D 11) and pipelines (Vulkan) in the user data cache folder, so later sessions "
-    "start them sooner. A cache made by another graphics driver, card or version of the port is ignored and "
-    "rebuilt.";
-constexpr char kBindlessHelp[] =
-    "Experimental, Vulkan only. Every texture is reachable from one descriptor set, so a batch is no longer ended "
-    "when it needs more than 16 texture arrays. Used only when the graphics card supports descriptor indexing; the "
-    "picture is the same either way.";
-constexpr char kBindlessOffHelp[] = "Bindless textures need the Vulkan renderer: Direct3D 11 binds texture arrays per batch.";
-constexpr char kResourcesSoftwareHelp[] = "The Software renderer converts its textures itself, on the game's thread.";
+constexpr char kPerformanceOptimizationsHelp[] =
+    "On lets the game use faster ways of drawing where this computer supports them: a separate thread that sends the "
+    "frames to the graphics card, shaders kept compiled between sessions and, with Vulkan, all textures in one table. "
+    "The picture is the same. Off draws the dependable way. Try On and keep it if the game runs more smoothly.";
 constexpr char kFrameRateLimitHelp[] =
     "The most frames per second the game draws. Match monitor follows the refresh rate of the monitor showing the game. "
     "With VSync on, a limit at or above the refresh rate changes nothing. The game's speed does not depend on it.";
@@ -165,9 +145,13 @@ constexpr char kSkipIntroHelp[] =
     "Skips the opening video before the main menu and the one after New Game. The credits and the ending still play.";
 constexpr char kVideoSubtitlesHelp[] =
     "Shows subtitles in the game's language over the intro, the New Game video and the ending, where people speak.";
-constexpr char kMaxObjectDetailHelp[] =
-    "Every object keeps its most detailed model at any distance, as Trespasser CE's ForceMaxObjectDetail. Off lets the "
-    "game swap distant objects for simpler models, as the original did.";
+constexpr char kWorldDetailHelp[] =
+    "How far the world keeps its real 3D models. Standard is the usual view. High keeps trees, rocks and buildings as "
+    "3D models about twice as far, draws distant objects farther and the terrain finer. Maximum keeps every object at "
+    "its most detailed model and 3D as far as the engine allows. Higher levels use more of the processor.";
+constexpr char kWorldStandard[] = "World detail\x1F" "Standard";
+constexpr char kWorldHigh[] = "World detail\x1F" "High";
+constexpr char kWorldMaximum[] = "World detail\x1F" "Maximum";
 constexpr char kWaterRefractionHelp[] =
     "Distorts the scene behind water using the game's wave data, based on the refractive water effect from Trespasser "
     "CE. Off draws water as the original.";
@@ -1178,12 +1162,12 @@ private:
     }
 
     void PageGraphics(trg::Ui& ui) {
-        ui.Combo("Renderer", kRendererHelp, JPT_KEY_RENDERER, "auto",
 #ifdef _WIN32
-                 {{"auto", "Auto"}, {"d3d11", "Direct3D 11"}, {"vulkan", "Vulkan"}, {"software", "Software"}});
+        const std::vector<trg::Option> renderers = {{"d3d11", "Direct3D 11"}, {"vulkan", "Vulkan"}, {"software", "Software"}};
 #else
-                 {{"auto", "Auto"}, {"vulkan", "Vulkan"}, {"software", "Software"}});
+        const std::vector<trg::Option> renderers = {{"auto", "Auto"}, {"vulkan", "Vulkan"}, {"software", "Software"}};
 #endif
+        ui.Combo("Renderer", kRendererHelp, JPT_KEY_RENDERER, JPT_RENDERER_DEFAULT, renderers);
         ui.Row("Graphics card", kGraphicsCardHelp);
         GraphicsCardCombo();
         const int aspect = jpt_aspect_index(settings_.Get(JPT_KEY_ASPECT_RATIO).c_str());
@@ -1208,7 +1192,8 @@ private:
             ui.Toggle("Enhanced sky", available ? kEnhancedSkyHelp : kDirect3DOnlyHelp, JPT_KEY_ENHANCED_SKY, true, "Off", "On");
             ImGui::EndDisabled();
         }
-        ui.Toggle("Maximum object detail", kMaxObjectDetailHelp, JPT_KEY_MAX_OBJECT_DETAIL, false, "Off", "On");
+        ui.Combo("World detail", kWorldDetailHelp, JPT_KEY_WORLD_DETAIL, "standard",
+                 {{"standard", kWorldStandard}, {"high", kWorldHigh}, {"maximum", kWorldMaximum}});
         {
             const bool available = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
             ImGui::BeginDisabled(!available);
@@ -1223,18 +1208,6 @@ private:
             ImGui::EndDisabled();
         }
         ui.Toggle("VSync", kVSyncHelp, JPT_KEY_VSYNC, true, "Off", "On");
-        {
-            const bool hardware = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
-            ImGui::BeginDisabled(!hardware);
-            ui.Toggle("Threaded rendering", hardware ? kThreadedRenderingHelp : kThreadedRenderingSoftwareHelp,
-                      JPT_KEY_THREADED_RENDERING, false, "Off", "On");
-            ImGui::EndDisabled();
-            ImGui::BeginDisabled(!FrameQueueAvailable(settings_.Get(JPT_KEY_RENDERER), settings_.GetBool(JPT_KEY_THREADED_RENDERING, false),
-                                                      settings_.GetBool(JPT_KEY_LOW_LATENCY, false)));
-            ui.Combo("Frame queue", kFrameQueueHelp, JPT_KEY_FRAME_QUEUE, "1", {{"1", "1 frame"}, {"2", "2 frames"}});
-            ImGui::EndDisabled();
-        }
-        ui.Toggle("Low latency mode", kLowLatencyHelp, JPT_KEY_LOW_LATENCY, false, "Off", "On");
         ui.Combo("Frame rate limit", kFrameRateLimitHelp, JPT_KEY_FPS_LIMIT, "unlimited",
                  {{"unlimited", "Unlimited"},
                   {"30", "30"},
@@ -1248,16 +1221,8 @@ private:
         {
             const bool hardware = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
             ImGui::BeginDisabled(!hardware);
-            ui.Toggle("Async resource preparation", hardware ? kAsyncResourcesHelp : kResourcesSoftwareHelp,
-                      JPT_KEY_ASYNC_RESOURCES, false, "Off", "On");
-            ImGui::EndDisabled();
-        }
-        ui.Toggle("Shader cache", kShaderCacheHelp, JPT_KEY_SHADER_CACHE, true, "Off", "On");
-        {
-            const bool vulkan = BindlessAvailable(settings_.Get(JPT_KEY_RENDERER));
-            ImGui::BeginDisabled(!vulkan);
-            ui.Toggle("Bindless textures", vulkan ? kBindlessHelp : kBindlessOffHelp, JPT_KEY_BINDLESS_TEXTURES, false,
-                      "Off", "On");
+            ui.Toggle("Performance optimizations", hardware ? kPerformanceOptimizationsHelp : kDirect3DOnlyHelp,
+                      JPT_KEY_PERFORMANCE_OPTIMIZATIONS, false, "Off", "On");
             ImGui::EndDisabled();
         }
         ui.EndRows();

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <cstring>
 #include <string_view>
 #include <unordered_map>
 
@@ -27,11 +28,17 @@ void SetLauncherLanguage(const std::string& language) { g_portuguese = language 
 
 bool LauncherIsPortuguese() { return g_portuguese; }
 
+// "context\x1Ftext": a translation may be kept for the pair (one English word, two Portuguese genders); otherwise the
+// text after the separator is shown.
 const char* Tr(const char* english) {
-    if (!english || !g_portuguese) return english;
+    if (!english) return english;
+    const char* separator = std::strchr(english, '\x1F');
+    const char* text = separator ? separator + 1 : english;
+    if (!g_portuguese) return text;
     const auto& index = PortugueseIndex();
-    const auto row = index.find(english);
-    return row == index.end() ? english : row->second;
+    auto row = index.find(english);
+    if (row == index.end() && separator) row = index.find(text);
+    return row == index.end() ? text : row->second;
 }
 
 std::string Tr(const std::string& english) { return Tr(english.c_str()); }

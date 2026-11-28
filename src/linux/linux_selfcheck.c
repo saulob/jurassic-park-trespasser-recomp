@@ -147,7 +147,7 @@ static registry_t probe_registry(void) {
     install_counts(&config, &r.installed_default, &ignored);
     config.active_ai_enhanced = 1;
     config.dual_stow = 1;
-    config.max_object_detail = 1;
+    config.world_detail = JPT_WORLD_DETAIL_MAXIMUM;
     config.official_patch_117 = 1;
     config.fov = 90;
     config.skip_intro = 1;

@@ -3440,7 +3440,7 @@
   },
   {
    "id": "threaded-rendering",
-   "name": "Threaded rendering: a render thread executes the recorded GPU work (Direct3D 11 command lists, Vulkan submission and Present) behind a bounded frame queue with backpressure, idle waits by reason before CPU access, synchronous fallback; Low latency mode and the frame rate limit; the launcher's Threaded rendering, Frame queue, Low latency mode and Frame rate limit settings",
+   "name": "Threaded rendering (part of Performance optimizations): a render thread executes the recorded GPU work (Direct3D 11 command lists, Vulkan submission and Present) behind a bounded frame queue with backpressure, idle waits by reason before CPU access, synchronous fallback; Low latency mode and the frame rate limit; the launcher's Threaded rendering, Frame queue, Low latency mode and Frame rate limit settings",
    "owner": "render",
    "scope": "global",
    "requirement": "none",
@@ -3484,21 +3484,11 @@
   },
   {
    "id": "async-resources",
-   "name": "Async resource preparation and the shader cache: bounded resource workers, texture conversion and mipmaps prepared ahead and used only when the texture is unchanged, parallel shader compilation, Vulkan pipelines remembered between sessions, the D3D11 shader and Vulkan pipeline cache files validated and written atomically; the launcher's Async resource preparation and Shader cache settings",
+   "name": "Resource workers and the shader cache: a bounded worker pool for parallel shader compilation and pipeline prewarming, the D3D11 shader and Vulkan pipeline cache files validated and written atomically; textures prepared at upload on the game thread (the speculative texture preparation was removed); part of the launcher's Performance optimizations",
    "owner": "render",
    "scope": "global",
    "requirement": "none",
    "shared": [
-    {
-     "suite": "resource_tests",
-     "file": "tests/resource_tests.c",
-     "pattern": "the workers' texels and mipmaps equal the reference"
-    },
-    {
-     "suite": "resource_tests",
-     "file": "tests/resource_tests.c",
-     "pattern": "a texture written after its job started is never used stale"
-    },
     {
      "suite": "resource_tests",
      "file": "tests/resource_tests.c",
@@ -3507,12 +3497,7 @@
     {
      "suite": "resource_tests",
      "file": "tests/resource_tests.c",
-     "pattern": "every job ended once"
-    },
-    {
-     "suite": "resource_tests",
-     "file": "tests/resource_tests.c",
-     "pattern": "a texture written 3 times per upload is not prepared at its first two writes"
+     "pattern": "resource workers stop"
     }
    ],
    "windows": {
@@ -3522,6 +3507,11 @@
       "suite": "resource_tests",
       "file": "tests/resource_tests.c",
       "pattern": "a job no worker started runs on the waiting thread"
+     },
+     {
+      "suite": "ao_fog_tests",
+      "file": "tests/ao_fog_tests.c",
+      "pattern": "no texture job reached the worker pool"
      }
     ]
    },
@@ -3531,14 +3521,14 @@
      {
       "suite": "resource_tests",
       "file": "tests/resource_tests.c",
-      "pattern": "a level change or device loss drops every job"
+      "pattern": "resource workers start"
      }
     ]
    }
   },
   {
    "id": "bindless-textures",
-   "name": "Bindless textures (Vulkan, experimental): descriptor-indexing detection, one update-after-bind set of world textures at stable indices retired after their frames, the per-batch descriptors when the device lacks it or the set is full, the same pixels as conventional descriptors; the launcher's Bindless textures setting",
+   "name": "Bindless textures (Vulkan, part of Performance optimizations): descriptor-indexing detection, one update-after-bind set of world textures at stable indices retired after their frames, the per-batch descriptors when the device lacks it or the set is full, the same pixels as conventional descriptors",
    "owner": "render",
    "scope": "global",
    "requirement": "none",
@@ -3926,7 +3916,7 @@
   },
   {
    "id": "max-object-detail",
-   "name": "Maximum object detail",
+   "name": "World Detail's mesh LOD on both hosts: High keeps each finer level twice as far (the quality rows' fDetailReductionScale x4), Maximum clears bDetailReduce as CE's ForceMaxObjectDetail; Maximum object detail On in older settings becomes Maximum",
    "owner": "gameplay",
    "scope": "global",
    "requirement": "none",
@@ -3937,7 +3927,7 @@
      {
       "suite": "ce_tests",
       "file": "tests/ce_tests.c",
-      "pattern": "(?i)object.?detail"
+      "pattern": "(?i)world.?detail"
      }
     ]
    },
@@ -3947,9 +3937,71 @@
      {
       "suite": "linux_features_tests",
       "file": "tests/linux_features_tests.c",
-      "pattern": "Maximum object detail cleared"
+      "pattern": "World Detail Maximum"
      }
     ]
+   }
+  },
+  {
+   "id": "performance-optimizations",
+   "name": "Performance optimizations: one launcher setting and a shared policy for both hosts (render thread with the driver's own Direct3D 11 command lists, persistent shader and pipeline caches, parallel shader compilation, Vulkan bindless textures when supported); the separate performance settings removed by the version 4 migration; command-line overrides for comparisons",
+   "owner": "render",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "ce_tests",
+     "file": "tests/ce_tests.c",
+     "pattern": "render thread on \\(command line\\)"
+    },
+    {
+     "suite": "ce_tests",
+     "file": "tests/ce_tests.c",
+     "pattern": "JPT_MIGRATED_PERFORMANCE_SETTINGS"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "ce_tests",
+      "file": "tests/ce_tests.c",
+      "pattern": "threaded_needs_driver_lists"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "ce_tests",
+      "file": "tests/ce_tests.c",
+      "pattern": "decide\\(1, JPT_RENDERER_AUTO, 0\\)"
+     }
+    ]
+   }
+  },
+  {
+   "id": "world-detail-distances",
+   "name": "World Detail distances: object draw distance, 3D-versus-impostor distance, terrain mesh error and texture reach, scene and terrain heap sizes by level, distance-cull hysteresis, and Maximum lowered to High for a level whose scene nears its polygon capacity",
+   "owner": "render",
+   "scope": "windows",
+   "requirement": "none",
+   "shared": [],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "ce_tests",
+      "file": "tests/ce_tests.c",
+      "pattern": "test_world_detail_levels"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PLATFORM_ONLY",
+    "evidence": [],
+    "reason": "the Linux host runs the 1998 engine limits (src/linux/linux_engine.c): the overrides of bInRange, bShouldCache and the terrain update that carry these distances are Windows-only"
    }
   },
   {
