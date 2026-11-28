@@ -21,6 +21,7 @@
 #include "jpt_config.h"
 #include "jpt_custom_level.h"
 #include "debug_menu.h"
+#include "frame_metrics.h"
 #include "jpt_display.h"
 #include "vk_context.h"
 #include "vk_shaders.h"
@@ -326,6 +327,7 @@ static int parse_options(int argc, char** argv, options_t* o) {
             o->lifted_water = 1;
         } else if (!strcmp(argv[i], "--perf-log")) {
             host_perf_logging_enable();
+            fm_set_detail(1);
         } else if (!strcmp(argv[i], "--watchdog") && i + 1 < argc) {
             o->watchdog_seconds = strtoul(argv[++i], NULL, 0);
         } else if (!strcmp(argv[i], "--native-trace")) {

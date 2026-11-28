@@ -6,6 +6,7 @@
  * stays a failure.
  */
 #include "host.h"
+#include "frame_metrics.h"
 #include "gamepad.h"
 #include "audio/audio_host.h"
 #include "platform.h"
@@ -85,11 +86,14 @@ void guest_threads_log(const char* when) {
                      s_threads[i].creator);
 }
 
+static void log_frame_line(const char* line) { host_log("perf", "%s", line); }
+
 static void finish_logging(void) {
     window_host_release_cursor();
     window_host_input_summary();
     gamepad_summary();
     d3dr_summary();
+    fm_log_summary(log_frame_line);
     active_ai_summary();
     physics_fixes_summary();
     cpu_polygons_summary();

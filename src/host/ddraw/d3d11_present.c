@@ -9,6 +9,7 @@
  */
 #define COBJMACROS
 #include "d3d_legacy.h"
+#include "frame_metrics.h"
 #include "host.h"
 #include "jpt_gpu.h"
 #include "jpt_video_subtitles.h"
@@ -453,7 +454,7 @@ void d3d11_present_frame(HWND window, const BYTE* bits, LONG pitch, const RECT* 
     D3D11_MAPPED_SUBRESOURCE mapped;
     const video_subtitle_image_t* subtitle;
     HRESULT hr;
-    LARGE_INTEGER start;
+    LARGE_INTEGER start, call;
     QueryPerformanceCounter(&start);
     s_p.text_source = *source;
     if (format->dwRGBBitCount != 16 || !width || !height || !window_host_frames_allowed()) return;
@@ -495,21 +496,21 @@ void d3d11_present_frame(HWND window, const BYTE* bits, LONG pitch, const RECT* 
         return;
     }
     ID3D11DeviceContext_CopyResource(s_p.context, (ID3D11Resource*)back, (ID3D11Resource*)staging);
-    if (video_test_visible() || debug_menu_overlay_is_wanted()) {
-        ID3D11RenderTargetView* view = NULL;
-        if (SUCCEEDED(ID3D11Device_CreateRenderTargetView(s_p.device, (ID3D11Resource*)back, NULL, &view))) {
-            video_test_overlay(s_p.device, s_p.context, view, (int)width, (int)height);
-            int64_t section = perf_section_begin();
-            debug_menu_overlay(s_p.device, s_p.context, view, (int)width, (int)height);
-            perf_section_end(PS_HUD_DRAW, section);
-            ID3D11RenderTargetView_Release(view);
-        }
+    if ((video_test_visible() || debug_menu_overlay_is_wanted()) &&
+        (s_p.back_rtv || SUCCEEDED(ID3D11Device_CreateRenderTargetView(s_p.device, (ID3D11Resource*)back, NULL, &s_p.back_rtv)))) {
+        video_test_overlay(s_p.device, s_p.context, s_p.back_rtv, (int)width, (int)height);
+        int64_t section = perf_section_begin();
+        debug_menu_overlay(s_p.device, s_p.context, s_p.back_rtv, (int)width, (int)height);
+        perf_section_end(PS_HUD_DRAW, section);
     }
     ID3D11Texture2D_Release(back);
     window_host_frame_commit(generation);
+    fm_frame_rendered();
+    QueryPerformanceCounter(&call);
     hr = IDXGISwapChain_Present(s_p.swapchain, vsync && s_vsync ? 1 : 0, 0);
     handle_present_result(hr);
     if (hr != S_OK) return;
+    fm_note_present(ms_since(call));
     d3dr_frame_presented(ms_since(start));
     window_host_frame_presented();
     video_hd_main_presented();
@@ -547,11 +548,13 @@ int present_submit(int vsync, unsigned generation) {
         debug_menu_overlay(s_p.device, s_p.context, s_p.back_rtv, (int)s_p.width, (int)s_p.height);
         perf_section_end(PS_HUD_DRAW, section);
     }
-    QueryPerformanceCounter(&start);
     window_host_frame_commit(generation);
+    fm_frame_rendered();
+    QueryPerformanceCounter(&start);
     hr = IDXGISwapChain_Present(s_p.swapchain, vsync && s_vsync ? 1 : 0, 0);
     handle_present_result(hr);
     if (hr != S_OK) return 0;
+    fm_note_present(ms_since(start));
     d3dr_frame_presented(ms_since(start));
     window_host_frame_presented();
     video_hd_main_presented();

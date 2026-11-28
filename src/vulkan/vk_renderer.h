@@ -142,7 +142,8 @@ typedef struct {
     double gpu_layers_ms;
     double gpu_present_ms;
     double gpu_post_ms;
-    double gpu_total_ms;
+    double gpu_total_ms;   /* GPU execution of the frames' command buffers */
+    double gpu_elapsed_ms; /* first to last timestamp of each frame, gaps between its submissions included */
     uint64_t gpu_samples;
     uint64_t gpu_frames_unsampled;
 } jpt_vk_renderer_stats_t;
@@ -170,6 +171,8 @@ int jpt_vk_renderer_is_device_lost(const jpt_vk_renderer_t* r);
 
 void jpt_vk_renderer_on_resize(jpt_vk_renderer_t* r, uint32_t window_w, uint32_t window_h);
 void jpt_vk_renderer_set_present_options(jpt_vk_renderer_t* r, int vsync, int fullscreen, int stretch);
+/* GPU timestamps and the CPU timing stats, switchable while running. */
+void jpt_vk_renderer_set_timings(jpt_vk_renderer_t* r, int on);
 void jpt_vk_renderer_set_guest_size(jpt_vk_renderer_t* r, uint32_t guest_w, uint32_t guest_h);
 int jpt_vk_renderer_set_internal_size(jpt_vk_renderer_t* r, uint32_t internal_w, uint32_t internal_h);
 void jpt_vk_renderer_set_debug_output(jpt_vk_renderer_t* r, uint32_t debug_flags);

@@ -19,6 +19,7 @@
 #include "guest_va.h"
 #include "host.h"
 #include "ddraw/renderer_backend.h"
+#include "frame_metrics.h"
 #include "perf_sections.h"
 #include "gamepad.h"
 #include "host_policy.h"
@@ -594,10 +595,30 @@ static void refresh_title(void) {
     DefWindowProcA(s.game, WM_SETTEXT, 0, (LPARAM)text);
 }
 
+static int gameplay_frame(void) {
+    guest_ui_view_t v;
+    return guest_ui_probe(&v) && v.ui == GUEST_UI_GAMEPLAY;
+}
+
+static void log_perf_window(void) {
+    fm_summary_t sum;
+    char line[1400];
+    fm_summary(FM_SCOPE_WINDOW, &sum);
+    fm_format_timing(&sum, "last 5 s", line, sizeof line);
+    host_log_perf("perf", "%s", line);
+    fm_format_work(&sum, line, sizeof line);
+    host_log_perf("perf", "%s", line);
+}
+
 /* The only frame source: a successful IDXGISwapChain::Present, whatever the renderer. */
 void window_host_frame_presented(void) {
+    int64_t now = qpc_now();
+    fm_set_detail(s.frame_counter == FM_OVERLAY_PERF || host_perf_logging());
+    if ((fm_frame_presented((double)now * 1000.0 / (double)s.qpc_frequency.QuadPart, gameplay_frame()) & FM_CLOSED_WINDOW) &&
+        host_perf_logging())
+        log_perf_window();
     jpt_surface_frame_presented(&s.surf);
-    if (fps_counter_present(&s.fps, qpc_now())) {
+    if (fps_counter_present(&s.fps, now)) {
         s.fps_ready = 1;
         refresh_title();
     }
@@ -697,19 +718,21 @@ static void save_display_mode(void) {
 
 void window_host_toggle_minimap(const char* source) { overlay_toggle_minimap(source, s.cfg.settings_path); }
 
-void window_host_set_frame_counter(int on) { s.frame_counter = on != 0; }
+void window_host_set_frame_counter(int on) { s.frame_counter = on ? FM_OVERLAY_FPS : FM_OVERLAY_OFF; }
 
+/* F6: off, the FPS counter, the performance overlay, off. */
 void window_host_toggle_frame_counter(void) {
-    s.frame_counter = !s.frame_counter;
-    host_log("fps", "F6: frame counter %s", s.frame_counter ? "on" : "off");
+    s.frame_counter = fm_overlay_next(s.frame_counter);
+    host_log("fps", "F6: frame counter %s", fm_overlay_name(s.frame_counter));
 }
 
-int window_host_frame_counter_on(void) { return s.frame_counter; }
+int window_host_frame_counter_on(void) { return s.frame_counter != FM_OVERLAY_OFF; }
 
 int window_host_frame_counter_text(char* out, size_t cap) {
-    if (!s.frame_counter || !s.fps_ready || !cap) return 0;
-    title_fps_text(s.fps.fps, out, cap);
-    return 1;
+    char fps[32];
+    if (!s.fps_ready) return 0;
+    title_fps_text(s.fps.fps, fps, sizeof fps);
+    return fm_overlay_text(s.frame_counter, fps, out, cap);
 }
 
 static void toggle_fullscreen(void) {

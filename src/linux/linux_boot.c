@@ -1,6 +1,7 @@
 #include "linux_boot.h"
 
 #include "debug_menu.h"
+#include "frame_metrics.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,6 +46,8 @@
 typedef struct {
     uint32_t entry;
 } entry_call_t;
+
+static void log_frame_line(const char* line) { lx_log("perf", "%s", line); }
 
 static void prepare_saves(jpt_vpath_t* vp, const lx_boot_options_t* o, const jpt_game_version_t* version) {
     char default_saves[JPT_PATH_MAX], saves[JPT_PATH_MAX], store[JPT_PATH_MAX];
@@ -383,6 +386,7 @@ lx_boot_status_t lx_boot_headless(const lx_boot_options_t* o, lx_boot_result_t* 
     lx_gamepad_shutdown();
 #endif
     lx_mouse_log_summary();
+    fm_log_summary(log_frame_line);
     lx_user32_set_ui_loop(NULL);
     lx_features_stop();
     lx_screen_window_close();

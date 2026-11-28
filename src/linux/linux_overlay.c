@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "frame_metrics.h"
 #include "host_policy.h"
 #include "linux_card.h"
 #include "linux_panel.h"
@@ -32,11 +33,16 @@ void lx_overlay_reset(void) {
     memset(&O, 0, sizeof O);
 }
 
-void lx_overlay_configure(int frame_counter_on) { O.frame_counter = frame_counter_on != 0; }
+void lx_overlay_configure(int frame_counter_on) { O.frame_counter = frame_counter_on ? FM_OVERLAY_FPS : FM_OVERLAY_OFF; }
 
-void lx_overlay_toggle_frame_counter(void) { O.frame_counter = !O.frame_counter; }
+/* F6: off, the FPS counter, the performance overlay, off. */
+void lx_overlay_toggle_frame_counter(void) { O.frame_counter = fm_overlay_next(O.frame_counter); }
 
-int lx_overlay_frame_counter_on(void) { return O.frame_counter; }
+int lx_overlay_frame_counter_on(void) { return O.frame_counter != FM_OVERLAY_OFF; }
+
+const char* lx_overlay_frame_counter_mode(void) { return fm_overlay_name(O.frame_counter); }
+
+int lx_overlay_performance_on(void) { return O.frame_counter == FM_OVERLAY_PERF; }
 
 void lx_overlay_frame_presented(uint64_t now_ms) {
     if (!O.fps_started) {
@@ -47,9 +53,10 @@ void lx_overlay_frame_presented(uint64_t now_ms) {
 }
 
 int lx_overlay_frame_counter_text(char* out, unsigned capacity) {
-    if (!O.frame_counter || !O.fps_ready || !capacity) return 0;
-    title_fps_text(O.fps.fps, out, capacity);
-    return 1;
+    char fps[32];
+    if (!O.fps_ready) return 0;
+    title_fps_text(O.fps.fps, fps, sizeof fps);
+    return fm_overlay_text(O.frame_counter, fps, out, capacity);
 }
 
 void lx_overlay_notice(const char* text, uint64_t now_ms) {
@@ -105,7 +112,7 @@ static uint32_t from_565(uint16_t v) {
 void lx_overlay_set_picture(int x, int y, int w, int h) { O.pic_x = x, O.pic_y = y, O.pic_w = w, O.pic_h = h; }
 
 int lx_overlay_compose(const lx_frame_t* in, lx_frame_t* out, uint64_t now_ms) {
-    char counter[32];
+    char counter[512];
     int counter_on = lx_overlay_frame_counter_text(counter, sizeof counter);
     int notice_on = O.notice[0] && now_ms < O.notice_until;
     size_t pixels;

@@ -214,7 +214,14 @@ static void test_frame_counter(void) {
     CHECK(pixels[0] == 0 && pixels[640 * 479] == 0, "and the game's own surface is untouched");
     tap(VK_F6);
     pump_count(0, 0);
-    CHECK(!lx_overlay_frame_counter_on() && !lx_overlay_compose(&in, &out, 1100), "F6 again switches it off and nothing is drawn");
+    CHECK(lx_overlay_frame_counter_on() && !strcmp(lx_overlay_frame_counter_mode(), "performance") &&
+              lx_hostkeys_counts()->frame_counter == 2,
+          "F6 again shows the performance overlay (%s)", lx_overlay_frame_counter_mode());
+    CHECK(lx_overlay_frame_counter_text(text, sizeof text) && !strncmp(text, "FPS", 3),
+          "before a full second of frame metrics it still shows the rate (%s)", text);
+    tap(VK_F6);
+    pump_count(0, 0);
+    CHECK(!lx_overlay_frame_counter_on() && !lx_overlay_compose(&in, &out, 1100), "a third F6 switches it off and nothing is drawn");
 }
 
 static void test_quick_save(void) {

@@ -245,7 +245,7 @@ struct jpt_vk_renderer_s {
     uint32_t world_ds_cache_count;
     vk_batch_t batch;
     jpt_vk_texture_error_t tex_error;
-    int collect_timings;
+    int collect_timings, timings_wanted, ts_unavailable;
     VkQueryPool ts_pool[JPT_VK_FRAMES_IN_FLIGHT];
     int ts_pending[JPT_VK_FRAMES_IN_FLIGHT];
     uint32_t ts_segments_done[JPT_VK_FRAMES_IN_FLIGHT];
@@ -2035,7 +2035,12 @@ static int create_frame_rings(jpt_vk_renderer_t* r) {
 
 static void create_timing_queries(jpt_vk_renderer_t* r) {
     VkQueryPoolCreateInfo qci;
-    if (!r->collect_timings || !r->ctx.vk.vkCreateQueryPool || r->ctx.props.limits.timestampPeriod <= 0.0f) return;
+    if (!r->collect_timings || r->ts_pool[0] != VK_NULL_HANDLE || r->ts_unavailable) return;
+    if (!r->ctx.vk.vkCreateQueryPool || r->ctx.props.limits.timestampPeriod <= 0.0f) {
+        r->ts_unavailable = 1;
+        return;
+    }
+    r->ts_period_ms = (double)r->ctx.props.limits.timestampPeriod / 1.0e6;
     memset(&qci, 0, sizeof qci);
     qci.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
     qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -2043,10 +2048,10 @@ static void create_timing_queries(jpt_vk_renderer_t* r) {
     for (int i = 0; i < JPT_VK_FRAMES_IN_FLIGHT; i++) {
         if (r->ctx.vk.vkCreateQueryPool(r->ctx.device, &qci, NULL, &r->ts_pool[i]) != VK_SUCCESS) {
             r->ts_pool[i] = VK_NULL_HANDLE;
+            r->ts_unavailable = 1;
             return;
         }
     }
-    r->ts_period_ms = (double)r->ctx.props.limits.timestampPeriod / 1.0e6;
 }
 
 static void reclaim_empty_pools(jpt_vk_renderer_t* r) {
@@ -2101,6 +2106,7 @@ static void read_timing_queries(jpt_vk_renderer_t* r, int ring_index) {
     r->stats.gpu_present_ms += (double)(t[5] - t[4]) * r->ts_period_ms;
     r->stats.gpu_post_ms += (double)((t[5] - t[1]) + 0u) * r->ts_period_ms;
     r->stats.gpu_total_ms += (double)(closed_ticks + (t[5] - start)) * r->ts_period_ms;
+    r->stats.gpu_elapsed_ms += (double)(t[5] - t[0]) * r->ts_period_ms;
     r->stats.gpu_samples++;
 }
 
@@ -2120,7 +2126,7 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
     if (!r) return NULL;
 
     r->cfg = desc->cfg;
-    r->collect_timings = desc->collect_timings ? 1 : 0;
+    r->collect_timings = r->timings_wanted = desc->collect_timings ? 1 : 0;
     if (!r->cfg.guest_w) r->cfg.guest_w = 640;
     if (!r->cfg.guest_h) r->cfg.guest_h = 480;
     if (!r->cfg.internal_w) r->cfg.internal_w = r->cfg.guest_w;
@@ -2473,6 +2479,7 @@ void jpt_vk_renderer_stats_add(jpt_vk_renderer_stats_t* total, const jpt_vk_rend
     ADD(gpu_present_ms);
     ADD(gpu_post_ms);
     ADD(gpu_total_ms);
+    ADD(gpu_elapsed_ms);
     ADD(gpu_samples);
     ADD(gpu_frames_unsampled);
 #define MAXF(f) if (add->f > total->f) total->f = add->f
@@ -2500,6 +2507,11 @@ void jpt_vk_renderer_on_resize(jpt_vk_renderer_t* r, uint32_t window_w, uint32_t
     jpt_vk_sc_on_resize(&r->sc.health, window_w, window_h);
     jpt_vk_compute_geometry(r->cfg.guest_w, r->cfg.guest_h, r->rt_w, r->rt_h, window_w, window_h, r->cfg.stretch,
                             &r->geom);
+}
+
+/* Takes effect at the next begin_frame, so a frame is timed whole or not at all. */
+void jpt_vk_renderer_set_timings(jpt_vk_renderer_t* r, int on) {
+    if (r) r->timings_wanted = on ? 1 : 0;
 }
 
 void jpt_vk_renderer_set_present_options(jpt_vk_renderer_t* r, int vsync, int fullscreen, int stretch) {
@@ -2997,8 +3009,11 @@ int jpt_vk_renderer_begin_frame(jpt_vk_renderer_t* r) {
     r->ts_invalid_frame = 0;
     r->ts_segments = 0;
 
+    /* This slot's fence has passed: its results are read without waiting, whether or not this frame is timed. */
+    read_timing_queries(r, (int)r->sc.frame_index);
+    r->collect_timings = r->timings_wanted;
     if (r->collect_timings) {
-        read_timing_queries(r, (int)r->sc.frame_index);
+        create_timing_queries(r);
         if (r->ts_pool[r->sc.frame_index] != VK_NULL_HANDLE) {
             r->ctx.vk.vkCmdResetQueryPool(r->cmd, r->ts_pool[r->sc.frame_index], 0, JPT_VK_TS_TOTAL);
             write_timestamp(r, 0);

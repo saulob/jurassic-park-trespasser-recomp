@@ -6,6 +6,7 @@
  */
 #include "d3d_legacy.h"
 #include "d3d_translate.h"
+#include "frame_metrics.h"
 #include "host.h"
 
 #include <stdio.h>
@@ -803,6 +804,8 @@ static HRESULT STDMETHODCALLTYPE dv_SetRenderState(IDirect3DDevice3* This, D3DRE
         case D3DRENDERSTATE_TEXTUREMAPBLEND: dev->texture_blend_set = 1; break;
         default: break;
         }
+    } else {
+        fm_count(FM_STATE_REDUNDANT, 1);
     }
     D3D_RETURN(DD_OK);
 }
@@ -998,6 +1001,8 @@ static HRESULT STDMETHODCALLTYPE dv_SetTextureStageState(IDirect3DDevice3* This,
         if (!stage && !address_joins(dev, type, value)) d3dr_state_will_change(dev, D3DR_CHANGE_STAGE, (DWORD)type, 0);
         dev->stage[stage][type] = value;
         if (type == D3DTSS_ADDRESS) dev->stage[stage][D3DTSS_ADDRESSU] = dev->stage[stage][D3DTSS_ADDRESSV] = value;
+    } else {
+        fm_count(FM_STATE_REDUNDANT, 1);
     }
     D3D_RETURN(DD_OK);
 }

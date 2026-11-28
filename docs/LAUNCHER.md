@@ -571,8 +571,10 @@ is not part of this work.
   mode with Software or Original, not the window or the desktop; menus and videos do not change it, and nothing is shown
   until it is known. FPS appears after the first measured rate.
 - **Frame counter** (Gameplay, as in the other ports; key `show_frame_counter`, Off by default): `FPS: 60.0` in a small
-  panel in the top right corner of the game, from the same measured rate as the title. F6 shows or hides it for the
-  session without writing the setting (it starts as the launcher left it).
+  panel in the top right corner of the game, from the same measured rate as the title. F6 cycles off, the counter and
+  the performance overlay (frame time, 1% and 0.1% lows, CPU, GPU, present wait, draws, uploads, readbacks, polygons
+  and guest sections; docs\PERFORMANCE.md) for the session without writing the setting (it starts as the launcher
+  left it).
 - **Enable Minimap**, **Enable Compass** and **Enable Waypoints** (Gameplay; keys `minimap`, `compass` and `waypoints`, On by
   default; a file without the keys and Reset all settings give On): three independent switches. Minimap is the circular
   map (F5 and L3 + R3 flip it in game). Compass is the strip at the top of the screen with the cardinal directions; Off

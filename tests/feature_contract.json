@@ -3347,7 +3347,7 @@
   },
   {
    "id": "frame-counter",
-   "name": "F6 frame counter: the shared FPS text, its panel, the same toggle",
+   "name": "F6 frame counter: off, the shared FPS text, the performance overlay, its panel, the same toggle",
    "owner": "overlay",
    "scope": "global",
    "requirement": "none",
@@ -3356,6 +3356,11 @@
      "suite": "hotkey_tests",
      "file": "tests/hotkey_tests.c",
      "pattern": "KEY_HOST_FRAME_COUNTER"
+    },
+    {
+     "suite": "frame_metrics_tests",
+     "file": "tests/frame_metrics_tests.c",
+     "pattern": "F6 cycles off, FPS, performance, off"
     }
    ],
    "windows": {
@@ -3385,6 +3390,50 @@
       "suite": "linux_hotkey_tests",
       "file": "tests/linux_hotkey_tests.c",
       "pattern": "test_frame_counter"
+     }
+    ]
+   }
+  },
+  {
+   "id": "performance-metrics",
+   "name": "Frame pacing and renderer work for every backend: frame time average, p50, p95, p99 and p99.9, 1% and 0.1% lows, CPU, present wait and asynchronous GPU time, draws, batches, state changes, uploads, copies, readbacks, CPU and GPU polygons, cache hit rates and guest sections; session and gameplay summary in the normal log, 5 s windows with --perf-log, the F6 performance overlay",
+   "owner": "render",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "frame_metrics_tests",
+     "file": "tests/frame_metrics_tests.c",
+     "pattern": "the slowest 10 and the slowest 1 are 50 ms"
+    },
+    {
+     "suite": "vulkan_render_tests",
+     "file": "tests/vulkan_render_tests.c",
+     "pattern": "switched on while running"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "frame_metrics_tests",
+      "file": "tests/frame_metrics_tests.c",
+      "pattern": "never a made-up number"
+     },
+     {
+      "suite": "ao_fog_tests",
+      "file": "tests/ao_fog_tests.c",
+      "pattern": "GPU elapsed samples arrive"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "frame_metrics_tests",
+      "file": "tests/frame_metrics_tests.c",
+      "pattern": "QueryPerformanceFrequency|5000000"
      }
     ]
    }

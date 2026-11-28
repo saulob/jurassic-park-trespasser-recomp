@@ -14,6 +14,9 @@
 #include "linux_settings.h"
 #include "linux_spine.h"
 #include "linux_video_subtitles.h"
+#include "frame_metrics.h"
+#include "guest_abi.h"
+#include "perf_sections.h"
 
 #define DEFAULT_W 640
 #define DEFAULT_H 480
@@ -114,7 +117,14 @@ void lx_screen_set_client_size(int w, int h) {
     jpt_presentation_set_host(&s_pres, w, h);
 }
 
+static int gameplay_frame(void) {
+    guest_ui_view_t v;
+    return guest_ui_probe(&v) && v.ui == GUEST_UI_GAMEPLAY;
+}
+
 static void frame_presented(int width, int height, const char* kind) {
+    fm_set_detail(lx_overlay_performance_on());
+    fm_frame_presented((double)perf_section_begin() / 1e6, gameplay_frame());
     if (++s_frames == 1) lx_log("Linux presentation", "first frame %dx%d %s presented", width, height, kind);
     if (lx_quick_pending()) lx_quick_pump(lx_quick_guest_ops());
     if (s_hook) {

@@ -306,14 +306,14 @@ static void run_offscreen_parity_fixtures(void) {
     }
 }
 
-static jpt_vk_renderer_t* open_renderer(uint32_t w, uint32_t h, uint32_t msaa) {
+static jpt_vk_renderer_t* open_renderer_timed(uint32_t w, uint32_t h, uint32_t msaa, int timings) {
     jpt_vk_renderer_desc_t desc;
     char err[256] = { 0 };
     jpt_vk_renderer_t* r;
     memset(&desc, 0, sizeof desc);
     desc.log_fn = test_vk_log;
     desc.enable_validation = 1;
-    desc.collect_timings = 1;
+    desc.collect_timings = timings;
     desc.cfg.guest_w = w;
     desc.cfg.guest_h = h;
     desc.cfg.internal_w = w;
@@ -330,6 +330,8 @@ static jpt_vk_renderer_t* open_renderer(uint32_t w, uint32_t h, uint32_t msaa) {
     CHECK(r != NULL, "create renderer %ux%u msaa %u: %s", w, h, msaa, err);
     return r;
 }
+
+static jpt_vk_renderer_t* open_renderer(uint32_t w, uint32_t h, uint32_t msaa) { return open_renderer_timed(w, h, msaa, 1); }
 
 static void fill_square(uint16_t* texels, uint32_t n, uint16_t value) {
     for (uint32_t i = 0; i < n * n; i++) texels[i] = value;
@@ -428,6 +430,50 @@ static void run_last_frame_and_timing_fixtures(void) {
     jpt_vk_renderer_destroy(r);
 }
 
+
+static void timing_frames(jpt_vk_renderer_t* r, int frames) {
+    for (int f = 0; f < frames; f++) {
+        if (!jpt_vk_renderer_begin_frame(r)) continue;
+        jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+        draw_fill(r, 0xFF336699u);
+        jpt_vk_renderer_sync_frame(r);
+        draw_fill(r, 0xFF996633u);
+        jpt_vk_renderer_end_and_present(r);
+    }
+}
+
+/* GPU timestamps and the CPU timing stats switch on and off while running (the F6 overlay), a whole frame at a time;
+ * the elapsed timeline of a frame that submitted early is never shorter than its execution time. */
+static void run_timing_toggle_fixture(void) {
+    jpt_vk_renderer_t* r = open_renderer_timed(64, 64, 1, 0);
+    jpt_vk_renderer_stats_t a, b;
+    if (!r) return;
+    timing_frames(r, 5);
+    jpt_vk_renderer_get_stats(r, &a);
+    CHECK(a.gpu_samples == 0 && a.cpu_draw_ms == 0.0, "created without timings: no GPU samples, no CPU timers");
+    jpt_vk_renderer_set_timings(r, 1);
+    timing_frames(r, 10);
+    jpt_vk_renderer_get_stats(r, &b);
+    CHECK(b.gpu_samples >= 6 && b.gpu_total_ms > 0.0 && b.cpu_draw_ms > 0.0, "switched on while running: GPU samples (%llu) and CPU timers",
+          (unsigned long long)b.gpu_samples);
+    CHECK(b.gpu_elapsed_ms + 1e-9 >= b.gpu_total_ms, "elapsed %.4f ms covers execution %.4f ms", b.gpu_elapsed_ms, b.gpu_total_ms);
+    jpt_vk_renderer_set_timings(r, 0);
+    timing_frames(r, 4);
+    jpt_vk_renderer_get_stats(r, &a);
+    timing_frames(r, 6);
+    jpt_vk_renderer_get_stats(r, &b);
+    CHECK(b.gpu_samples == a.gpu_samples && b.cpu_draw_ms == a.cpu_draw_ms,
+          "switched off: the frames in flight are read, then nothing more (%llu then %llu)", (unsigned long long)a.gpu_samples,
+          (unsigned long long)b.gpu_samples);
+    jpt_vk_renderer_set_timings(r, 1);
+    timing_frames(r, 6);
+    jpt_vk_renderer_get_stats(r, &a);
+    CHECK(a.gpu_samples > b.gpu_samples, "and on again with the same query pools");
+    CHECK(!jpt_vk_renderer_validation_enabled(r) || jpt_vk_renderer_validation_errors(r) == 0,
+          "no Vulkan validation errors while switching (%ld)", jpt_vk_renderer_validation_errors(r));
+    jpt_vk_renderer_set_timings(NULL, 1);
+    jpt_vk_renderer_destroy(r);
+}
 
 static void fill_box_quad(jpt_render_vertex_t* q, float x0, float y0, float x1, float y1, float z) {
     set_quad(q, x0, y0, x1, y1, z, 0xFFFFFFFFu);
@@ -1227,6 +1273,7 @@ int main(void) {
     run_runtime_path_fixtures(1);
     run_runtime_path_fixtures(4);
     run_last_frame_and_timing_fixtures();
+    run_timing_toggle_fixture();
     run_ao_cpu_mask_fixture();
     run_ao_fill_and_polygon_fixture();
     test_texture_coverage_unlimited();

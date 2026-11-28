@@ -3,6 +3,7 @@
 #include "ce_effects.h"
 #include "d3d_legacy.h"
 #include "d3d_translate.h"
+#include "frame_metrics.h"
 #include "page_guard.h"
 #include "debug_menu_panel.h"
 #include "host.h"
@@ -538,7 +539,7 @@ static int ensure_vk_renderer(HWND game_window, uint32_t legacy_w, uint32_t lega
         desc.gpu_request = V.gpu_request;
         desc.cache_path = V.cache_path[0] ? V.cache_path : NULL;
         desc.enable_validation = 0;
-        desc.collect_timings = V.stats_on;
+        desc.collect_timings = V.stats_on || fm_detail();
         desc.log_fn = vk_win_log_cb;
         desc.cfg.guest_w = legacy_w ? legacy_w : 640u;
         desc.cfg.guest_h = legacy_h ? legacy_h : 480u;
@@ -1488,6 +1489,46 @@ static void stats_snapshot(jpt_vk_renderer_stats_t* out) {
         jpt_vk_renderer_get_stats(V.vk, &live);
         jpt_vk_renderer_stats_add(out, &live);
     }
+}
+
+static uint64_t grew(uint64_t now, uint64_t before) { return now > before ? now - before : 0u; }
+static double grew_ms(double now, double before) { return now > before ? now - before : 0.0; }
+
+/* The renderer's cumulative counters since the last presented frame. */
+static void feed_frame_metrics(void) {
+    static jpt_vk_renderer_stats_t prev;
+    jpt_vk_renderer_stats_t now;
+    stats_snapshot(&now);
+    fm_count(FM_BATCHES, grew(now.draw_calls_recorded, prev.draw_calls_recorded));
+    fm_count(FM_UPLOADS, grew(now.texture_updates, prev.texture_updates));
+    fm_count(FM_UPLOAD_BYTES, grew(now.texture_upload_bytes, prev.texture_upload_bytes));
+    fm_count(FM_TEXTURE_MISSES, grew(now.textures_created, prev.textures_created));
+    fm_count(FM_READBACKS, grew(now.scene_readbacks, prev.scene_readbacks) + grew(now.last_frame_readbacks, prev.last_frame_readbacks));
+    fm_count(FM_READBACK_BYTES, grew(now.scene_readback_pixels, prev.scene_readback_pixels) * 2u);
+    fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies));
+    fm_count(FM_PIPELINE_HITS, grew(now.pipeline_cache_hits, prev.pipeline_cache_hits));
+    fm_count(FM_PIPELINE_MISSES, grew(now.pipelines_created, prev.pipelines_created));
+    fm_time(FM_T_SUBMIT, grew_ms(now.cpu_draw_ms, prev.cpu_draw_ms) + grew_ms(now.cpu_submit_ms, prev.cpu_submit_ms));
+    fm_time(FM_T_UPLOAD, grew_ms(now.cpu_upload_ms, prev.cpu_upload_ms));
+    fm_time(FM_T_READBACK, grew_ms(now.cpu_readback_ms, prev.cpu_readback_ms));
+    fm_time(FM_T_SYNC, grew_ms(now.cpu_sync_ms, prev.cpu_sync_ms));
+    if (now.gpu_samples > prev.gpu_samples) {
+        double n = (double)(now.gpu_samples - prev.gpu_samples);
+        fm_gpu_sample(grew_ms(now.gpu_total_ms, prev.gpu_total_ms) / n);
+        fm_gpu_elapsed_sample(grew_ms(now.gpu_elapsed_ms, prev.gpu_elapsed_ms) / n);
+    }
+    prev = now;
+}
+
+static int present_vk(void) {
+    double start = acc_now();
+    int ok;
+    fm_frame_rendered();
+    jpt_vk_renderer_set_timings(V.vk, V.stats_on || fm_detail());
+    ok = jpt_vk_renderer_end_and_present(V.vk);
+    if (ok) fm_note_present(acc_now() - start);
+    feed_frame_metrics();
+    return ok;
 }
 
 static const char* const k_zfunc_names[9] = { "?", "never", "less", "equal", "lequal", "greater", "notequal", "gequal",
@@ -3272,7 +3313,7 @@ static int vk_win_flip_untimed(dd_surface_t* front, int vsync) {
 
     (void)vsync;
     window_host_frame_commit(front->display_generation);
-    presented = jpt_vk_renderer_end_and_present(V.vk);
+    presented = present_vk();
     V.frame_open = 0;
     V.drew_3d = 0;
     t->ao_scene = 0;
@@ -3376,7 +3417,7 @@ static void vk_win_present_frame_untimed(HWND window, const BYTE* bits, LONG pit
     submit_host_overlays(&plan);
 
     window_host_frame_commit(generation);
-    if (jpt_vk_renderer_end_and_present(V.vk)) {
+    if (present_vk()) {
         V.frames_dib++;
         window_host_frame_presented();
         video_hd_main_presented();
@@ -3415,7 +3456,7 @@ static int vk_win_present_video_frame(HWND window, const jpt_vk_video_frame_t* f
         jpt_vk_renderer_clear_layer(V.vk, JPT_LAYER_LOADING_HD);
         jpt_vk_renderer_clear_layer(V.vk, JPT_LAYER_CURSOR);
         submit_host_overlays(&plan);
-        ok = jpt_vk_renderer_end_and_present(V.vk);
+        ok = present_vk();
         V.frame_open = 0;
         V.drew_3d = 0;
         if (plan.end_text_frame) tl_frame_end();
@@ -3462,7 +3503,7 @@ static int vk_win_present_video_hd_untimed(HWND window, const uint8_t* rgba, int
     jpt_vk_renderer_clear_layer(V.vk, JPT_LAYER_CURSOR);
     submit_host_overlays(&plan);
 
-    int ok = jpt_vk_renderer_end_and_present(V.vk);
+    int ok = present_vk();
     V.frame_open = 0;
     V.drew_3d = 0;
     if (plan.end_text_frame) tl_frame_end();

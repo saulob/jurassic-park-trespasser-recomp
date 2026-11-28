@@ -52,7 +52,7 @@ int lx_hostkeys_filter(unsigned msg, unsigned vk, int repeat, int shift, int ctr
     case KEY_HOST_FRAME_COUNTER:
         s_counts.frame_counter++;
         lx_overlay_toggle_frame_counter();
-        lx_log("fps", "F6: frame counter %s", lx_overlay_frame_counter_on() ? "on" : "off");
+        lx_log("fps", "F6: frame counter %s", lx_overlay_frame_counter_mode());
         return 1;
     case KEY_HOST_QUICK_SAVE:
         s_counts.quick_save++;

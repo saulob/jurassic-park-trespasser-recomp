@@ -15,6 +15,7 @@
 #include "ce_effects.h"
 #include "d3d_legacy.h"
 #include "d3d11_shaders.h"
+#include "frame_metrics.h"
 #include "host.h"
 #include "jpt_config.h"
 #include "jpt_display.h"
@@ -181,6 +182,15 @@ struct d3dr_target {
     float ao_fog[3];
 };
 
+/* What a batch bound on the GPU, compared across a batch break a state change caused. */
+typedef struct {
+    d3dt_draw_constants_t dc;
+    const void *rtv, *dsv, *ps, *raster, *blend, *depth;
+    const void* sampler[D3D11_DEVICE_SAMPLER + 1];
+    D3D11_RECT scissor;
+    int topology, effect;
+} batch_sig_t;
+
 typedef HRESULT(WINAPI* compile_fn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT,
                                     UINT, ID3DBlob**, ID3DBlob**);
 
@@ -204,7 +214,7 @@ static struct {
     ID3D11BlendState *blend_overlay, *blend_none, *blend_nowrite, *blend_premultiplied;
     ID3D11DepthStencilState* depth[2][2][9];
     ID3D11DepthStencilState* depth_write_always;
-    ID3D11RasterizerState* raster[4][4][2][MAX_BIAS_STEPS];
+    ID3D11RasterizerState* raster[4][4][2][MAX_BIAS_STEPS][2]; /* last: the bias pushes towards greater depth */
     ID3D11RasterizerState* raster_pass;
     ID3D11SamplerState* sampler[2][2][5][5];
     ID3D11SamplerState *point_clamp, *linear_clamp;
@@ -314,6 +324,8 @@ static struct {
     unsigned long long texture_uploads, readbacks, overlays, clears, selfmod_hw;
     size_t texture_memory;
     int depth_active, first_frame_logged;
+    batch_sig_t break_sig;
+    int break_pending, break_last;
     unsigned long selfmod_mark;
     double last_summary;
     unsigned char fvf_logged, type_logged, scene_logged;
@@ -454,6 +466,9 @@ static void perf_add(int category, int64_t start) {
     R.perf.ms[category] += ms;
     R.perf.count[category]++;
     if (s_draw_timed) s_draw_nested_ms[category] += ms;
+    if (category == PERF_DRAW) fm_time(FM_T_SUBMIT, ms);
+    else if (category == PERF_UPLOAD) fm_time(FM_T_UPLOAD, ms);
+    else if (category == PERF_OVERLAY) fm_time(FM_T_COMPOSITE, ms);
 }
 
 #define SAFE_RELEASE(p) do { if (p) { IUnknown_Release((IUnknown*)(p)); (p) = NULL; } } while (0)
@@ -741,6 +756,8 @@ static int create_static_objects(void) {
 
 static void release_poly_resources(void);
 static void gpu_span_release(void);
+static void frame_gpu_release(void);
+static void frame_gpu_begin(void);
 
 static void release_static_objects(void) {
     SAFE_RELEASE(R.vs_tl);
@@ -788,10 +805,14 @@ static void release_static_objects(void) {
     SAFE_RELEASE(R.ao.cpu);
     ao_stop();
     gpu_span_release();
+    frame_gpu_release();
     for (int a = 0; a < 4; a++)
         for (int b = 0; b < 4; b++)
             for (int c = 0; c < 2; c++)
-                for (int d = 0; d < MAX_BIAS_STEPS; d++) SAFE_RELEASE(R.raster[a][b][c][d]);
+                for (int d = 0; d < MAX_BIAS_STEPS; d++) {
+                    SAFE_RELEASE(R.raster[a][b][c][d][0]);
+                    SAFE_RELEASE(R.raster[a][b][c][d][1]);
+                }
     SAFE_RELEASE(R.raster_pass);
     for (int a = 0; a < 2; a++)
         for (int b = 0; b < 2; b++)
@@ -1582,10 +1603,17 @@ static void upload_picture(ID3D11Texture2D* tex, const uint32_t* pixels, UINT w,
     ID3D11DeviceContext_Unmap(R.ctx, (ID3D11Resource*)tex, 0);
 }
 
+static void count_copy(UINT w, UINT h) {
+    fm_count(FM_COPIES, 1);
+    fm_count(FM_COPY_BYTES, (uint64_t)w * h * 4u);
+}
+
 static ID3D11ShaderResourceView* resolved_view(d3dr_target_t* t) {
-    if (t->samples > 1)
+    if (t->samples > 1) {
         ID3D11DeviceContext_ResolveSubresource(R.ctx, (ID3D11Resource*)t->single, 0, (ID3D11Resource*)t->color, 0,
                                                DXGI_FORMAT_B8G8R8A8_UNORM);
+        count_copy(t->width, t->height);
+    }
     return t->single_srv;
 }
 
@@ -1628,23 +1656,35 @@ static void note_readback(readback_reason_t reason, double ms, size_t bytes) {
     if (s_draw_timed) s_draw_nested_ms[PERF_READBACK] += ms;
     R.perf.count[PERF_READBACK]++;
     charge_caller(R.perf.callers, R.charge_caller ? R.charge_caller : readback_caller(), reason, ms, bytes);
+    fm_count(FM_READBACKS, 1);
+    fm_count(FM_READBACK_BYTES, bytes);
+    fm_time(FM_T_READBACK, ms);
+}
+
+static HRESULT map_for_read(ID3D11Texture2D* staging, D3D11_MAPPED_SUBRESOURCE* m) {
+    int64_t wait = ticks();
+    HRESULT hr = ID3D11DeviceContext_Map(R.ctx, (ID3D11Resource*)staging, 0, D3D11_MAP_READ, 0, m);
+    fm_time(FM_T_SYNC, elapsed_ms(wait));
+    return hr;
 }
 
 /* The GPU picture at the legacy size, packed to RGB565 on the GPU. Point sampling returns exactly the
  * pixels the CPU composited; the pixel calibration keeps the filtered edges it measures. Mapping waits
- * for the GPU, which is what makes reading the target expensive. */
+ * for the GPU, which is what makes reading the target expensive. Only the box is packed: nothing else
+ * of the packed target is copied out. */
 static int map_target(d3dr_target_t* t, int filtered, const d3dt_rect_t* box, D3D11_MAPPED_SUBRESOURCE* m) {
     ID3D11ShaderResourceView* srv = resolved_view(t);
     D3D11_BOX region = { (UINT)box->left, (UINT)box->top, 0, (UINT)box->right, (UINT)box->bottom, 1 };
+    D3D11_RECT packed = { box->left, box->top, box->right, box->bottom };
     ID3D11DeviceContext_OMSetRenderTargets(R.ctx, 1, &t->packed_rtv, NULL);
     R.bound.valid = 0;
     set_pass(k_full_rect, k_full_uv, NULL, 0.0f);
     draw_pass(R.ps[D3D11_SHADER_PS_PACK565], srv, filtered ? R.linear_clamp : R.point_clamp, R.blend_none, NULL,
-              t->legacy_w, t->legacy_h, NULL);
+              t->legacy_w, t->legacy_h, &packed);
     unbind_views();
     ID3D11DeviceContext_CopySubresourceRegion(R.ctx, (ID3D11Resource*)t->staging, 0, region.left, region.top, 0,
                                               (ID3D11Resource*)t->packed, 0, &region);
-    return SUCCEEDED(ID3D11DeviceContext_Map(R.ctx, (ID3D11Resource*)t->staging, 0, D3D11_MAP_READ, 0, m));
+    return SUCCEEDED(map_for_read(t->staging, m));
 }
 
 static d3dt_rect_t whole_target(const d3dr_target_t* t) {
@@ -1676,7 +1716,14 @@ static void start_lazy_capture(d3dr_target_t* t) {
     if (!t->lazy) fill_copy(t, &all, TSYNC_UNWRITTEN);
 }
 
-static void readback(d3dr_target_t* t, readback_reason_t reason) {
+static uint64_t overlap_pixels(const d3dt_rect_t* a, const d3dt_rect_t* b) {
+    long l = a->left > b->left ? a->left : b->left, r = a->right < b->right ? a->right : b->right;
+    long top = a->top > b->top ? a->top : b->top, bottom = a->bottom < b->bottom ? a->bottom : b->bottom;
+    return r > l && bottom > top ? (uint64_t)(r - l) * (uint64_t)(bottom - top) : 0u;
+}
+
+/* asked: what the CPU access covers (NULL: the whole surface). */
+static void readback(d3dr_target_t* t, readback_reason_t reason, const d3dt_rect_t* asked) {
     D3D11_MAPPED_SUBRESOURCE m;
     dd_surface_t* s = t->surface;
     int64_t start = ticks();
@@ -1689,9 +1736,11 @@ static void readback(d3dr_target_t* t, readback_reason_t reason) {
         fill_copy(t, &all, t->gpu_clear);
         t->lazy = 0;
         R.perf.synthesized++;
+        fm_count(FM_READBACKS_AVOIDED, 1);
         return;
     }
     if (!map_target(t, filtered, &box, &m)) return;
+    fm_count(FM_READBACK_WANTED_BYTES, overlap_pixels(&box, asked ? asked : &all) * 2u);
     t->lazy = 0;
     if (box.left || box.top || box.right != all.right || box.bottom != all.bottom)
         fill_copy(t, &all, t->gpu_clear);
@@ -1852,7 +1901,8 @@ static void apply_sync(d3dr_target_t* t, unsigned acts, const d3dt_rect_t* regio
     if (!acts || !s) return;
     if (acts & TSYNC_COMPOSITE) composite(t, exact);
     if (acts & TSYNC_UPLOAD) upload_all(t);
-    if (acts & TSYNC_READBACK) readback(t, reason);
+    if (acts & TSYNC_READBACK) readback(t, reason, region);
+    if (acts & (TSYNC_COPY_FRONT | TSYNC_SYNTHESIZE | TSYNC_CAPTURE | TSYNC_CAPTURE_ALL)) fm_count(FM_READBACKS_AVOIDED, 1);
     if (acts & TSYNC_COPY_FRONT) copy_front(t);
     if (acts & TSYNC_SYNTHESIZE) {
         fill_copy(t, &all, t->sync.color);
@@ -1898,12 +1948,15 @@ static void gpu_write(d3dr_target_t* t) {
 
 /* ---- state objects (cached; created on first use) ---- */
 
+static void state_lookup(int created) { fm_count(created ? FM_PIPELINE_MISSES : FM_PIPELINE_HITS, 1); }
+
 static ID3D11BlendState* ao_blend_for(const d3d_device_t* dev) {
     DWORD src = dev->render[D3DRENDERSTATE_SRCBLEND], dst = dev->render[D3DRENDERSTATE_DESTBLEND];
     int s11, d11, sa, da;
     ID3D11BlendState** slot;
     if (!dev->render[D3DRENDERSTATE_ALPHABLENDENABLE] || src > 13 || dst > 13) return R.ao.blend_opaque;
     slot = &R.ao.blend[src][dst];
+    state_lookup(!*slot);
     if (!*slot && d3dt_ao_blend_pair(src, dst, &s11, &d11, &sa, &da))
         *slot = make_blend(1, s11, d11, sa, da, D3D11_COLOR_WRITE_ENABLE_ALL);
     return *slot ? *slot : R.ao.blend_opaque;
@@ -1916,6 +1969,7 @@ static ID3D11BlendState* blend_for(const d3d_device_t* dev) {
     if (R.ao.marking) return ao_blend_for(dev);
     if (!dev->render[D3DRENDERSTATE_ALPHABLENDENABLE] || src > 13 || dst > 13) return R.blend_none;
     slot = &R.blend[1][src][dst];
+    state_lookup(!*slot);
     if (!*slot && d3dt_blend_pair(src, dst, &s11, &d11, &sa, &da))
         *slot = make_blend(1, s11, d11, sa, da,
                            D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE);
@@ -1927,6 +1981,7 @@ static ID3D11DepthStencilState* depth_for(const d3d_device_t* dev, int has_depth
     int write = dev->render[D3DRENDERSTATE_ZWRITEENABLE] != 0;
     int func = d3dt_compare(dev->render[D3DRENDERSTATE_ZFUNC]);
     ID3D11DepthStencilState** slot = R.ao.marking ? &R.ao.depth[enable][write][func] : &R.depth[enable][write][func];
+    state_lookup(!*slot);
     if (!*slot) {
         D3D11_DEPTH_STENCIL_DESC d;
         memset(&d, 0, sizeof d);
@@ -1947,12 +2002,8 @@ static ID3D11RasterizerState* raster_for(const d3d_device_t* dev, int multisampl
     ID3D11RasterizerState** slot;
     if (!cull) cull = D3D11_CULL_NONE;
     if (!fill) fill = D3D11_FILL_SOLID;
-    slot = &R.raster[cull][fill][multisample != 0][zbias];
-    if (*slot && zbias) {
-        D3D11_RASTERIZER_DESC current;
-        ID3D11RasterizerState_GetDesc(*slot, &current);
-        if ((current.DepthBias > 0) != towards_greater) SAFE_RELEASE(*slot);
-    }
+    slot = &R.raster[cull][fill][multisample != 0][zbias][zbias && towards_greater];
+    state_lookup(!*slot);
     if (!*slot) {
         D3D11_RASTERIZER_DESC d;
         memset(&d, 0, sizeof d);
@@ -1990,6 +2041,7 @@ static ID3D11SamplerState* sampler_with(const d3d_device_t* dev, DWORD address_u
     if (!u) u = D3D11_TEXTURE_ADDRESS_WRAP;
     if (!v) v = D3D11_TEXTURE_ADDRESS_WRAP;
     slot = &R.sampler[game_mag][game_min][u][v];
+    state_lookup(!*slot);
     if (!*slot) {
         d3dt_sampler_choice_t c = d3dt_choose_sampler(R.filter, game_mag, game_min, R.anisotropy);
         *slot = make_texture_sampler(&c, u, v);
@@ -2106,6 +2158,7 @@ static void make_dynamic(d3dr_texture_t* t) {
         settle_batch_texture(t);
         ID3D11DeviceContext_CopySubresourceRegion(R.ctx, texture_resource(&moved), texture_subresource(&moved, 0), 0, 0,
                                                   0, texture_resource(t), texture_subresource(t, 0), NULL);
+        count_copy(t->width, t->height);
         if (t->pool) {
             pool_give_back(t);
         } else {
@@ -2129,6 +2182,7 @@ static void make_dynamic(d3dr_texture_t* t) {
         settle_batch_texture(t);
         ID3D11DeviceContext_CopySubresourceRegion(R.ctx, (ID3D11Resource*)own, 0, 0, 0, 0, texture_resource(t),
                                                   texture_subresource(t, 0), NULL);
+        count_copy(t->width, t->height);
         pool_give_back(t);
         t->tex = own;
         t->levels = 1;
@@ -2347,6 +2401,7 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
     if (!t) {
         UINT levels = d3dt_filter_uses_mips(R.filter) ? d3dt_mip_count(s->width, s->height) : 1;
         if ((t = adopt_parked(s, format, levels, palette_sum)) != NULL) {
+            fm_count(FM_TEXTURE_HITS, 1);
             s->gpu_texture = t;
             if (s->watched && s->exposed) collect_written_rows(s, NULL);
             memset(&s->texture_dirty, 0, sizeof s->texture_dirty);
@@ -2354,6 +2409,7 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
         }
         t = (d3dr_texture_t*)calloc(1, sizeof *t);
         if (!t) return NULL;
+        fm_count(FM_TEXTURE_MISSES, 1);
         if (!s->device || !pool_take(t, s->width, s->height, levels)) {
             t->tex = make_texture(s->width, s->height, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_USAGE_DEFAULT,
                                   D3D11_BIND_SHADER_RESOURCE, 0, levels, 0);
@@ -2379,6 +2435,8 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
         if (s->watched && s->exposed) collect_written_rows(s, NULL);
         s->texture_dirty = full;
         if (s->bits) note_first_upload(s);
+    } else {
+        fm_count(FM_TEXTURE_HITS, 1);
     }
     if (watch_due(s)) collect_written_rows(s, t);
     if (format == D3DT_FMT_PAL8 && t->palette_sum != palette_sum) {
@@ -2407,6 +2465,7 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
         if (t->sent_valid && t->sent_hash == hash && !memcmp(&t->sent_box, &sent, sizeof sent)) {
             R.uploads_identical++;
             R.uploads_identical_texels += (size_t)(sent.right - sent.left) * (sent.bottom - sent.top);
+            fm_count(FM_UPLOADS_IDENTICAL, 1);
             memset(&s->texture_dirty, 0, sizeof s->texture_dirty);
             return t;
         }
@@ -2421,6 +2480,8 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
         uploaded = 1;
         count_upload(t->uploads ? UPLOAD_WITH_MIPS : UPLOAD_FIRST, d3dt_mip_chain_texels(t->width, t->height, t->levels),
                      upload_start);
+        fm_count(FM_UPLOADS, 1);
+        fm_count(FM_UPLOAD_BYTES, (uint64_t)d3dt_mip_chain_texels(t->width, t->height, t->levels) * 4u);
         t->uploads++;
         R.texture_uploads++;
         perf_add(PERF_UPLOAD, upload_start);
@@ -2437,6 +2498,8 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
         R.upload_update_calls++;
         count_upload(t->uploads > 1 ? UPLOAD_REGION : UPLOAD_FIRST,
                      (size_t)(box.right - box.left) * (box.bottom - box.top), upload_start);
+        fm_count(FM_UPLOADS, 1);
+        fm_count(FM_UPLOAD_BYTES, (uint64_t)(box.right - box.left) * (box.bottom - box.top) * 4u);
         R.texture_uploads++;
         perf_add(PERF_UPLOAD, upload_start);
     }
@@ -2597,11 +2660,13 @@ static void bind_draw_states(d3d_device_t* dev, d3dr_target_t* t, int has_depth,
     if (R.batch_arrays &&
         (R.bound.srvs < R.batch_arrays || memcmp(R.bound.srv, R.batch_srv, R.batch_arrays * sizeof R.batch_srv[0]))) {
         ID3D11DeviceContext_PSSetShaderResources(R.ctx, 2, R.batch_arrays, R.batch_srv);
+        fm_count(FM_TEXTURE_BINDS, 1);
         memcpy(R.bound.srv, R.batch_srv, R.batch_arrays * sizeof R.batch_srv[0]);
         if (R.bound.srvs < R.batch_arrays) R.bound.srvs = R.batch_arrays;
     }
     if (samplers && memcmp(R.bound.sampler, samplers, sizeof R.bound.sampler)) {
         ID3D11DeviceContext_PSSetSamplers(R.ctx, 0, D3D11_DEVICE_SAMPLER + 1, samplers);
+        fm_count(FM_SAMPLER_BINDS, 1);
         memcpy(R.bound.sampler, samplers, sizeof R.bound.sampler);
     }
     if (R.bound.raster != raster) {
@@ -2809,6 +2874,7 @@ static int water_ready(d3dr_target_t* t, dd_surface_t* s, const D3D11_RECT* view
         } else {
             ID3D11DeviceContext_CopyResource(R.ctx, (ID3D11Resource*)R.fx.scene, (ID3D11Resource*)t->color);
         }
+        count_copy(t->width, t->height);
         R.fx.copies++;
         perf_stat_add(&R.detail.water_cpu, elapsed_ms(copy_start));
         R.fx.copied_frame = R.frames_hw;
@@ -2889,6 +2955,23 @@ static void end_batch(void) {
     R.batch_serial++;
 }
 
+/* A batch a state change ended, followed by one with the same GPU state: the break bought nothing. */
+static void note_batch_break(const d3dt_draw_constants_t* dc, int effect) {
+    batch_sig_t sig;
+    memset(&sig, 0, sizeof sig);
+    sig.dc = *dc;
+    sig.rtv = R.bound.rtv, sig.dsv = R.bound.dsv, sig.ps = R.bound.ps;
+    sig.raster = R.bound.raster, sig.blend = R.bound.blend, sig.depth = R.bound.depth;
+    for (int i = 0; i <= D3D11_DEVICE_SAMPLER; i++) sig.sampler[i] = R.bound.sampler[i];
+    sig.scissor = R.bound.scissor;
+    sig.topology = (int)R.bound.topology;
+    sig.effect = effect;
+    if (R.break_last && !memcmp(&sig, &R.break_sig, sizeof sig)) fm_count(FM_STATE_BREAKS_SAME, 1);
+    R.break_last = R.break_pending;
+    R.break_pending = 0;
+    if (R.break_last) R.break_sig = sig;
+}
+
 static void flush(void) {
     d3d_device_t* dev = R.batch_dev;
     d3dr_target_t* t = dev ? dev->backend : NULL;
@@ -2902,6 +2985,7 @@ static void flush(void) {
     int has_depth, writes_depth, sampled = 0, effect = R.batch_effect;
     int64_t start;
     if (!R.nindices || !t || !t->surface || !target_ready(t)) {
+        R.break_pending = 0;
         end_batch();
         return;
     }
@@ -2952,6 +3036,7 @@ static void flush(void) {
     if (effect == EFFECT_WATER && !water_ready(t, R.batch_water, &scissor, effect_views)) effect = EFFECT_NONE;
     if (effect == EFFECT_SKY && !sky_ready()) effect = EFFECT_NONE;
     bind_draw_states(dev, t, has_depth, sampled ? samplers : NULL, &vp, &scissor);
+    note_batch_break(&dc, effect);
     if (effect) effect_bind(effect, effect_views);
     if (effect == EFFECT_LIT) draw_lit(vb_offset, lit_offset, ib_offset);
     else ID3D11DeviceContext_DrawIndexed(R.ctx, R.nindices, ib_offset / 4u, (INT)(vb_offset / stride));
@@ -2966,6 +3051,7 @@ static void flush(void) {
     }
     R.draw_calls++;
     R.perf.draws++;
+    fm_count(FM_BATCHES, 1);
     R.vertices += R.nverts;
     R.index_count += R.nindices;
     if (R.batch_topology == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
@@ -3008,6 +3094,8 @@ static void d3d11_be_state_will_change(d3d_device_t* dev, int change, DWORD stat
     if (change >= 0 && change < D3DR_CHANGES) R.detail.state_changes[change]++;
     if (R.batch_dev != dev || !R.nindices) return;
     count_flush(change);
+    fm_count(FM_STATE_BREAKS, 1);
+    R.break_pending = 1;
     if (change == D3DR_CHANGE_RENDER && state < D3D_RENDER_STATES) {
         R.detail.flushes_by_state[state]++;
         R.detail.flush_state_value[state][value < 2 ? value : 2]++;
@@ -3164,7 +3252,7 @@ static HRESULT draw_translate(d3d_device_t* dev, int type, DWORD fvf, const void
 static HRESULT d3d11_be_draw(d3d_device_t* dev, int type, DWORD fvf, const void* vertices, DWORD count, const WORD* indices,
                   DWORD index_count) {
     int64_t start, end;
-    double total, up, fl, other;
+    double total, up, fl, other, translate;
     HRESULT hr;
     if (++R.translate_calls & (TRANSLATE_SAMPLE - 1u)) return draw_translate(dev, type, fvf, vertices, count, indices, index_count);
     memset(s_draw_nested_ms, 0, sizeof s_draw_nested_ms);
@@ -3178,7 +3266,9 @@ static HRESULT d3d11_be_draw(d3d_device_t* dev, int type, DWORD fvf, const void*
     up = s_draw_nested_ms[PERF_UPLOAD];
     fl = s_draw_nested_ms[PERF_DRAW];
     other = s_draw_nested_ms[PERF_READBACK] + s_draw_nested_ms[PERF_OVERLAY];
-    R.perf.ms[PERF_TRANSLATE] += (total > up + fl + other ? total - up - fl - other : 0.0) * TRANSLATE_SAMPLE;
+    translate = (total > up + fl + other ? total - up - fl - other : 0.0) * TRANSLATE_SAMPLE;
+    R.perf.ms[PERF_TRANSLATE] += translate;
+    fm_time(FM_T_SUBMIT, translate);
     R.perf.count[PERF_TRANSLATE] += TRANSLATE_SAMPLE;
     R.detail.draw_sampled++;
     R.detail.draw_ms[0] += total * TRANSLATE_SAMPLE;
@@ -3275,6 +3365,7 @@ static void d3d11_be_begin_scene(d3d_device_t* dev) {
     }
     t->frame_started = 1;
     target_ready(t);
+    frame_gpu_begin();
 }
 
 static void d3d11_be_end_scene(d3d_device_t* dev) {
@@ -3311,11 +3402,12 @@ static void readback_last_frame(dd_surface_t* s) {
     draw_pass(R.ps[D3D11_SHADER_PS_PACK565], R.last_frame_srv, R.linear_clamp, R.blend_none, NULL, w, h, NULL);
     unbind_views();
     ID3D11DeviceContext_CopyResource(R.ctx, (ID3D11Resource*)R.front_staging, (ID3D11Resource*)R.front_down);
-    if (FAILED(ID3D11DeviceContext_Map(R.ctx, (ID3D11Resource*)R.front_staging, 0, D3D11_MAP_READ, 0, &m))) return;
+    if (FAILED(map_for_read(R.front_staging, &m))) return;
     for (UINT y = 0; y < h; y++)
         memcpy(s->bits + (size_t)y * s->pitch, (const BYTE*)m.pData + (size_t)y * m.RowPitch, (size_t)w * 2);
     ID3D11DeviceContext_Unmap(R.ctx, (ID3D11Resource*)R.front_staging, 0);
     note_readback(READBACK_FRONT_BUFFER, elapsed_ms(start), (size_t)w * h * 2);
+    fm_count(FM_READBACK_WANTED_BYTES, (uint64_t)w * h * 2u);
 }
 
 /* ---- Locks that wait for the first touch ----
@@ -3379,6 +3471,7 @@ static int d3d11_be_surface_unlocked(dd_surface_t* s) {
     }
     if (!t || R.deferred != t || !page_guard_disarm()) return 0;
     R.deferred = NULL;
+    if (t->deferred.acts & TSYNC_READBACK) fm_count(FM_READBACKS_AVOIDED, 1);
     tsync_lock_untouched(&t->sync, &t->deferred);
     R.perf.deferred_untouched++;
     return 1;
@@ -3479,6 +3572,7 @@ static void readback_region(d3dr_target_t* t, const d3dt_rect_t* r) {
     R.detail.poly_h += (unsigned long long)(r->bottom - r->top);
     R.detail.poly_pixels += pixels;
     note_readback(READBACK_LOCK_READ, elapsed_ms(start), pixels * 2);
+    fm_count(FM_READBACK_WANTED_BYTES, (uint64_t)pixels * 2u);
     R.perf.cpu_polygon_readbacks++;
     R.perf.cpu_polygon_readback_pixels += pixels;
 }
@@ -4320,6 +4414,73 @@ static struct {
     int failed;
 } s_gpu_span;
 
+/* A frame's GPU timeline, from its first GPU work to just before Present, read only once ready. The GPU may wait for the
+ * CPU inside that span, so it is reported as elapsed time, never as GPU work. */
+static struct {
+    ID3D11Query *disjoint[FM_GPU_RING], *begin[FM_GPU_RING], *end[FM_GPU_RING];
+    fm_gpu_ring_t ring;
+    int failed;
+} s_frame_gpu;
+
+static void frame_gpu_release(void) {
+    for (unsigned i = 0; i < FM_GPU_RING; i++) {
+        SAFE_RELEASE(s_frame_gpu.disjoint[i]);
+        SAFE_RELEASE(s_frame_gpu.begin[i]);
+        SAFE_RELEASE(s_frame_gpu.end[i]);
+    }
+    memset(&s_frame_gpu, 0, sizeof s_frame_gpu);
+}
+
+static void frame_gpu_collect(void) {
+    for (int i = 0; i < FM_GPU_RING; i++) {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+        UINT64 a, b;
+        if (!s_frame_gpu.ring.pending[i]) continue;
+        if (ID3D11DeviceContext_GetData(R.ctx, (ID3D11Asynchronous*)s_frame_gpu.disjoint[i], &dj, sizeof dj,
+                                        D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+            ID3D11DeviceContext_GetData(R.ctx, (ID3D11Asynchronous*)s_frame_gpu.begin[i], &a, sizeof a,
+                                        D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+            ID3D11DeviceContext_GetData(R.ctx, (ID3D11Asynchronous*)s_frame_gpu.end[i], &b, sizeof b,
+                                        D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+            continue;
+        fm_gpu_ring_collected(&s_frame_gpu.ring, i);
+        if (!dj.Disjoint && dj.Frequency && b >= a) fm_gpu_elapsed_sample((double)(b - a) * 1000.0 / (double)dj.Frequency);
+    }
+}
+
+static int frame_gpu_queries(int i) {
+    D3D11_QUERY_DESC d = { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }, t = { D3D11_QUERY_TIMESTAMP, 0 };
+    if (s_frame_gpu.disjoint[i]) return 1;
+    if (SUCCEEDED(ID3D11Device_CreateQuery(R.dev, &d, &s_frame_gpu.disjoint[i])) &&
+        SUCCEEDED(ID3D11Device_CreateQuery(R.dev, &t, &s_frame_gpu.begin[i])) &&
+        SUCCEEDED(ID3D11Device_CreateQuery(R.dev, &t, &s_frame_gpu.end[i])))
+        return 1;
+    SAFE_RELEASE(s_frame_gpu.disjoint[i]);
+    SAFE_RELEASE(s_frame_gpu.begin[i]);
+    SAFE_RELEASE(s_frame_gpu.end[i]);
+    s_frame_gpu.failed = 1;
+    host_log("d3d11", "GPU timestamp queries unavailable: GPU elapsed time not measured");
+    return 0;
+}
+
+static void frame_gpu_begin(void) {
+    int i;
+    if (!R.dev || !R.hardware || s_frame_gpu.failed) return;
+    frame_gpu_collect();
+    i = fm_gpu_ring_next(&s_frame_gpu.ring, fm_detail());
+    if (i < 0 || !frame_gpu_queries(i)) return;
+    ID3D11DeviceContext_Begin(R.ctx, (ID3D11Asynchronous*)s_frame_gpu.disjoint[i]);
+    ID3D11DeviceContext_End(R.ctx, (ID3D11Asynchronous*)s_frame_gpu.begin[i]);
+    fm_gpu_ring_opened(&s_frame_gpu.ring, i);
+}
+
+static void frame_gpu_end(void) {
+    int i = fm_gpu_ring_end(&s_frame_gpu.ring);
+    if (i < 0) return;
+    ID3D11DeviceContext_End(R.ctx, (ID3D11Asynchronous*)s_frame_gpu.end[i]);
+    ID3D11DeviceContext_End(R.ctx, (ID3D11Asynchronous*)s_frame_gpu.disjoint[i]);
+}
+
 static void gpu_span_release(void) {
     for (unsigned i = 0; i < GPU_SPAN_RING; i++) {
         SAFE_RELEASE(s_gpu_span.disjoint[i]);
@@ -4446,6 +4607,7 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     pin.out_h = (int)height;
     jpt_present_plan_build(&pin, &plan);
     if (plan.held) return 1;
+    frame_gpu_begin();
     rtv = present_target(window, width, height);
     if (!rtv) return 0;
     update_gamma(gamma);
@@ -4463,6 +4625,7 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     unbind_views();
     ID3D11DeviceContext_OMSetRenderTargets(R.ctx, 0, NULL, NULL);
     R.bound.valid = 0;
+    frame_gpu_end();
     return present_submit(vsync, generation);
 }
 
@@ -4488,6 +4651,7 @@ static void keep_last_frame(d3dr_target_t* t) {
         R.last_h = t->height;
     }
     ID3D11DeviceContext_CopyResource(R.ctx, (ID3D11Resource*)R.last_frame, (ID3D11Resource*)t->single);
+    count_copy(t->width, t->height);
     R.last_legacy_w = t->legacy_w;
     R.last_legacy_h = t->legacy_h;
     R.last_valid = 1;

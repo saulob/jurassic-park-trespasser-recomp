@@ -294,6 +294,7 @@ Add-Exes $s @(
     , @('video_focus_tests', 'video focus and pause policy', 20)
     , @('water_tests', 'host water, occlusion, polygon and bump kernels against the lifted functions, byte for byte', 0, @{ QuickArguments = @('--quick') })
     , @('frontend_tests', 'HD front end, original-art menus, loading screens, save pictures, DDF text, retail level previews', 25000)
+    , @('frame_metrics_tests', 'frame pacing and renderer work: percentiles, 1% and 0.1% lows, CPU, present wait and late GPU samples, windows, gameplay warm-up and stalls, counters, log and overlay text, F6 modes', 40)
 )
 
 $s = 'Gameplay, CE and Patch 1.1'

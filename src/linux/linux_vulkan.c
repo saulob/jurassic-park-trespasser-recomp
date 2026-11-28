@@ -8,6 +8,8 @@
 #include "jpt_present_policy.h"
 #include "linux_d3d.h"
 #include "linux_log.h"
+#include "frame_metrics.h"
+#include "perf_sections.h"
 #include "vk_context.h"
 #include "vk_renderer.h"
 
@@ -224,8 +226,48 @@ static int open_frame(void) {
     return g_vk.scene_begun;
 }
 
+static uint64_t grew(uint64_t now, uint64_t before) { return now > before ? now - before : 0u; }
+static double grew_ms(double now, double before) { return now > before ? now - before : 0.0; }
+
+/* The renderer's cumulative counters since the last presented frame; a new renderer starts from zero. */
+static void feed_frame_metrics(void) {
+    static jpt_vk_renderer_stats_t prev;
+    static const jpt_vk_renderer_t* owner;
+    jpt_vk_renderer_stats_t now;
+    if (owner != g_vk.renderer) {
+        memset(&prev, 0, sizeof prev);
+        owner = g_vk.renderer;
+    }
+    memset(&now, 0, sizeof now);
+    jpt_vk_renderer_get_stats(g_vk.renderer, &now);
+    fm_count(FM_DRAW_CALLS, grew(now.draw_calls_requested, prev.draw_calls_requested));
+    fm_count(FM_BATCHES, grew(now.draw_calls_recorded, prev.draw_calls_recorded));
+    fm_count(FM_UPLOADS, grew(now.texture_updates, prev.texture_updates));
+    fm_count(FM_UPLOAD_BYTES, grew(now.texture_upload_bytes, prev.texture_upload_bytes));
+    fm_count(FM_TEXTURE_MISSES, grew(now.textures_created, prev.textures_created));
+    fm_count(FM_READBACKS, grew(now.scene_readbacks, prev.scene_readbacks) + grew(now.last_frame_readbacks, prev.last_frame_readbacks));
+    fm_count(FM_READBACK_BYTES, grew(now.scene_readback_pixels, prev.scene_readback_pixels) * 2u);
+    fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies));
+    fm_count(FM_PIPELINE_HITS, grew(now.pipeline_cache_hits, prev.pipeline_cache_hits));
+    fm_count(FM_PIPELINE_MISSES, grew(now.pipelines_created, prev.pipelines_created));
+    fm_time(FM_T_SUBMIT, grew_ms(now.cpu_draw_ms, prev.cpu_draw_ms) + grew_ms(now.cpu_submit_ms, prev.cpu_submit_ms));
+    fm_time(FM_T_UPLOAD, grew_ms(now.cpu_upload_ms, prev.cpu_upload_ms));
+    fm_time(FM_T_READBACK, grew_ms(now.cpu_readback_ms, prev.cpu_readback_ms));
+    fm_time(FM_T_SYNC, grew_ms(now.cpu_sync_ms, prev.cpu_sync_ms));
+    if (now.gpu_samples > prev.gpu_samples) {
+        double n = (double)(now.gpu_samples - prev.gpu_samples);
+        fm_gpu_sample(grew_ms(now.gpu_total_ms, prev.gpu_total_ms) / n);
+        fm_gpu_elapsed_sample(grew_ms(now.gpu_elapsed_ms, prev.gpu_elapsed_ms) / n);
+    }
+    prev = now;
+}
+
 static void close_frame(void) {
-    jpt_vk_renderer_end_and_present(g_vk.renderer);
+    int64_t start = perf_section_begin();
+    fm_frame_rendered();
+    jpt_vk_renderer_set_timings(g_vk.renderer, fm_detail());
+    if (jpt_vk_renderer_end_and_present(g_vk.renderer)) fm_note_present((double)(perf_section_begin() - start) / 1e6);
+    feed_frame_metrics();
     g_vk.scene_begun = 0;
 }
 

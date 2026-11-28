@@ -52,7 +52,7 @@ void debug_menu_overlay(struct ID3D11Device* device, struct ID3D11DeviceContext*
                         struct ID3D11RenderTargetView* target, int width, int height) {
     dmp_frame_t f;
     dmp_text_layer_t text;
-    char counter[32];
+    char counter[512];
     RECT view;
     if (!debug_menu_overlay_is_wanted() || !window_host_view_rect(&view)) return;
     memset(&f, 0, sizeof f);
@@ -113,7 +113,7 @@ static int take_software_text_layer(dmp_text_layer_t* out) {
 int debug_menu_overlay_rgba(uint8_t* rgba, int width, int height, overlay_tiles_t* tiles) {
     dmp_frame_t f;
     dmp_text_layer_t text;
-    char counter[32];
+    char counter[512];
     RECT view;
     if (!rgba || width <= 0 || height <= 0 || !debug_menu_overlay_is_wanted() || !window_host_view_rect(&view)) return 0;
     memset(&f, 0, sizeof f);
@@ -132,7 +132,7 @@ int debug_menu_overlay_rgba(uint8_t* rgba, int width, int height, overlay_tiles_
 int debug_menu_overlay_gpu(dmp_gpu_draw_t* out, int width, int height) {
     dmp_frame_t f;
     dmp_text_layer_t text;
-    char counter[32];
+    char counter[512];
     RECT view;
     if (!out || width <= 0 || height <= 0 || !debug_menu_overlay_is_wanted() || !window_host_view_rect(&view)) return 0;
     memset(&f, 0, sizeof f);

@@ -134,6 +134,7 @@ set(HOST_SOURCES
   src/host/milestones.c
   src/host/selfmod.c
   src/host/perf_sections.c
+  src/host/frame_metrics.c
   src/host/guest_overrides.c
   src/host/override_registry.c
   src/host/water_kernels.c
@@ -944,6 +945,10 @@ target_compile_options(input_context_tests PRIVATE /W3)
 target_compile_definitions(input_context_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The port's hotkey table (key_policy): which keys are the port's, repeats, modifiers and the Quick keys (headless, the same
 # source runs on Linux): ninja -C <build dir> hotkey_tests
+add_executable(frame_metrics_tests EXCLUDE_FROM_ALL tests/frame_metrics_tests.c src/host/frame_metrics.c src/host/perf_sections.c)
+target_include_directories(frame_metrics_tests PRIVATE src/host)
+target_compile_options(frame_metrics_tests PRIVATE /W3)
+target_compile_definitions(frame_metrics_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_executable(hotkey_tests EXCLUDE_FROM_ALL tests/hotkey_tests.c src/host/host_policy.c)
 target_include_directories(hotkey_tests PRIVATE src/host)
 target_link_libraries(hotkey_tests PRIVATE jpt_common jpt_profile)
@@ -1014,7 +1019,7 @@ target_compile_definitions(ao_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_
 target_link_libraries(ao_tests PRIVATE assao jpt_common d3d11 dxguid)
 # Ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device, into an offscreen back buffer
 # (headless): ninja -C <build dir> ao_fog_tests && ao_fog_tests.exe
-add_executable(ao_fog_tests EXCLUDE_FROM_ALL tests/ao_fog_tests.c tests/renderer_benchmark_d3d11_stubs.c src/host/ddraw/sky_draw.c
+add_executable(ao_fog_tests EXCLUDE_FROM_ALL tests/ao_fog_tests.c tests/renderer_benchmark_d3d11_stubs.c src/host/ddraw/sky_draw.c src/host/frame_metrics.c
   src/host/ddraw/d3d11_renderer.c src/host/ddraw/d3d11_shaders.c
   src/host/ddraw/assao_host.cpp src/host/ddraw/assao_shader.cpp ${JPT_ASSAO_SHADER_SOURCE} src/host/ao_policy.c src/host/ce_effects.c
   src/host/texture_gpu_policy.c src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c
@@ -1026,7 +1031,7 @@ target_compile_options(ao_fog_tests PRIVATE /W3)
 target_compile_definitions(ao_fog_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_executable(com_tests EXCLUDE_FROM_ALL tests/com_tests.c src/host/ce_effects.c src/host/ddraw/dd_common.c src/host/ddraw/dd_device.c
   src/host/ddraw/dd_surface.c src/host/ddraw/dd_objects.c src/host/ddraw/d3d_objects.c src/host/ddraw/d3d_translate.c
-  src/host/ddraw/page_guard.c src/host/ddraw/page_arena.c src/host/text_layer.c)
+  src/host/ddraw/page_guard.c src/host/ddraw/page_arena.c src/host/text_layer.c src/host/frame_metrics.c src/host/perf_sections.c)
 target_include_directories(com_tests PRIVATE src/host src/host/ddraw src/recomp/gen ${PCRECOMP}/runtime/native32
   ${PCRECOMP}/runtime/recomp32)
 target_compile_options(com_tests PRIVATE /W3)
@@ -1160,7 +1165,7 @@ target_compile_options(video_vulkan_tests PRIVATE /W3)
 target_compile_definitions(video_vulkan_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 
 add_executable(renderer_benchmark_vulkan_tests EXCLUDE_FROM_ALL tests/renderer_benchmark.c tests/renderer_benchmark_vk_stubs.c
-  src/host/ddraw/page_guard.c
+  src/host/ddraw/page_guard.c src/host/frame_metrics.c src/host/perf_sections.c
   src/host/ddraw/vk_win_renderer.c src/host/ddraw/vk_win_account.c src/host/texture_gpu_policy.c
   src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c src/host/ce_effects.c src/host/ao_policy.c src/host/text_layer.c)
 target_include_directories(renderer_benchmark_vulkan_tests PRIVATE src/host src/host/ddraw src/common src/vulkan tests
@@ -1170,7 +1175,7 @@ target_compile_options(renderer_benchmark_vulkan_tests PRIVATE /W3)
 target_compile_definitions(renderer_benchmark_vulkan_tests PRIVATE _CRT_SECURE_NO_WARNINGS BENCH_VULKAN)
 
 add_executable(renderer_benchmark_d3d11_tests EXCLUDE_FROM_ALL tests/renderer_benchmark.c tests/renderer_benchmark_d3d11_stubs.c
-  src/host/ddraw/d3d11_present.c src/host/ddraw/d3d11_renderer.c src/host/ddraw/d3d11_shaders.c
+  src/host/frame_metrics.c src/host/ddraw/d3d11_present.c src/host/ddraw/d3d11_renderer.c src/host/ddraw/d3d11_shaders.c
   src/host/ddraw/assao_host.cpp src/host/ddraw/assao_shader.cpp ${JPT_ASSAO_SHADER_SOURCE} src/host/ao_policy.c src/host/ce_effects.c
   src/host/texture_gpu_policy.c src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c
   src/host/ddraw/page_guard.c src/host/ddraw/page_arena.c src/host/text_layer.c src/host/host_policy.c src/host/ddraw/dd_common.c)
@@ -1182,6 +1187,8 @@ target_compile_definitions(renderer_benchmark_d3d11_tests PRIVATE _CRT_SECURE_NO
 
 add_executable(vulkan_dispatch_tests EXCLUDE_FROM_ALL
   tests/vulkan_dispatch_tests.c
+  src/host/frame_metrics.c
+  src/host/perf_sections.c
   src/host/ddraw/page_guard.c
   src/host/ddraw/renderer_backend.c
   src/host/ddraw/vk_win_renderer.c
@@ -1200,6 +1207,8 @@ target_compile_definitions(vulkan_dispatch_tests PRIVATE _CRT_SECURE_NO_WARNINGS
 
 add_executable(vulkan_runtime_tests EXCLUDE_FROM_ALL
   tests/vulkan_runtime_tests.c
+  src/host/frame_metrics.c
+  src/host/perf_sections.c
   src/host/ddraw/page_guard.c
   src/host/ddraw/vk_win_renderer.c
   src/host/ddraw/vk_win_account.c

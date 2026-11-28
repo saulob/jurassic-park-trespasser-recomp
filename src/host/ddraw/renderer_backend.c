@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "frame_metrics.h"
 #include "vk_context.h"
 
 static jpt_win_renderer_state_t g_be;
@@ -270,9 +271,11 @@ void d3dr_end_scene(d3d_device_t* dev) {
     if (current_ops()->end_scene) current_ops()->end_scene(dev);
 }
 void d3dr_state_will_change(d3d_device_t* dev, int change, DWORD state, DWORD value) {
+    fm_count(FM_STATE_CHANGES, 1);
     if (current_ops()->state_will_change) current_ops()->state_will_change(dev, change, state, value);
 }
 void d3dr_state_kept_batch(d3d_device_t* dev) {
+    fm_count(FM_STATE_CHANGES, 1);
     if (current_ops()->state_kept_batch) current_ops()->state_kept_batch(dev);
 }
 static void (*s_instead)(d3d_device_t*, const void*, DWORD);
@@ -287,6 +290,7 @@ HRESULT d3dr_draw(d3d_device_t* dev, int type, DWORD fvf, const void* vertices, 
         instead(dev, vertices, count);
         return DD_OK;
     }
+    fm_count(FM_DRAW_CALLS, 1);
     return current_ops()->draw ? current_ops()->draw(dev, type, fvf, vertices, count, indices, index_count)
                                : DDERR_UNSUPPORTED;
 }
@@ -347,17 +351,23 @@ void d3dr_text_box(HDC dc, const RECT* box) {
 }
 
 void d3dr_cpu_polygon(void* surface_iface, const long box[4], uint32_t origin_bytes, int reads) {
+    fm_count(FM_CPU_POLYGONS, 1);
     if (current_ops()->cpu_polygon) current_ops()->cpu_polygon(surface_iface, box, origin_bytes, reads);
 }
 void d3dr_cpu_polygon_done(void) {
     if (current_ops()->cpu_polygon_done) current_ops()->cpu_polygon_done();
 }
 gpu_polygon_status_t d3dr_texture_polygon_prepare(void* surface_iface, const gpu_texture_polygon_t* p) {
-    return current_ops()->texture_polygon_prepare ? current_ops()->texture_polygon_prepare(surface_iface, p)
-                                                  : GPU_POLYGON_NO_TARGET;
+    gpu_polygon_status_t status = current_ops()->texture_polygon_prepare
+                                      ? current_ops()->texture_polygon_prepare(surface_iface, p)
+                                      : GPU_POLYGON_NO_TARGET;
+    if (status != GPU_POLYGON_READY) fm_count(FM_CPU_FALLBACKS, 1);
+    return status;
 }
 int d3dr_texture_polygon(void* surface_iface, const gpu_texture_polygon_t* p) {
-    return current_ops()->texture_polygon ? current_ops()->texture_polygon(surface_iface, p) : 0;
+    int drawn = current_ops()->texture_polygon ? current_ops()->texture_polygon(surface_iface, p) : 0;
+    fm_count(drawn ? FM_GPU_POLYGONS : FM_CPU_FALLBACKS, 1);
+    return drawn;
 }
 void d3dr_texture_polygon_reset(void) {
     if (current_ops()->texture_polygon_reset) current_ops()->texture_polygon_reset();

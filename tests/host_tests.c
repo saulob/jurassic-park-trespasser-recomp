@@ -1072,6 +1072,14 @@ static void test_states(void) {
     CHECK(d3dt_depth_bias(1, 7) == 84 && d3dt_depth_bias(1, 5) == 84 && d3dt_depth_bias(1, 4) == -84);
     CHECK(d3dt_depth_bias(16, 7) == 16 * 84 && d3dt_depth_bias(3, 8) == -3 * 84);
     CHECK(d3dt_depth_bias(1, 7) * (1.0 / 16777216.0) > 4.9e-6 && d3dt_depth_bias(1, 7) * (1.0 / 16777216.0) < 5.1e-6);
+    /* The rasterizer state cache keys a bias by its step and its direction only (GREATER or GREATEREQUAL): every other
+     * ZFUNC with the same step must give the same bias. */
+    for (uint32_t z = 0; z <= 20; z++)
+        for (uint32_t f = 1; f <= 8; f++) {
+            const int greater = f == 5 || f == 7;
+            CHECK(d3dt_depth_bias(z, f) == d3dt_depth_bias(z, greater ? 5u : 4u));
+            CHECK((d3dt_depth_bias(z, f) > 0) == (z && greater) && (d3dt_depth_bias(z, f) == 0) == (z == 0));
+        }
 }
 
 static void test_texture_blend(void) {

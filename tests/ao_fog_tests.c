@@ -16,6 +16,7 @@
 #include "ddraw/d3d_translate.h"
 #include "ddraw/renderer_backend.h"
 #include "ddraw/sky_draw.h"
+#include "frame_metrics.h"
 #include "guest_ui_model.h"
 #include "jpt_config.h"
 #include "jpt_lit.h"
@@ -786,6 +787,46 @@ static void test_sky_layers(void) {
     g_sky_gpu = NULL;
 }
 
+static unsigned long long elapsed_samples(void) {
+    fm_summary_t s;
+    fm_summary(FM_SCOPE_SESSION, &s);
+    return s.gpu_elapsed_samples;
+}
+
+/* frames until a timestamp result has been collected; Flush stands in for the Present the stubs do not make */
+static unsigned long long timed_frames(int frames) {
+    for (int i = 0; i < frames; i++) {
+        frame(scene_room, 255);
+        ID3D11DeviceContext_Flush(P.ctx);
+        Sleep(2);
+    }
+    return elapsed_samples();
+}
+
+/* GPU elapsed time is collected only while the overlay or --perf-log wants it, from results that are already there. */
+static void test_gpu_timing(void) {
+    unsigned long long settled;
+    ops->configure_ao(JPT_AO_OFF);
+    fm_reset();
+    fm_set_detail(0);
+    CHECK(timed_frames(8) == 0, "detail off: no timestamp queries, no GPU samples");
+    fm_set_detail(1);
+    CHECK(timed_frames(40) > 0, "detail on: GPU elapsed samples arrive (%llu)", elapsed_samples());
+    CHECK(fm_detail() && elapsed_samples() <= 40, "at most one sample per frame");
+    fm_set_detail(0);
+    settled = timed_frames(8);
+    CHECK(timed_frames(8) == settled, "detail off again: the frames in flight are collected, then nothing more");
+    fm_set_detail(1);
+    timed_frames(2);
+    ops->device_lost();
+    release_device();
+    CHECK(make_device(), "a device after a loss with a timed frame open");
+    settled = elapsed_samples();
+    CHECK(timed_frames(40) > settled, "timestamps resume on the new device (%llu)", elapsed_samples());
+    fm_set_detail(0);
+    ops->configure_ao(JPT_AO_MEDIUM);
+}
+
 int main(void) {
     g_stub_frames_allowed = 1;
     g_stub_ui = GUEST_UI_GAMEPLAY;
@@ -814,6 +855,7 @@ int main(void) {
     test_resize_and_device();
     test_override();
     test_sky_layers();
+    test_gpu_timing();
     CHECK(P.submits > 0, "frames were presented");
     close_game();
     ops->device_lost();
