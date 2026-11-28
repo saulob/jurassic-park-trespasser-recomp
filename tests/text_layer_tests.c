@@ -279,8 +279,8 @@ static void test_shared_order(const char* root) {
     CHECK(hud && text && counter && window && hud < counter && text < counter && counter < window,
           "minimap, then the game's text, then the counter, then the windows");
     CHECK(!strstr(panel, "GetForegroundDrawList"), "nothing is drawn over the windows");
-    CHECK(strstr(present, "debug_menu_overlay(s_p.device, s_p.context, view,") && strstr(present, "debug_menu_overlay(s_p.device, s_p.context, s_p.back_rtv,"),
-          "the software and the hardware present both draw the same overlay");
+    CHECK(strstr(present, "debug_menu_overlay(s_p.device, s_p.context, s_p.back_rtv,") && strstr(present, "debug_menu_overlay(s_p.device, ctx, s_p.back_rtv,"),
+          "the software and the hardware present both draw the same overlay (the hardware one where the frame is recorded)");
     CHECK(strstr(menu, "present_take_text_layer(&text.texture") && strstr(present, "int present_take_text_layer("),
           "one place hands the layer to the overlay");
     CHECK(strstr(renderer, "tl_scan(") && strstr(renderer, "tl_claim(") && strstr(renderer, "tl_settle(") && strstr(renderer, "tl_frame_end()") &&

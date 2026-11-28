@@ -8,6 +8,7 @@
 
 #include "jpt_compat.h"
 #include "jpt_display.h"
+#include "jpt_frame_pacer.h"
 #include "jpt_fs.h"
 
 #define MAX_LINE 1024
@@ -65,6 +66,10 @@ const jpt_setting_t jpt_settings[JPT_SETTING_COUNT] = {
     { JPT_KEY_TEXTURE_FILTER, "anisotropic16" },
     { JPT_KEY_MSAA, "4" },
     { JPT_KEY_VSYNC, "1" },
+    { JPT_KEY_THREADED_RENDERING, "0" },
+    { JPT_KEY_FRAME_QUEUE, "1" },
+    { JPT_KEY_LOW_LATENCY, "0" },
+    { JPT_KEY_FPS_LIMIT, "unlimited" },
     { JPT_KEY_AMBIENT_OCCLUSION, "medium" },
     { JPT_KEY_SHOW_FPS, "1" },
     { JPT_KEY_SHOW_FRAME_COUNTER, "0" },
@@ -182,6 +187,15 @@ static int apply(jpt_config_t* c, const char* key, const char* value) {
         }
     if (!strcmp(key, JPT_KEY_SHOW_LAUNCHER)) return jpt_parse_bool(value, &c->show_launcher);
     if (!strcmp(key, JPT_KEY_VSYNC)) return jpt_parse_bool(value, &c->vsync);
+    if (!strcmp(key, JPT_KEY_THREADED_RENDERING)) return jpt_parse_bool(value, &c->threaded_rendering);
+    if (!strcmp(key, JPT_KEY_LOW_LATENCY)) return jpt_parse_bool(value, &c->low_latency);
+    if (!strcmp(key, JPT_KEY_FPS_LIMIT))
+        return (n = parse_choice(value, jpt_fps_limit_keys, JPT_FPS_LIMIT_COUNT)) >= 0 ? (c->fps_limit = n, 1) : 0;
+    if (!strcmp(key, JPT_KEY_FRAME_QUEUE)) {
+        if (strcmp(value, "1") && strcmp(value, "2")) return 0;
+        c->frame_queue = (unsigned)(value[0] - '0');
+        return 1;
+    }
     if (!strcmp(key, JPT_KEY_SHOW_FPS)) return jpt_parse_bool(value, &c->show_fps);
     if (!strcmp(key, JPT_KEY_SHOW_FRAME_COUNTER)) return jpt_parse_bool(value, &c->show_frame_counter);
     if (!strcmp(key, JPT_KEY_SKIP_INTRO)) return jpt_parse_bool(value, &c->skip_intro);

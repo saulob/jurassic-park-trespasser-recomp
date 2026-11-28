@@ -22,6 +22,8 @@
 #include "jpt_custom_level.h"
 #include "debug_menu.h"
 #include "frame_metrics.h"
+#include "frame_pacing.h"
+#include "jpt_frame_pacer.h"
 #include "jpt_display.h"
 #include "vk_context.h"
 #include "vk_shaders.h"
@@ -187,6 +189,8 @@ static void usage(void) {
            "                  [--msaa 0|2|4|8] [--vsync on|off] [--display-mode windowed|borderless] [--monitor N]\n"
            "                  [--window-size auto|WxH] [--presentation letterbox|stretch] [--show-fps on|off]\n"
            "                  [--skip-intro on|off] [--ambient-occlusion off|low|medium|high|ultra]\n"
+           "                  [--threaded-rendering on|off] [--frame-queue 1|2] [--low-latency on|off]\n"
+           "                  [--fps-limit unlimited|30|60|90|120|144|165|240|monitor]\n"
            "                  [--original-engine-limits] [--debug-d3d-output MODE] [--ddraw-cert-dialog]\n"
            "                  [--legacy-safemode-dialog] [--software-water] [--lifted-water] [--perf-log]\n"
            "                  [--analyze-custom-level PACKAGE [--json]]\n"
@@ -246,6 +250,10 @@ static int parse_options(int argc, char** argv, options_t* o) {
         { "--show-fps", JPT_KEY_SHOW_FPS },         { "--skip-intro", JPT_KEY_SKIP_INTRO },
         { "--video-subtitles", JPT_KEY_VIDEO_SUBTITLES },
         { "--ambient-occlusion", JPT_KEY_AMBIENT_OCCLUSION },
+        { "--threaded-rendering", JPT_KEY_THREADED_RENDERING },
+        { "--frame-queue", JPT_KEY_FRAME_QUEUE },
+        { "--low-latency", JPT_KEY_LOW_LATENCY },
+        { "--fps-limit", JPT_KEY_FPS_LIMIT },
     };
     o->game_dir = getenv("TRESPASSER_GAME_DIR");
     if (!o->game_dir) o->game_dir = default_game_dir();
@@ -467,6 +475,9 @@ static void log_settings(const jpt_config_t* c, jpt_size_t box, int monitor_w, i
              jpt_renderer_key((jpt_renderer_t)c->renderer), jpt_filter_keys[c->texture_filter],
              c->renderer == JPT_RENDERER_SOFTWARE ? " (not used: the software renderer samples textures itself)" : "",
              c->msaa, c->vsync ? "on" : "off", jpt_ao_names[c->ambient_occlusion]);
+    host_log("settings", "threaded rendering %s, frame queue %u, low latency mode %s, frame rate limit %s",
+             c->threaded_rendering ? "on" : "off", c->frame_queue, c->low_latency ? "on" : "off",
+             jpt_fps_limit_keys[c->fps_limit]);
     if (box.width > 0) {
         const char* hw_name = (c->renderer == JPT_RENDERER_VULKAN)  ? "Vulkan"
                               : (c->renderer == JPT_RENDERER_D3D11) ? "D3D11"
@@ -702,6 +713,8 @@ static int host_main(int argc, char** argv) {
     window_host_configure(cfg.borderless, cfg.monitor, cfg.window_w, cfg.window_h, cfg.stretch, cfg.show_fps,
                           cfg.show_resolution_title,
                           settings_file);
+    frame_pacing_configure(cfg.fps_limit, cfg.vsync);
+    frame_pacing_set_refresh_source(window_host_refresh_hz);
     present_set_vsync(cfg.vsync);
     present_set_graphics_card(cfg.graphics_card);
     native32_init();
@@ -775,6 +788,9 @@ static int host_main(int argc, char** argv) {
         rcfg.ao_level = cfg.ambient_occlusion;
         rcfg.water_refraction = cfg.water_refraction;
         rcfg.enhanced_sky = cfg.enhanced_sky;
+        rcfg.threaded = cfg.threaded_rendering;
+        rcfg.frame_queue = jpt_frame_queue_depth(cfg.threaded_rendering, cfg.frame_queue, cfg.low_latency);
+        rcfg.low_latency = cfg.low_latency;
         renderer_backend_configure(&rcfg);
     }
     if (opt.debug_d3d_output && !d3dr_set_debug_output(opt.debug_d3d_output)) return HOST_EXIT_SETUP;

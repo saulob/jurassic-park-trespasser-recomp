@@ -12,6 +12,7 @@
 
 #include <d3d11.h>
 
+#include "ddraw/d3d11_render_thread.h"
 #include "ddraw/d3d_legacy.h"
 #include "ddraw/d3d_translate.h"
 #include "ddraw/renderer_backend.h"
@@ -116,6 +117,7 @@ int present_submit(int vsync, unsigned generation) {
     (void)vsync;
     (void)generation;
     P.submits++;
+    d3d11rt_present(NULL, 0, 0);
     return 1;
 }
 
@@ -125,6 +127,7 @@ int present_take_text_layer(void** texture, int* lw, int* lh, int* l, int* t, in
 }
 
 void d3d11_present_set_vsync(int on) { (void)on; }
+void d3d11_present_set_low_latency(int on) { (void)on; }
 void d3d11_present_set_graphics_card(const char* name) { (void)name; }
 int d3d11_present_adapter(dd_adapter_t* out) { (void)out; return 0; }
 void d3d11_present_frame(HWND window, const BYTE* bits, LONG pitch, const RECT* source, const DDPIXELFORMAT* format,
@@ -280,6 +283,7 @@ static int read_back(int slot) {
     D3D11_TEXTURE2D_DESC d;
     D3D11_MAPPED_SUBRESOURCE m;
     if (!P.back) return 0;
+    d3d11rt_acquire(JPT_RQ_BARRIER_READBACK);
     ID3D11Texture2D_GetDesc(P.back, &d);
     if (g_picture_pixels != (size_t)d.Width * d.Height) {
         g_picture_pixels = (size_t)d.Width * d.Height;
@@ -797,6 +801,7 @@ static unsigned long long elapsed_samples(void) {
 static unsigned long long timed_frames(int frames) {
     for (int i = 0; i < frames; i++) {
         frame(scene_room, 255);
+        d3d11rt_acquire(JPT_RQ_BARRIER_QUERY);
         ID3D11DeviceContext_Flush(P.ctx);
         Sleep(2);
     }
@@ -827,6 +832,135 @@ static void test_gpu_timing(void) {
     ops->configure_ao(JPT_AO_MEDIUM);
 }
 
+/* ---- threaded rendering: the same pictures through a deferred context and the render thread ---- */
+
+static void use_threading(int on, unsigned frames) {
+    jpt_win_renderer_cfg_t cfg;
+    close_game();
+    memset(&cfg, 0, sizeof cfg);
+    cfg.requested = JPT_RENDERER_D3D11;
+    cfg.filter = D3DR_FILTER_POINT;
+    cfg.box_w = W;
+    cfg.box_h = H;
+    cfg.msaa = 1;
+    cfg.threaded = on;
+    cfg.frame_queue = frames;
+    ops->configure(&cfg);
+    ops->device_lost();
+    release_device();
+    CHECK(make_device() && open_game(), "a device with threaded rendering %s", on ? "on" : "off");
+}
+
+static dd_surface_t s_paint;
+static uint16_t s_paint_texels[16 * 16];
+
+static void paint(uint16_t colour) {
+    ops->surface_cpu_access(&s_paint, 1, CPU_ACCESS_LOCK);
+    for (int i = 0; i < 16 * 16; i++) s_paint_texels[i] = colour;
+    ops->surface_cpu_written(&s_paint, NULL);
+}
+
+/* A texture rewritten between two draws of one frame: the first draw keeps the texels it was recorded with. */
+static void scene_repainted(unsigned unused) {
+    (void)unused;
+    set(D3DRENDERSTATE_FOGENABLE, 0);
+    G.dev.texture = &s_paint;
+    paint(0xF800);
+    quad(0, 0, W / 2, H, WALL_Z, WALL_Z, 0xFFFFFFFFu, 255, 255);
+    paint(0x001F);
+    quad(W / 2, 0, W, H, WALL_Z, WALL_Z, 0xFFFFFFFFu, 255, 255);
+}
+
+static uint16_t s_read[W * H];
+
+/* The game reads its target in the middle of a frame (GetDC), then draws on over it. */
+static void scene_read_midway(unsigned visible) {
+    room(DARK, visible);
+    ops->surface_cpu_access(&G.target, 0, CPU_ACCESS_GETDC);
+    memcpy(s_read, G.target.bits, sizeof s_read);
+    set(D3DRENDERSTATE_ALPHABLENDENABLE, 1);
+    quad(40, 60, 280, WALL_BOTTOM, 5.8f, 5.8f, 0x80406080u, visible, visible);
+}
+
+#define THREAD_SCENES 6
+static const struct {
+    scene_fn scene;
+    unsigned parameter;
+    int level;
+} k_thread_scenes[THREAD_SCENES] = {
+    { scene_room, 255, JPT_AO_OFF },          { scene_halves, 0, JPT_AO_MEDIUM },
+    { scene_leaves, 255 | LEAVES_BLEND | LEAVES_OVER_ROOM, JPT_AO_HIGH },
+    { scene_pane, 180, JPT_AO_OFF },          { scene_repainted, 0, JPT_AO_OFF },
+    { scene_read_midway, 200, JPT_AO_OFF },
+};
+
+static uint32_t pixel_at(int x, int y) { return g_picture[0][(size_t)y * P.w + (size_t)x] & 0xFFFFFFu; }
+
+static void test_threaded_rendering(void) {
+    static uint32_t expected[THREAD_SCENES][W * H];
+    static uint16_t expected_read[W * H];
+    jpt_rq_stats_t stats;
+    unsigned long long before;
+    s_paint = G.leaf;
+    s_paint.gpu_texture = NULL;
+    s_paint.override_id = 0;
+    s_paint.format.dwFlags = DDPF_RGB;
+    s_paint.format.dwRBitMask = 0xF800;
+    s_paint.format.dwGBitMask = 0x07E0;
+    s_paint.format.dwBBitMask = 0x001F;
+    s_paint.format.dwRGBAlphaBitMask = 0;
+    s_paint.bits = (BYTE*)s_paint_texels;
+
+    use_threading(0, 1);
+    CHECK(!d3d11rt_active(), "off: every command goes to the immediate context");
+    for (int i = 0; i < THREAD_SCENES; i++) {
+        CHECK(render(0, k_thread_scenes[i].level, k_thread_scenes[i].scene, k_thread_scenes[i].parameter) &&
+                  g_picture_pixels == (size_t)W * H,
+              "scene %d on the guest thread", i);
+        memcpy(expected[i], g_picture[0], sizeof expected[i]);
+        if (k_thread_scenes[i].scene == scene_repainted)
+            CHECK((pixel_at(W / 4, H / 2) & 0xFF0000u) > 0xC00000u && (pixel_at(W * 3 / 4, H / 2) & 0x0000FFu) > 0xC0u,
+                  "rewritten texture: red before, blue after (%06X, %06X)", pixel_at(W / 4, H / 2), pixel_at(W * 3 / 4, H / 2));
+    }
+    memcpy(expected_read, s_read, sizeof expected_read);
+
+    for (unsigned frames = 1; frames <= 2; frames++) {
+        use_threading(1, frames);
+        CHECK(d3d11rt_active() && d3d11rt_threaded(), "queue %u: commands recorded for a running render thread", frames);
+        for (int i = 0; i < THREAD_SCENES; i++) {
+            memset(s_read, 0, sizeof s_read);
+            CHECK(render(0, k_thread_scenes[i].level, k_thread_scenes[i].scene, k_thread_scenes[i].parameter), "scene %d", i);
+            CHECK(g_picture_pixels == (size_t)W * H && !memcmp(g_picture[0], expected[i], sizeof expected[i]),
+                  "queue %u, scene %d: the picture the guest thread drew, pixel for pixel", frames, i);
+        }
+        CHECK(!memcmp(s_read, expected_read, sizeof s_read), "queue %u: a read in the middle of a frame sees every draw before it", frames);
+        d3d11rt_get_stats(&stats);
+        CHECK(stats.frames_async >= 2u * THREAD_SCENES && stats.frames_sync == 0,
+              "queue %u: the frames ran on the render thread (%llu)", frames, stats.frames_async);
+        CHECK(stats.barriers[JPT_RQ_BARRIER_READBACK] > 0, "queue %u: reads waited for the render thread", frames);
+        CHECK(stats.frames_high_water >= 1 && stats.frames_high_water <= frames,
+              "queue %u: never more frames queued than asked (%u)", frames, stats.frames_high_water);
+    }
+
+    fm_reset();
+    fm_set_detail(1);
+    before = elapsed_samples();
+    CHECK(timed_frames(40) > before, "GPU elapsed samples arrive from the render thread (%llu)", elapsed_samples());
+    fm_set_detail(0);
+
+    ops->device_lost();
+    CHECK(!d3d11rt_active(), "a device loss stops the render thread");
+    release_device();
+    CHECK(make_device(), "a new device");
+    CHECK(render(0, k_thread_scenes[0].level, k_thread_scenes[0].scene, k_thread_scenes[0].parameter) && d3d11rt_threaded() &&
+              !memcmp(g_picture[0], expected[0], sizeof expected[0]),
+          "the render thread starts again on the new device and draws the same picture");
+
+    G.dev.texture = NULL;
+    ops->surface_freed(&s_paint);
+    use_threading(0, 1);
+}
+
 int main(void) {
     g_stub_frames_allowed = 1;
     g_stub_ui = GUEST_UI_GAMEPLAY;
@@ -855,6 +989,7 @@ int main(void) {
     test_resize_and_device();
     test_override();
     test_sky_layers();
+    test_threaded_rendering();
     test_gpu_timing();
     CHECK(P.submits > 0, "frames were presented");
     close_game();

@@ -42,6 +42,7 @@
     "texhw_tests",
     "sky_tests",
     "frame_metrics_tests",
+    "render_queue_tests",
     "launcher_startup_tests"
   ],
   "linux_specific": [

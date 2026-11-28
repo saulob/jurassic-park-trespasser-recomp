@@ -87,6 +87,8 @@ inline constexpr char kDirect3DOnlyHelp[] = "Available with the Direct3D 11 rend
 inline constexpr char kDirect3DOnlyHelp[] = "Available with the Vulkan renderer.";
 #endif
 bool Direct3DEffectsAvailable(const std::string& renderer);
+// Frame queue: only a hardware renderer with Threaded rendering has one, and Low latency mode keeps it at 1.
+bool FrameQueueAvailable(const std::string& renderer, bool threaded, bool low_latency);
 
 // "Display 2 (primary)   2560 × 1440   Name". Monitor settings are 1-based.
 std::string MonitorLabel(int monitor, const std::vector<jpt_monitor_t>& monitors);

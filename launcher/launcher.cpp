@@ -121,6 +121,19 @@ constexpr char kAmbientOcclusionHelp[] =
     "Higher levels look smoother and cost more. Vulkan only.";
 #endif
 constexpr char kVSyncHelp[] = "On prevents tearing. Off allows it, for the lowest latency and G-Sync/FreeSync.";
+constexpr char kThreadedRenderingHelp[] =
+    "Experimental. A render thread sends the frames to the graphics card while the game prepares the next one. Off "
+    "renders on the game's own thread, as before.";
+constexpr char kThreadedRenderingSoftwareHelp[] = "The Software renderer draws on the game's own thread.";
+constexpr char kFrameQueueHelp[] =
+    "How many frames the game may prepare ahead of the render thread. 2 can smooth uneven frames at the cost of one more "
+    "frame of delay. Vulkan keeps 1. Needs Threaded rendering; Low latency mode keeps 1.";
+constexpr char kLowLatencyHelp[] =
+    "Keeps one frame waiting for the display and starts the next frame only when there is room for it, so the game "
+    "reads the controls later and shows them sooner. May lower the frame rate.";
+constexpr char kFrameRateLimitHelp[] =
+    "The most frames per second the game draws. Match monitor follows the refresh rate of the monitor showing the game. "
+    "With VSync on, a limit at or above the refresh rate changes nothing. The game's speed does not depend on it.";
 constexpr char kShowFpsTitleHelp[] = "Shows the frame rate in the window title.";
 constexpr char kShowFrameCounterHelp[] =
     "Shows the frame rate in the top right corner of the game. F6 shows or hides it while playing.";
@@ -1196,6 +1209,28 @@ private:
             ImGui::EndDisabled();
         }
         ui.Toggle("VSync", kVSyncHelp, JPT_KEY_VSYNC, true, "Off", "On");
+        {
+            const bool hardware = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
+            ImGui::BeginDisabled(!hardware);
+            ui.Toggle("Threaded rendering", hardware ? kThreadedRenderingHelp : kThreadedRenderingSoftwareHelp,
+                      JPT_KEY_THREADED_RENDERING, false, "Off", "On");
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(!FrameQueueAvailable(settings_.Get(JPT_KEY_RENDERER), settings_.GetBool(JPT_KEY_THREADED_RENDERING, false),
+                                                      settings_.GetBool(JPT_KEY_LOW_LATENCY, false)));
+            ui.Combo("Frame queue", kFrameQueueHelp, JPT_KEY_FRAME_QUEUE, "1", {{"1", "1 frame"}, {"2", "2 frames"}});
+            ImGui::EndDisabled();
+        }
+        ui.Toggle("Low latency mode", kLowLatencyHelp, JPT_KEY_LOW_LATENCY, false, "Off", "On");
+        ui.Combo("Frame rate limit", kFrameRateLimitHelp, JPT_KEY_FPS_LIMIT, "unlimited",
+                 {{"unlimited", "Unlimited"},
+                  {"30", "30"},
+                  {"60", "60"},
+                  {"90", "90"},
+                  {"120", "120"},
+                  {"144", "144"},
+                  {"165", "165"},
+                  {"240", "240"},
+                  {"monitor", "Match monitor"}});
         ui.EndRows();
     }
 

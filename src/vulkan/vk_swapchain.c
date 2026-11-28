@@ -1,5 +1,7 @@
 #include "vk_swapchain.h"
 
+#include "jpt_render_queue.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -471,6 +473,114 @@ jpt_vk_sc_action_t jpt_vk_swapchain_end_frame(jpt_vk_swapchain_t* sc) {
 
     sc->frame_index = (sc->frame_index + 1u) % JPT_VK_FRAMES_IN_FLIGHT;
     return JPT_VK_SC_ACTION_OK;
+}
+
+jpt_vk_sc_action_t jpt_vk_swapchain_begin_frame_deferred(jpt_vk_swapchain_t* sc, VkCommandBuffer* out_cmd) {
+    jpt_vk_context_t* ctx = sc->ctx;
+    const jpt_vk_loader_t* vk = &ctx->vk;
+    jpt_vk_frame_sync_t* f = &sc->frames[sc->frame_index];
+    VkCommandBufferBeginInfo bi;
+    VkResult vr;
+
+    if (sc->health.device_lost) return JPT_VK_SC_ACTION_DEVICE_LOST;
+    if (sc->extent.width == 0 || sc->extent.height == 0 || sc->image_count == 0) return JPT_VK_SC_ACTION_WAIT_EXTENT;
+    vr = vk->vkWaitForFences(ctx->device, 1, &f->in_flight, VK_TRUE, UINT64_MAX);
+    if (vr == VK_ERROR_DEVICE_LOST) return jpt_vk_sc_on_result(&sc->health, vr);
+    vk->vkResetFences(ctx->device, 1, &f->in_flight);
+    vk->vkResetCommandPool(ctx->device, f->cmd_pool, 0);
+    memset(&bi, 0, sizeof bi);
+    bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if (vk->vkBeginCommandBuffer(f->cmd, &bi) != VK_SUCCESS) return JPT_VK_SC_ACTION_DEVICE_LOST;
+    sc->frame_begun = 1;
+    sc->image_acquired = 0;
+    sc->acquired_image = 0;
+    if (out_cmd) *out_cmd = f->cmd;
+    return JPT_VK_SC_ACTION_OK;
+}
+
+jpt_vk_sc_action_t jpt_vk_swapchain_acquire(jpt_vk_swapchain_t* sc, VkFramebuffer* out_fb, VkExtent2D* out_extent) {
+    jpt_vk_context_t* ctx = sc->ctx;
+    jpt_vk_frame_sync_t* f = &sc->frames[sc->frame_index];
+    VkResult vr;
+    if (!sc->frame_begun) return JPT_VK_SC_ACTION_WAIT_EXTENT;
+    if (!ctx->headless) {
+        vr = ctx->vk.vkAcquireNextImageKHR(ctx->device, sc->swapchain, UINT64_MAX, f->image_available, VK_NULL_HANDLE,
+                                           &sc->acquired_image);
+        if (vr != VK_SUCCESS && vr != VK_SUBOPTIMAL_KHR) return jpt_vk_sc_on_result(&sc->health, vr);
+        if (vr == VK_SUBOPTIMAL_KHR && jpt_vk_sc_on_result(&sc->health, vr) != JPT_VK_SC_ACTION_OK) sc->health.dirty = 1;
+    }
+    sc->image_acquired = 1;
+    if (out_fb) *out_fb = sc->framebuffers[sc->acquired_image];
+    if (out_extent) *out_extent = sc->extent;
+    return JPT_VK_SC_ACTION_OK;
+}
+
+jpt_vk_sc_action_t jpt_vk_swapchain_end_frame_submission(jpt_vk_swapchain_t* sc, jpt_vk_submission_t* out) {
+    jpt_vk_context_t* ctx = sc->ctx;
+    jpt_vk_frame_sync_t* f = &sc->frames[sc->frame_index];
+    VkResult vr;
+    memset(out, 0, sizeof *out);
+    if (!sc->frame_begun) return JPT_VK_SC_ACTION_OK;
+    sc->frame_begun = 0;
+    vr = ctx->vk.vkEndCommandBuffer(f->cmd);
+    if (vr != VK_SUCCESS) return jpt_vk_sc_on_result(&sc->health, vr);
+    out->graphics_queue = ctx->graphics_queue;
+    out->present_queue = ctx->present_queue;
+    out->cmd = f->cmd;
+    out->fence = f->in_flight;
+    if (!ctx->headless && sc->image_acquired) {
+        out->wait = f->image_available;
+        out->signal = sc->render_finished[sc->acquired_image];
+        out->swapchain = sc->swapchain;
+        out->image = sc->acquired_image;
+        out->present = 1;
+    }
+    sc->image_acquired = 0;
+    sc->frame_index = (sc->frame_index + 1u) % JPT_VK_FRAMES_IN_FLIGHT;
+    return JPT_VK_SC_ACTION_OK;
+}
+
+void jpt_vk_swapchain_execute(const jpt_vk_loader_t* vk, jpt_vk_submission_t* s) {
+    VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkSubmitInfo si;
+    memset(&si, 0, sizeof si);
+    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &s->cmd;
+    if (s->present) {
+        si.waitSemaphoreCount = 1;
+        si.pWaitSemaphores = &s->wait;
+        si.pWaitDstStageMask = &wait_stage;
+        si.signalSemaphoreCount = 1;
+        si.pSignalSemaphores = &s->signal;
+    }
+    s->submit_result = vk->vkQueueSubmit(s->graphics_queue, 1, &si, s->fence);
+    s->present_result = VK_SUCCESS;
+    if (s->present && s->submit_result == VK_SUCCESS) {
+        VkPresentInfoKHR pi;
+        memset(&pi, 0, sizeof pi);
+        pi.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+        pi.waitSemaphoreCount = 1;
+        pi.pWaitSemaphores = &s->signal;
+        pi.swapchainCount = 1;
+        pi.pSwapchains = &s->swapchain;
+        pi.pImageIndices = &s->image;
+        {
+            int64_t start = jpt_rq_now_ns();
+            s->present_result = vk->vkQueuePresentKHR(s->present_queue, &pi);
+            s->present_ms = (double)(jpt_rq_now_ns() - start) / 1e6;
+        }
+    }
+}
+
+jpt_vk_sc_action_t jpt_vk_swapchain_submission_done(jpt_vk_swapchain_t* sc, const jpt_vk_submission_t* s) {
+    jpt_vk_sc_action_t act;
+    if (s->submit_result != VK_SUCCESS) return jpt_vk_sc_on_result(&sc->health, s->submit_result);
+    if (!s->present) return JPT_VK_SC_ACTION_OK;
+    act = jpt_vk_sc_on_result(&sc->health, s->present_result);
+    if (act == JPT_VK_SC_ACTION_OK && sc->health.dirty) return JPT_VK_SC_ACTION_RECREATE;
+    return act;
 }
 
 int jpt_vk_swapchain_flush_frame(jpt_vk_swapchain_t* sc) {

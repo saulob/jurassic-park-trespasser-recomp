@@ -9,6 +9,7 @@
 #include <SDL3/SDL_timer.h>
 
 #include "jpt_config.h"
+#include "jpt_render_queue.h"
 
 #define JPT_VK_MAX_POOLS 128
 #define JPT_VK_WORLD_SAMPLERS (JPT_VK_SAMPLER_CLASSES * 4)
@@ -349,6 +350,13 @@ struct jpt_vk_renderer_s {
     uint32_t retired_cap;
     uint64_t frame_seq;
 
+    /* Threaded rendering: a render thread owns vkQueueSubmit and vkQueuePresentKHR; the serials say which frame slot and
+     * which Present it has executed. */
+    jpt_render_queue_t* rq;
+    uint64_t slot_serial[JPT_VK_FRAMES_IN_FLIGHT], present_serial, last_frame_serial;
+    jpt_vk_presented_fn presented;
+    void* presented_user;
+
     /* CPU-drawn picture composited into the scene, and mid-frame readback */
     VkImage overlay_img;
     jpt_vk_allocation_t overlay_alloc;
@@ -464,6 +472,17 @@ static double now_ms(void) {
     static uint64_t freq;
     if (!freq) freq = SDL_GetPerformanceFrequency();
     return (double)SDL_GetPerformanceCounter() * 1000.0 / (double)freq;
+}
+
+/* The queue and the device are externally synchronised: before this thread submits or waits for the device itself, the
+ * render thread executes what it was given and goes idle. */
+static void guest_queue(jpt_vk_renderer_t* r, jpt_rq_barrier_t why) {
+    if (r->rq) jpt_rq_drain(r->rq, why);
+}
+
+static void device_wait_idle(jpt_vk_renderer_t* r) {
+    guest_queue(r, JPT_RQ_BARRIER_DEVICE);
+    r->ctx.vk.vkDeviceWaitIdle(r->ctx.device);
 }
 
 static void destroy_poly_resources(jpt_vk_renderer_t* r);
@@ -719,6 +738,7 @@ static int run_one_shot_cmd(jpt_vk_renderer_t* r, void (*fn)(jpt_vk_renderer_t*,
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cmd;
     r->stats.one_shot_submits++;
+    guest_queue(r, JPT_RQ_BARRIER_QUEUE);
     wait_start = now_ms();
     vk->vkQueueSubmit(r->ctx.graphics_queue, 1, &si, fence);
     vk->vkWaitForFences(r->ctx.device, 1, &fence, VK_TRUE, UINT64_MAX);
@@ -1737,7 +1757,7 @@ static void retire_image(jpt_vk_renderer_t* r, VkImage* img, jpt_vk_allocation_t
         new_cap = r->retired_cap ? r->retired_cap * 2u : 64u;
         grown = (vk_retired_img_t*)realloc(r->retired, (size_t)new_cap * sizeof *grown);
         if (!grown) {
-            r->ctx.vk.vkDeviceWaitIdle(r->ctx.device);
+            device_wait_idle(r);
             destroy_rt_image(r, img, alloc, view);
             return;
         }
@@ -2249,8 +2269,11 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
     const jpt_vk_loader_t* vk;
     if (!r) return;
     vk = &r->ctx.vk;
+    (void)vk;
+    jpt_rq_destroy(r->rq);
+    r->rq = NULL;
 
-    if (r->ctx.device != VK_NULL_HANDLE) vk->vkDeviceWaitIdle(r->ctx.device);
+    if (r->ctx.device != VK_NULL_HANDLE) device_wait_idle(r);
 
     for (int i = 0; i < JPT_VK_MAX_PIPELINES; i++) {
         if (r->world_pipes[i].used) destroy_pipe(r, &r->world_pipes[i].pipeline);
@@ -2536,7 +2559,7 @@ int jpt_vk_renderer_set_internal_size(jpt_vk_renderer_t* r, uint32_t internal_w,
     if (!r || !internal_w || !internal_h) return 0;
     if (r->rt_w == internal_w && r->rt_h == internal_h) return 1;
     if (r->in_frame) return 0;
-    r->ctx.vk.vkDeviceWaitIdle(r->ctx.device);
+    device_wait_idle(r);
     if (!create_scene_targets(r, internal_w, internal_h)) return 0;
     r->cfg.internal_w = internal_w;
     r->cfg.internal_h = internal_h;
@@ -2968,6 +2991,7 @@ int jpt_vk_renderer_begin_frame(jpt_vk_renderer_t* r) {
     if (!r || r->sc.health.device_lost) return 0;
 
     if (r->sc.health.dirty) {
+        guest_queue(r, JPT_RQ_BARRIER_RESIZE);
         if (r->sc.health.surface_lost) jpt_vk_context_recreate_surface(&r->ctx);
         if (r->cfg.window_w == 0 || r->cfg.window_h == 0) return 0;
         if (!jpt_vk_swapchain_recreate(&r->sc, r->cfg.window_w, r->cfg.window_h, r->cfg.vsync, r->fullscreen))
@@ -2977,8 +3001,16 @@ int jpt_vk_renderer_begin_frame(jpt_vk_renderer_t* r) {
     }
 
     acquire_start = now_ms();
-    act = jpt_vk_swapchain_begin_frame(&r->sc, &r->cmd, &r->present_fb, &r->present_extent);
-    if (act == JPT_VK_SC_ACTION_RECREATE || act == JPT_VK_SC_ACTION_RECREATE_SURFACE) {
+    if (r->rq) {
+        /* The slot's previous frame must have been submitted before its fence and command pool are reused. */
+        jpt_rq_wait_executed(r->rq, r->slot_serial[r->sc.frame_index]);
+        act = jpt_vk_swapchain_begin_frame_deferred(&r->sc, &r->cmd);
+        r->present_fb = VK_NULL_HANDLE;
+        r->present_extent = r->sc.extent;
+    } else {
+        act = jpt_vk_swapchain_begin_frame(&r->sc, &r->cmd, &r->present_fb, &r->present_extent);
+    }
+    if (!r->rq && (act == JPT_VK_SC_ACTION_RECREATE || act == JPT_VK_SC_ACTION_RECREATE_SURFACE)) {
         if (act == JPT_VK_SC_ACTION_RECREATE_SURFACE) jpt_vk_context_recreate_surface(&r->ctx);
         if (!jpt_vk_swapchain_recreate(&r->sc, r->cfg.window_w, r->cfg.window_h, r->cfg.vsync, r->fullscreen))
             return 0;
@@ -3971,7 +4003,7 @@ static void destroy_video_target(jpt_vk_renderer_t* r, vk_video_target_t* t) {
 
 static void destroy_video_resources(jpt_vk_renderer_t* r) {
     const jpt_vk_loader_t* vk = &r->ctx.vk;
-    if (r->ctx.device != VK_NULL_HANDLE && (r->video_ready || r->video_rp != VK_NULL_HANDLE)) vk->vkDeviceWaitIdle(r->ctx.device);
+    if (r->ctx.device != VK_NULL_HANDLE && (r->video_ready || r->video_rp != VK_NULL_HANDLE)) device_wait_idle(r);
     for (int i = 0; i < 6; i++) destroy_pipe(r, &r->video_pipe[i]);
     for (int i = 0; i < 3; i++) destroy_video_target(r, &r->video_tgt[i]);
     destroy_rt_image(r, &r->video_codes, &r->video_codes_alloc, &r->video_codes_view);
@@ -4210,7 +4242,7 @@ static int ensure_video_target(jpt_vk_renderer_t* r, vk_video_target_t* t, uint3
 
 static void write_video_sets(jpt_vk_renderer_t* r) {
     VkDescriptorSetAllocateInfo dsai;
-    r->ctx.vk.vkDeviceWaitIdle(r->ctx.device);
+    device_wait_idle(r);
     for (int f = 0; f < JPT_VK_FRAMES_IN_FLIGHT; f++) {
         for (int pic = 0; pic < 2; pic++) {
             VkDescriptorImageInfo ii[5];
@@ -4299,7 +4331,7 @@ int jpt_vk_renderer_video_draw(jpt_vk_renderer_t* r, const jpt_vk_video_frame_t*
         sets_stale = 1;
     }
     if (r->video_codes == VK_NULL_HANDLE || r->video_codes_w != w || r->video_codes_h != rows) {
-        r->ctx.vk.vkDeviceWaitIdle(r->ctx.device);
+        device_wait_idle(r);
         destroy_rt_image(r, &r->video_codes, &r->video_codes_alloc, &r->video_codes_view);
         if (!create_image_2d(r, w, rows, VK_FORMAT_R16_UINT, VK_SAMPLE_COUNT_1_BIT,
                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -4397,7 +4429,7 @@ static void apply_layer_opts(vk_layer_tex_t* l, const jpt_vk_layer_opts_t* opts)
 static int ensure_layer_image(jpt_vk_renderer_t* r, vk_layer_tex_t* l, uint32_t w, uint32_t h, int* recreated) {
     if (recreated) *recreated = 0;
     if (l->image != VK_NULL_HANDLE && l->w == w && l->h == h) return 1;
-    r->ctx.vk.vkDeviceWaitIdle(r->ctx.device);
+    device_wait_idle(r);
     drain_retired_images(r, 1);
     destroy_rt_image(r, &l->image, &l->alloc, &l->view);
     if (!create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
@@ -4677,7 +4709,9 @@ int jpt_vk_renderer_sync_frame(jpt_vk_renderer_t* r) {
     }
     {
         double start = now_ms(), took;
-        int ok = jpt_vk_swapchain_flush_frame(&r->sc);
+        int ok;
+        guest_queue(r, JPT_RQ_BARRIER_QUEUE);
+        ok = jpt_vk_swapchain_flush_frame(&r->sc);
         took = now_ms() - start;
         r->stats.cpu_sync_ms += took;
         if (took > r->stats.cpu_sync_max_ms) r->stats.cpu_sync_max_ms = took;
@@ -4691,7 +4725,7 @@ int jpt_vk_renderer_sync_frame(jpt_vk_renderer_t* r) {
 
 static int ensure_overlay_image(jpt_vk_renderer_t* r, uint32_t w, uint32_t h) {
     if (r->overlay_img != VK_NULL_HANDLE && r->overlay_w == w && r->overlay_h == h) return 1;
-    r->ctx.vk.vkDeviceWaitIdle(r->ctx.device);
+    device_wait_idle(r);
     destroy_rt_image(r, &r->overlay_img, &r->overlay_alloc, &r->overlay_view);
     if (!create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
                          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -5535,6 +5569,93 @@ static void record_last_frame_copy(jpt_vk_renderer_t* r) {
     r->stats.last_frame_copies++;
 }
 
+/* The swap chain is externally synchronised: its image is acquired once the render thread has presented the frames before
+ * it, as late as possible so the frame's recording overlaps those presents. */
+static int acquire_late(jpt_vk_renderer_t* r) {
+    double start = now_ms();
+    jpt_vk_sc_action_t act;
+    jpt_rq_wait_executed(r->rq, r->present_serial);
+    act = jpt_vk_swapchain_acquire(&r->sc, &r->present_fb, &r->present_extent);
+    r->stats.cpu_acquire_ms += now_ms() - start;
+    return act == JPT_VK_SC_ACTION_OK;
+}
+
+typedef char vk_submission_fits_a_packet[sizeof(jpt_vk_submission_t) <= JPT_RQ_PAYLOAD_MAX ? 1 : -1];
+
+static jpt_vk_sc_action_t submit_to_render_thread(jpt_vk_renderer_t* r) {
+    const uint32_t slot = r->sc.frame_index;
+    jpt_vk_submission_t s;
+    jpt_vk_sc_action_t act = jpt_vk_swapchain_end_frame_submission(&r->sc, &s);
+    uint64_t serial;
+    if (act != JPT_VK_SC_ACTION_OK || s.cmd == VK_NULL_HANDLE) return act;
+    serial = jpt_rq_submit(r->rq, &s, sizeof s, 1);
+    r->slot_serial[slot] = serial;
+    r->last_frame_serial = serial;
+    if (s.present) r->present_serial = serial;
+    return r->sc.health.device_lost ? JPT_VK_SC_ACTION_DEVICE_LOST : JPT_VK_SC_ACTION_OK;
+}
+
+static int rq_execute(void* user, jpt_rq_item_t* item) {
+    jpt_vk_renderer_t* r = (jpt_vk_renderer_t*)user;
+    jpt_vk_submission_t* s = (jpt_vk_submission_t*)item->payload;
+    jpt_vk_swapchain_execute(&r->ctx.vk, s);
+    item->present_ms = s->present_ms;
+    return JPT_RQ_OK;
+}
+
+static void rq_complete(void* user, const jpt_rq_item_t* item) {
+    jpt_vk_renderer_t* r = (jpt_vk_renderer_t*)user;
+    const jpt_vk_submission_t* s = (const jpt_vk_submission_t*)item->payload;
+    jpt_vk_sc_action_t act = jpt_vk_swapchain_submission_done(&r->sc, s);
+    r->stats.cpu_present_ms += item->exec_ms;
+    if (act == JPT_VK_SC_ACTION_DEVICE_LOST) jpt_vk_log(&r->ctx, "Vulkan device lost on the render thread; stopping cleanly");
+    if (r->presented) {
+        jpt_vk_presented_t p;
+        p.presented = s->present && s->submit_result == VK_SUCCESS &&
+                      (s->present_result == VK_SUCCESS || s->present_result == VK_SUBOPTIMAL_KHR);
+        p.present_ms = item->present_ms;
+        p.done_ns = item->done_ns;
+        r->presented(r->presented_user, &p);
+    }
+}
+
+int jpt_vk_renderer_set_threading(jpt_vk_renderer_t* r, int threaded, jpt_vk_presented_fn presented, void* user) {
+    jpt_rq_config_t cfg;
+    if (!r || r->in_frame) return 0;
+    jpt_rq_destroy(r->rq);
+    r->rq = NULL;
+    memset(r->slot_serial, 0, sizeof r->slot_serial);
+    r->present_serial = r->last_frame_serial = 0;
+    r->presented = presented;
+    r->presented_user = user;
+    if (!threaded) return 1;
+    memset(&cfg, 0, sizeof cfg);
+    /* Two frame slots: while one is recorded the other is the render thread's, so one frame is queued at most. */
+    cfg.max_frames = JPT_VK_FRAMES_IN_FLIGHT - 1u;
+    cfg.threaded = 1;
+    cfg.execute = rq_execute;
+    cfg.complete = rq_complete;
+    cfg.user = r;
+    r->rq = jpt_rq_create(&cfg);
+    return r->rq != NULL;
+}
+
+int jpt_vk_renderer_threaded(const jpt_vk_renderer_t* r) { return r && r->rq; }
+
+void jpt_vk_renderer_poll(jpt_vk_renderer_t* r) {
+    if (r && r->rq) jpt_rq_poll(r->rq);
+}
+
+void jpt_vk_renderer_queue_stats(const jpt_vk_renderer_t* r, jpt_rq_stats_t* out) { jpt_rq_get_stats(r ? r->rq : NULL, out); }
+
+void jpt_vk_renderer_latency_wait(jpt_vk_renderer_t* r) {
+    VkFence fence;
+    if (!r || r->sc.health.device_lost) return;
+    if (r->rq) jpt_rq_wait_executed(r->rq, r->last_frame_serial);
+    fence = r->sc.frames[(r->sc.frame_index + JPT_VK_FRAMES_IN_FLIGHT - 1u) % JPT_VK_FRAMES_IN_FLIGHT].in_flight;
+    if (fence != VK_NULL_HANDLE) r->ctx.vk.vkWaitForFences(r->ctx.device, 1, &fence, VK_TRUE, 1000000000ull);
+}
+
 int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
     static const jpt_render_layer_t k_layer_order[] = {
         JPT_LAYER_VIDEO,
@@ -5635,6 +5756,8 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
 
     if (r->collect_timings && !r->ts_invalid_frame) write_timestamp(r, 4);
 
+    if (r->rq && !acquire_late(r)) goto recorded;
+
     /* Final Present Pass (letterbox/stretch + gamma LUT + native-resolution layers in D3D11 order) */
     memset(&clear_black, 0, sizeof clear_black);
     clear_black.color.float32[3] = 1.0f;
@@ -5678,6 +5801,7 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
     record_ui(r, &r->geom.present_rect);
 
     vk->vkCmdEndRenderPass(r->cmd);
+recorded:
     if (r->collect_timings && r->ts_invalid_frame) r->stats.gpu_frames_unsampled++;
     if (r->collect_timings && !r->ts_invalid_frame) {
         write_timestamp(r, 5);
@@ -5689,7 +5813,9 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
 
     r->in_frame = 0;
     if (r->collect_timings) r->stats.cpu_frame_ms += now_ms() - r->frame_start_ms;
-    {
+    if (r->rq) {
+        act = submit_to_render_thread(r);
+    } else {
         double submit_start = r->collect_timings ? now_ms() : 0.0;
         act = jpt_vk_swapchain_end_frame(&r->sc);
         if (r->collect_timings) r->stats.cpu_present_ms += now_ms() - submit_start;
@@ -5709,6 +5835,7 @@ int jpt_vk_renderer_readback_rgba(jpt_vk_renderer_t* r, uint8_t* dst_rgba, uint3
     if (r->ctx.headless) {
         if (out_w) *out_w = r->sc.extent.width;
         if (out_h) *out_h = r->sc.extent.height;
+        guest_queue(r, JPT_RQ_BARRIER_READBACK);
         return jpt_vk_swapchain_readback_headless(&r->sc, dst_rgba, dst_bytes);
     }
 
@@ -5721,7 +5848,7 @@ int jpt_vk_renderer_readback_rgba(jpt_vk_renderer_t* r, uint8_t* dst_rgba, uint3
 
     VkBuffer staging = VK_NULL_HANDLE;
     jpt_vk_allocation_t alloc;
-    r->ctx.vk.vkDeviceWaitIdle(r->ctx.device);
+    device_wait_idle(r);
     if (jpt_vk_create_buffer(&r->ctx.alloc, needed, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                              VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 1, &staging, &alloc) != VK_SUCCESS)

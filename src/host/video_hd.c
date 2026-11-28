@@ -496,6 +496,8 @@ static int show_frame_vulkan(HWND window, const BYTE* bits, LONG pitch, const RE
     return show_frame_vulkan_cpu(window, bits, pitch, source, rgb565, gamma, p, black, why);
 }
 
+int video_hd_playing(void) { return V.session.playing && !V.broken && V.player; }
+
 int video_hd_present(HWND window, const BYTE* bits, LONG pitch, const RECT* source, int rgb565, const uint16_t* gamma) {
     uint32_t raster = 0;
     player_t p;

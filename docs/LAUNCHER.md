@@ -122,7 +122,7 @@ opening `https://github.com/sponsors/saulob` in the browser and nothing else), Q
 | Play | status card, Game version (with more than one installed), Game files (Import Disc Image, Import Existing Installation, Add the Disc's Folder for an incomplete one, Reinstall, progress and Cancel), Remove version, Show this launcher |
 | Custom Levels | Import ZIP / 7z / RAR, Import Folder, Link External Folder and their outcome (reason, Bug Report, Close), Installed levels (N) and their order (newest, oldest, name), listed off the UI thread behind `Loading custom levels...` (imports show their phase, percentage and Cancel in place of the import buttons), one row per level, the start level first: name, scene, where it comes from (Imported Archive, Imported Folder, External Folder and its path), status in its colour (Ready in green, Limited Compatibility in yellow, Invalid / Unsafe in red, Folder unavailable) and Compatibility details with each reason and its kind; Play when Ready, Play Anyway when Limited Compatibility or when a Ready level leads to such levels (Compatibility Warning: the reasons, Cancel by default, Play Anyway for that start alone; mouse, keyboard and controller), nothing that starts an Invalid / Unsafe level; Readme when it can be played; Bug Report, the compatibility report, when it is not Ready (this session's log, [CUSTOM_LEVELS](CUSTOM_LEVELS.md#compatibility-report-and-bug-report)), Readme (only with instructions; opens the original file in the system's application), Open Folder, Delete for an imported package; Rescan and Unlink for a linked one, Relocate Folder and Unlink when its folder is gone ([CUSTOM_LEVELS](CUSTOM_LEVELS.md#linked-folders)) |
 | Display | Display mode, Window size, Monitor, Aspect ratio, Presentation |
-| Graphics | Renderer, Graphics card, Render resolution, Field of view, Anti-aliasing, Ambient occlusion, Fog, Shadows, Water refraction, Enhanced sky, Maximum object detail, Texture filtering, VSync |
+| Graphics | Renderer, Graphics card, Render resolution, Field of view, Anti-aliasing, Ambient occlusion, Fog, Shadows, Water refraction, Enhanced sky, Maximum object detail, Texture filtering, VSync, Threaded rendering, Frame queue, Low latency mode, Frame rate limit |
 | Gameplay | Language, Enable Minimap, Enable Compass, Enable Waypoints, Skip Intro, Video subtitles, Frame rate in title, Frame counter, Render resolution in title; Trespasser CE: Dual stow, Active AI |
 | Controls | Gamepad (the controller connected now and its status, Controller glyphs, Look sensitivity X/Y, Invert look Y, Stick and Trigger deadzone); Gamepad controls (what every button does with the current bindings, in the shown glyph style); Gamepad bindings (one per action, Gamepad defaults); Keyboard & Mouse (Mouse sensitivity, Invert mouse, then every action with the keys the game loads from its `KeyMap`, including the mouse combinations for the hand); Port hotkeys (Quick Save and Quick Load, which can be changed, then the fixed ones; [CONTROLS](CONTROLS.md)) |
 | Cheats | Movement Speed, Jump Height, Invulnerability, Infinite Ammo, Freeze Dinosaurs, Super Health: what every session starts with ([Cheats](#cheats)) |
@@ -249,7 +249,8 @@ already installed finds it and copies nothing.
 replaced in one step. Booleans are written `1`/`0` and read as `1`/`on`/`yes`/`true` and `0`/`off`/`no`/`false`. A
 missing or invalid value is the default, in the launcher and the game alike. The command line overrides a setting
 for one run (`--renderer`, `--render-resolution`, `--aspect-ratio`, `--texture-filter`, `--msaa`, `--vsync`,
-`--display-mode`, `--monitor`, `--window-size`, `--presentation`, `--show-fps`, `--skip-intro`).
+`--display-mode`, `--monitor`, `--window-size`, `--presentation`, `--show-fps`, `--skip-intro`, `--threaded-rendering`,
+`--frame-queue`, `--low-latency`, `--fps-limit`).
 
 | Key | Values | Default |
 |---|---|---|
@@ -275,6 +276,10 @@ for one run (`--renderer`, `--render-resolution`, `--aspect-ratio`, `--texture-f
 | `official_patch_117` | 1, 0 | 1 |
 | `quick_save_key`, `quick_load_key` | `F6`, `F7`, `F8`, `F9`, `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown` | `F7`, `F8` |
 | `vsync` | 1, 0 | 1 |
+| `threaded_rendering` | 1, 0 | 0 |
+| `frame_queue` | 1, 2 | 1 |
+| `low_latency` | 1, 0 | 0 |
+| `fps_limit` | `unlimited`, `30`, `60`, `90`, `120`, `144`, `165`, `240`, `monitor` | `unlimited` |
 | `show_fps` | 1, 0 | 1 |
 | `show_frame_counter` | 1, 0 | 0 |
 | `show_resolution_title` | 1, 0 | 0 |
@@ -564,6 +569,22 @@ is not part of this work.
   for its screen size. Impostor images and terrain shadows keep their own settings, as in CE. Off is the retail
   choice. The log says `Maximum object detail: every object keeps its most detailed model` once.
 - **VSync**: On keeps the game's own Flip request (waits for the refresh); Off never waits.
+- **Threaded rendering** (key `threaded_rendering`, Off by default; experimental; greyed out with Software): a render
+  thread executes the GPU work the game thread records, so the game prepares its next frame while the last one is
+  submitted and presented. Direct3D 11 records into a deferred context; Vulkan hands submission and Present to the
+  thread. Off renders on the game's thread exactly as before. docs\PERFORMANCE.md describes what stays synchronous.
+- **Frame queue** (key `frame_queue`, `1` or `2`, 1 by default; only with Threaded rendering, greyed out otherwise and
+  with Low latency mode): how many frames the game thread may submit before it waits for the render thread. Vulkan keeps
+  one, as its two frame slots allow.
+- **Low latency mode** (key `low_latency`, Off by default): one frame queued for display. Direct3D 11 uses a waitable
+  flip-model swap chain with a maximum frame latency of 1 and waits for it before the next frame starts (before the game
+  reads its input); without a waitable swap chain the device's maximum frame latency is set to 1. Vulkan waits for the
+  GPU to finish the previous frame (present-wait extensions are not used). It also keeps the Frame queue at 1.
+- **Frame rate limit** (key `fps_limit`: `unlimited`, `30`, `60`, `90`, `120`, `144`, `165`, `240`, `monitor`;
+  Unlimited by default): the start of each frame is held to a deadline on a high-resolution timer, after the frame is
+  presented and before the game samples input. Match monitor follows the refresh rate of the monitor showing the game.
+  With VSync on, a limit at or above the refresh rate adds nothing. The game measures its own frame time, so the limit
+  changes how often frames start, never the game's speed.
 - **Frame rate in title** and **Render resolution in title** (Gameplay, as in the other ports; keys `show_fps`, On by
   default, and `show_resolution_title`, Off by default): the title is always `Jurassic Park: Trespasser Recompiled | x86 |
   D3D11` (the renderer's name), then ` | 2560x1920` and ` | FPS: 60.0` when they are on and known, in that order, never

@@ -32,6 +32,13 @@ typedef enum {
     FM_TEXTURE_MISSES,
     FM_PIPELINE_HITS,
     FM_PIPELINE_MISSES,
+    FM_RT_PACKETS,          /* submissions handed to the render thread */
+    FM_RT_FRAMES_ASYNC,     /* frames the render thread executed */
+    FM_RT_FRAMES_SYNC,      /* frames executed on the guest thread (synchronous fallback) */
+    FM_RT_BARRIERS,         /* waits for the render thread to go idle */
+    FM_RT_SNAPSHOT_BYTES,   /* bytes copied into recorded commands (uploads, buffer writes) */
+    FM_RT_PAYLOAD_BYTES,    /* bytes of the packets themselves */
+    FM_RT_QUEUE_DEPTH,      /* packets pending after each frame's submission */
     FM_COUNTERS
 } fm_counter_t;
 
@@ -45,6 +52,11 @@ typedef enum {
     FM_T_PHYSICS,
     FM_T_AI,
     FM_T_CPU_POLYGONS,
+    FM_T_RECORD,         /* closing the recorded commands for the render thread */
+    FM_T_RENDER_EXEC,    /* render thread: whole execution of a frame's packets */
+    FM_T_REPLAY,         /* render thread: replaying recorded commands (Present excluded) */
+    FM_T_CONSUMER_WAIT,  /* render thread idle, waiting for work */
+    FM_T_BARRIER_WAIT,   /* guest thread waiting for the render thread to go idle */
     FM_TIMERS
 } fm_timer_t;
 
@@ -69,7 +81,12 @@ typedef struct {
     double avg_ms, p50_ms, p95_ms, p99_ms, p999_ms, min_ms, max_ms;
     /* 1000 / the mean interval of the slowest ceil(1%) and ceil(0.1%) of the frames */
     double low1_fps, low01_fps;
+    /* cpu: the guest thread's own time, frame interval minus present wait (render thread: minus the wait for a queue
+     * slot instead) and minus the pacing wait. */
     double cpu_ms, cpu_max_ms, present_ms, present_max_ms;
+    double producer_wait_ms, pacing_ms;
+    unsigned long long threaded_frames;
+    unsigned queue_high_water;
     /* GPU execution: time the GPU spent on the frame's command buffers. GPU elapsed: the GPU timeline from the frame's
      * first timestamp to its last, any wait for the CPU in between included. */
     double gpu_ms, gpu_max_ms, gpu_elapsed_ms, gpu_elapsed_max_ms;
@@ -92,6 +109,13 @@ void fm_gpu_elapsed_sample(double ms);
 /* The present call that is about to make a frame visible: how long the CPU waited in it. */
 void fm_note_present(double ms);
 void fm_frame_rendered(void);
+/* The guest thread waited for a free render queue slot (frame queue backpressure). */
+void fm_note_producer_wait(double ms);
+/* The guest thread waited for the frame limit or the swap chain's latency object, before starting its next frame. */
+void fm_note_pacing(double ms);
+/* Frames from now on are executed by a render thread (1) or on the guest thread (0). */
+void fm_set_render_thread(int on);
+void fm_note_queue_depth(unsigned depth);
 /* now_ms from a monotonic clock. Returns FM_CLOSED_* for the windows this frame completed. */
 unsigned fm_frame_presented(double now_ms, int gameplay);
 
@@ -104,6 +128,8 @@ void fm_summary(fm_scope_t scope, fm_summary_t* out);
 void fm_format_timing(const fm_summary_t* s, const char* label, char* out, size_t cap);
 void fm_format_work(const fm_summary_t* s, char* out, size_t cap);
 void fm_format_overlay(const fm_summary_t* s, char* out, size_t cap);
+/* The render thread and pacing line; 0 (nothing written) when neither was active in the scope. */
+int fm_format_threading(const fm_summary_t* s, char* out, size_t cap);
 
 typedef void (*fm_log_fn)(const char* line);
 /* The session and gameplay lines for the normal log. */

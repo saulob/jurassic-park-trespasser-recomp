@@ -21,6 +21,7 @@ namespace {
 struct Panel {
     ImGuiContext* context = nullptr;
     ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* device_context = nullptr;
     LARGE_INTEGER frequency{}, last{};
     float scale = 0.0f;
 };
@@ -54,7 +55,19 @@ void add_fonts(ImGuiIO& io) {
 }
 
 bool start(ID3D11Device* device, ID3D11DeviceContext* context) {
-    if (g_panel.context && g_panel.device == device) return current();
+    if (g_panel.context && g_panel.device == device) {
+        if (!current()) return false;
+        if (g_panel.device_context == context) return true;
+        // The renderer started or stopped recording for its render thread: the backend draws through the new context.
+        ImGui_ImplDX11_Shutdown();
+        if (!ImGui_ImplDX11_Init(device, context)) {
+            ImGui::DestroyContext(g_panel.context);
+            g_panel = Panel();
+            return false;
+        }
+        g_panel.device_context = context;
+        return true;
+    }
     shut_down();
     g_panel.context = ImGui::CreateContext();
     ImGui::SetCurrentContext(g_panel.context);
@@ -69,6 +82,7 @@ bool start(ID3D11Device* device, ID3D11DeviceContext* context) {
         return false;
     }
     g_panel.device = device;
+    g_panel.device_context = context;
     add_fonts(io);
     QueryPerformanceFrequency(&g_panel.frequency);
     QueryPerformanceCounter(&g_panel.last);

@@ -4,6 +4,8 @@
 #include "d3d_legacy.h"
 #include "d3d_translate.h"
 #include "frame_metrics.h"
+#include "frame_pacing.h"
+#include "render_queue_metrics.h"
 #include "page_guard.h"
 #include "debug_menu_panel.h"
 #include "host.h"
@@ -319,7 +321,12 @@ static struct {
     unsigned long long readbacks;
     uint32_t rgb565_rgba[65536];
     int rgb565_ready;
+    int threaded, low_latency;
+    jpt_rq_stats_t rq_fed;
+    unsigned long long rq_lost_present;
 } V;
+
+static void queued_frame_presented(void* user, const jpt_vk_presented_t* p);
 
 static void settle_deferred(void);
 static void drop_deferred(const struct vk_win_target_s* t);
@@ -488,6 +495,7 @@ static void release_vk_instance(void) {
         drop_overrides();
         jpt_vk_renderer_destroy(V.vk);
         V.vk = NULL;
+        fm_set_render_thread(0);
         if (!V.test_headless) window_host_presentation_target(0);
     }
     V.frame_open = 0;
@@ -562,6 +570,17 @@ static int ensure_vk_renderer(HWND game_window, uint32_t legacy_w, uint32_t lega
             host_log("vulkan", "ERROR: Vulkan window renderer creation failed on HWND 0x%08X: %s",
                      (uint32_t)(uintptr_t)surf, err[0] ? err : "unknown error");
             return 0;
+        }
+        if (V.threaded && !V.test_headless) {
+            jpt_rq_stats_t fresh;
+            int threaded = jpt_vk_renderer_set_threading(V.vk, 1, queued_frame_presented, NULL);
+            jpt_vk_renderer_queue_stats(V.vk, &fresh);
+            V.rq_fed = fresh;
+            fm_set_render_thread(threaded && fresh.fallback == JPT_RQ_FALLBACK_NONE);
+            host_log("vulkan", "threaded rendering: %s; one frame queued for the render thread at most (two frame slots)",
+                     threaded ? (fresh.fallback == JPT_RQ_FALLBACK_NONE ? "render thread running"
+                                                                        : jpt_rq_fallback_name(fresh.fallback))
+                              : "could not start");
         }
         memset(V.wave_slots, 0, sizeof V.wave_slots);
         V.game_hwnd = game_window;
@@ -1371,6 +1390,8 @@ static void vk_win_configure(const jpt_win_renderer_cfg_t* cfg) {
     V.stretch = cfg->stretch ? 1 : 0;
     V.aspect = cfg->aspect;
     V.ao_level = cfg->ao_level;
+    V.threaded = cfg->threaded != 0;
+    V.low_latency = cfg->low_latency != 0;
     if (cfg->gpu_request && cfg->gpu_request[0]) snprintf(V.gpu_request, sizeof V.gpu_request, "%s", cfg->gpu_request);
     if (cfg->cache_path && cfg->cache_path[0]) snprintf(V.cache_path, sizeof V.cache_path, "%s", cfg->cache_path);
     {
@@ -1520,15 +1541,48 @@ static void feed_frame_metrics(void) {
     prev = now;
 }
 
+/* A frame the render thread executed, on this thread, in order. */
+static void queued_frame_presented(void* user, const jpt_vk_presented_t* p) {
+    (void)user;
+    fm_frame_rendered();
+    if (!p->presented) {
+        V.rq_lost_present++;
+        return;
+    }
+    fm_note_present(p->present_ms);
+    window_host_frame_presented_at_ns(p->done_ns);
+}
+
+static void feed_queue_metrics(void) {
+    jpt_rq_stats_t now;
+    jpt_vk_renderer_queue_stats(V.vk, &now);
+    fm_note_queue_depth(jpt_vk_renderer_threaded(V.vk) ? (unsigned)(now.packets - now.frames_async - now.frames_sync) : 0u);
+    rq_metrics_feed(&now, &V.rq_fed);
+}
+
+static void latency_wait(void) {
+    if (V.vk) jpt_vk_renderer_latency_wait(V.vk);
+}
+
 static int present_vk(void) {
     double start = acc_now();
-    int ok;
-    fm_frame_rendered();
+    int ok, queued = jpt_vk_renderer_threaded(V.vk);
+    if (!queued) fm_frame_rendered();
     jpt_vk_renderer_set_timings(V.vk, V.stats_on || fm_detail());
     ok = jpt_vk_renderer_end_and_present(V.vk);
-    if (ok) fm_note_present(acc_now() - start);
+    if (ok && !queued) fm_note_present(acc_now() - start);
+    if (queued) {
+        jpt_vk_renderer_poll(V.vk);
+        feed_queue_metrics();
+    }
     feed_frame_metrics();
+    if (ok) frame_pacing_end_frame(V.low_latency ? latency_wait : NULL);
     return ok;
+}
+
+/* Without a render thread the Present just made is the frame; with one, the queue reports each frame when it ran. */
+static void frame_shown(void) {
+    if (!jpt_vk_renderer_threaded(V.vk)) window_host_frame_presented();
 }
 
 static const char* const k_zfunc_names[9] = { "?", "never", "less", "equal", "lequal", "greater", "notequal", "gequal",
@@ -1581,6 +1635,17 @@ static void vk_win_summary(void) {
     unsigned long long bridge_skipped = 0;
     stats_snapshot(&st);
     d3d_objects_counts(&refused_render, &refused_stage, &failed);
+    if (V.threaded && jpt_vk_renderer_threaded(V.vk)) {
+        jpt_rq_stats_t q;
+        jpt_vk_renderer_queue_stats(V.vk, &q);
+        host_log("vulkan", "threaded rendering: %llu frames on the render thread, %llu on the guest thread, %llu not "
+                 "presented | frames queued at most %u | guest waited %.0f ms for a queue slot, %.0f ms for an idle render "
+                 "thread (%llu waits) | render thread busy %.0f ms (vkQueuePresentKHR %.0f ms), idle %.0f ms | fallback: %s",
+                 q.frames_async, q.frames_sync, V.rq_lost_present, q.frames_high_water, q.producer_wait_ms,
+                 q.barrier_wait_ms, (unsigned long long)(q.barriers[JPT_RQ_BARRIER_READBACK] + q.barriers[JPT_RQ_BARRIER_QUEUE] +
+                                                         q.barriers[JPT_RQ_BARRIER_DEVICE] + q.barriers[JPT_RQ_BARRIER_RESIZE]),
+                 q.exec_ms, q.present_ms, q.consumer_wait_ms, jpt_rq_fallback_name(q.fallback));
+    }
     for (int i = 0; i < BR_SKIP_COUNT; i++) bridge_skipped += V.bridge_skips[i];
     for (int i = 1; i < JPT_VK_SKIP_REASONS; i++) skipped_total += st.draws_skipped[i];
     skipped_total += bridge_skipped;
@@ -3331,7 +3396,7 @@ static int vk_win_flip_untimed(dd_surface_t* front, int vsync) {
     V.last_flip_h = t->legacy_h;
 
     V.frames_hw++;
-    window_host_frame_presented();
+    frame_shown();
     video_hd_main_presented();
     note_effect_evidence();
     log_stats_window();
@@ -3419,7 +3484,7 @@ static void vk_win_present_frame_untimed(HWND window, const BYTE* bits, LONG pit
     window_host_frame_commit(generation);
     if (present_vk()) {
         V.frames_dib++;
-        window_host_frame_presented();
+        frame_shown();
         video_hd_main_presented();
         if (!V.first_frame_logged) {
             V.first_frame_logged = 1;
@@ -3462,7 +3527,7 @@ static int vk_win_present_video_frame(HWND window, const jpt_vk_video_frame_t* f
         if (plan.end_text_frame) tl_frame_end();
         if (ok) {
             V.frames_dib++;
-            window_host_frame_presented();
+            frame_shown();
         }
     }
     acc_leave();
@@ -3509,7 +3574,7 @@ static int vk_win_present_video_hd_untimed(HWND window, const uint8_t* rgba, int
     if (plan.end_text_frame) tl_frame_end();
     if (ok) {
         V.frames_dib++;
-        window_host_frame_presented();
+        frame_shown();
     }
     return ok;
 }

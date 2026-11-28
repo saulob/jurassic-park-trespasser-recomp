@@ -31,6 +31,15 @@ extern "C" {
 #define JPT_KEY_TEXTURE_FILTER "texture_filter"
 #define JPT_KEY_MSAA "msaa"
 #define JPT_KEY_VSYNC "vsync"
+/* A render thread executes the GPU work the guest thread records (Direct3D 11 and Vulkan); off renders on the guest
+ * thread as before. */
+#define JPT_KEY_THREADED_RENDERING "threaded_rendering"
+/* Frames recorded ahead of the render thread: 1 or 2. */
+#define JPT_KEY_FRAME_QUEUE "frame_queue"
+/* One frame queued for display, the wait for it before the next frame starts. */
+#define JPT_KEY_LOW_LATENCY "low_latency"
+/* jpt_fps_limit_keys (jpt_frame_pacer.h). */
+#define JPT_KEY_FPS_LIMIT "fps_limit"
 #define JPT_KEY_AMBIENT_OCCLUSION "ambient_occlusion"
 #define JPT_KEY_SHOW_FPS "show_fps"
 /* The frame counter over the game, shown from the start; F6 toggles it for the session only. */
@@ -146,6 +155,10 @@ typedef struct {
     int texture_filter;
     unsigned msaa;            /* 1, 2, 4 or 8 */
     int vsync;
+    int threaded_rendering;
+    unsigned frame_queue;     /* 1 or 2 */
+    int low_latency;
+    int fps_limit;            /* JPT_FPS_LIMIT_* */
     int ambient_occlusion;    /* JPT_AO_* */
     int show_fps;
     int show_frame_counter;
@@ -181,7 +194,7 @@ typedef struct {
     const char* default_value;
 } jpt_setting_t;
 
-#define JPT_SETTING_COUNT (35 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
+#define JPT_SETTING_COUNT (39 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
 extern const jpt_setting_t jpt_settings[JPT_SETTING_COUNT];
 
 void jpt_config_defaults(jpt_config_t* c);

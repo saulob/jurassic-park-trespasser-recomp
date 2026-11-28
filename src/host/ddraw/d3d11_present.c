@@ -9,7 +9,9 @@
  */
 #define COBJMACROS
 #include "d3d_legacy.h"
+#include "d3d11_render_thread.h"
 #include "frame_metrics.h"
+#include "frame_pacing.h"
 #include "host.h"
 #include "jpt_gpu.h"
 #include "jpt_video_subtitles.h"
@@ -18,7 +20,7 @@
 #include "text_layer.h"
 
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -45,18 +47,29 @@ typedef struct {
     UINT text_w, text_h;
     uint32_t* text_scratch;
     size_t text_scratch_cap;
+    UINT chain_flags;
+    HANDLE latency_object;
+    HRESULT queued_failure;
 } presenter_t;
 
 static presenter_t s_p;
 static const FLOAT k_black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 static int s_vsync = 1;
+static int s_low_latency;
 static char s_graphics_card[JPT_GPU_LABEL_MAX];
 static dd_adapter_t s_adapter;
 static int s_adapter_state;
 
-void d3d11_present_set_vsync(int on) { s_vsync = on; }
+void d3d11_present_set_vsync(int on) {
+    s_vsync = on;
+    frame_pacing_set_vsync(on);
+}
+
+void d3d11_present_set_low_latency(int on) { s_low_latency = on != 0; }
 
 void d3d11_present_set_graphics_card(const char* name) { snprintf(s_graphics_card, sizeof s_graphics_card, "%s", name ? name : ""); }
+
+static void limit_latency(void);
 
 static void log_hr(const char* what, HRESULT hr) { host_log("d3d11", "%s failed, HRESULT 0x%08lX", what, (unsigned long)hr); }
 
@@ -148,8 +161,15 @@ static void release_text_layer(void) {
     s_p.text_w = s_p.text_h = 0;
 }
 
+static void release_latency_object(void) {
+    if (s_p.latency_object) CloseHandle(s_p.latency_object);
+    s_p.latency_object = NULL;
+}
+
 void d3d11_present_release(void) {
     int had_swapchain = s_p.swapchain != NULL;
+    d3d11rt_stop();
+    release_latency_object();
     release_text_layer();
     video_hd_release();
     video_test_release();
@@ -242,9 +262,11 @@ static int create_swapchain(HWND window, UINT width, UINT height) {
                 desc.Scaling = DXGI_SCALING_STRETCH;
                 desc.SwapEffect = effects[i];
                 desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+                desc.Flags = s_low_latency ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0;
                 hr = IDXGIFactory2_CreateSwapChainForHwnd(factory2, (IUnknown*)s_p.device, window, &desc, NULL, NULL, &chain);
                 if (SUCCEEDED(hr)) {
                     s_p.swapchain = (IDXGISwapChain*)chain;
+                    s_p.chain_flags = desc.Flags;
                     effect = names[i];
                 }
             }
@@ -263,6 +285,7 @@ static int create_swapchain(HWND window, UINT width, UINT height) {
             desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
             hr = IDXGIFactory_CreateSwapChain(factory, (IUnknown*)s_p.device, &desc, &s_p.swapchain);
             if (SUCCEEDED(hr)) effect = "discard (bitblt model)";
+            s_p.chain_flags = 0;
         }
         if (s_p.swapchain) {
             HWND top = GetAncestor(window, GA_ROOT);
@@ -278,9 +301,37 @@ static int create_swapchain(HWND window, UINT width, UINT height) {
     if (!s_p.swapchain) return 0;
     host_log("d3d11", "windowed swap chain on window 0x%08X: %ux%u B8G8R8A8, %s, no exclusive full screen",
              (uint32_t)(uintptr_t)window, width, height, effect);
+    if (s_low_latency) limit_latency();
     window_host_presentation_target(1);
     return 1;
 }
+
+/* Low latency mode: one frame queued for display. With a waitable swap chain the guest waits for room before it starts
+ * the next frame (frame_pacing); otherwise Present itself blocks at one frame. */
+static void limit_latency(void) {
+    IDXGISwapChain2* chain2 = NULL;
+    IDXGIDevice1* device1 = NULL;
+    release_latency_object();
+    if ((s_p.chain_flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) &&
+        SUCCEEDED(IDXGISwapChain_QueryInterface(s_p.swapchain, &IID_IDXGISwapChain2, (void**)&chain2))) {
+        if (SUCCEEDED(IDXGISwapChain2_SetMaximumFrameLatency(chain2, 1)))
+            s_p.latency_object = IDXGISwapChain2_GetFrameLatencyWaitableObject(chain2);
+        IDXGISwapChain2_Release(chain2);
+    }
+    if (!s_p.latency_object && SUCCEEDED(ID3D11Device_QueryInterface(s_p.device, &IID_IDXGIDevice1, (void**)&device1))) {
+        IDXGIDevice1_SetMaximumFrameLatency(device1, 1);
+        IDXGIDevice1_Release(device1);
+    }
+    host_log("d3d11", "low latency mode: one frame queued for display, %s", s_p.latency_object
+             ? "the next frame starts when the swap chain has room (frame latency waitable object)"
+             : "Present waits (no waitable swap chain)");
+}
+
+static void latency_wait(void) {
+    if (s_p.latency_object) WaitForSingleObjectEx(s_p.latency_object, 1000, TRUE);
+}
+
+static void pace_frame(void) { frame_pacing_end_frame(s_p.latency_object ? latency_wait : NULL); }
 
 static double ms_since(LARGE_INTEGER start) {
     LARGE_INTEGER now, f;
@@ -316,11 +367,12 @@ static int create_staging(UINT width, UINT height) {
 static int ensure_resources(HWND window, UINT width, UINT height) {
     if (s_p.failed_window == window) return 0;
     if (s_p.swapchain && s_p.window == window && s_p.width == width && s_p.height == height) return 1;
+    d3d11rt_acquire(JPT_RQ_BARRIER_RESIZE);
     if (s_p.swapchain && s_p.window == window) {
         HRESULT hr;
         release_back_view();
         release_staging();
-        hr = IDXGISwapChain_ResizeBuffers(s_p.swapchain, 0, width, height, DXGI_FORMAT_UNKNOWN, 0);
+        hr = IDXGISwapChain_ResizeBuffers(s_p.swapchain, 0, width, height, DXGI_FORMAT_UNKNOWN, s_p.chain_flags);
         if (FAILED(hr)) {
             log_hr("ResizeBuffers", hr);
             d3d11_present_release();
@@ -433,8 +485,7 @@ int present_take_text_layer(void** texture, int* legacy_w, int* legacy_h, int* l
     box.right = (UINT)(region.right - source.left);
     box.bottom = (UINT)(region.bottom - source.top);
     box.back = 1;
-    ID3D11DeviceContext_UpdateSubresource(s_p.context, (ID3D11Resource*)s_p.text_tex, 0, &box, s_p.text_scratch,
-                                          (UINT)(region.right - region.left) * 4, 0);
+    d3d11rt_update_subresource((ID3D11Resource*)s_p.text_tex, 0, &box, s_p.text_scratch, (UINT)(region.right - region.left) * 4, 0);
     *texture = s_p.text_srv;
     *legacy_w = (int)s_p.text_w;
     *legacy_h = (int)s_p.text_h;
@@ -517,6 +568,7 @@ void d3d11_present_frame(HWND window, const BYTE* bits, LONG pitch, const RECT* 
     if (++s_p.frames == 1)
         host_log("d3d11", "first frame presented: %ux%u RGB %lX/%lX/%lX expanded to B8G8R8A8", width, height,
                  format->dwRBitMask, format->dwGBitMask, format->dwBBitMask);
+    pace_frame();
 }
 
 /* The hardware path draws into the back buffer itself; the window is the game window. */
@@ -533,22 +585,49 @@ ID3D11RenderTargetView* present_target(HWND window, UINT width, UINT height) {
         log_hr("swap chain render target view", hr);
         return NULL;
     }
-    /* New or resized buffers hold undefined pixels; the frame covers them all, the clear makes that independent of it. */
+    /* New or resized buffers hold undefined pixels; the frame covers them all, the clear makes that independent of it.
+     * A new view follows ensure_resources, which gave this thread the immediate context. */
     ID3D11DeviceContext_ClearRenderTargetView(s_p.context, s_p.back_rtv, k_black);
     return s_p.back_rtv;
+}
+
+/* A frame the render thread presented, delivered on the guest thread in order. */
+static void queued_frame_presented(const d3d11rt_presented_t* p) {
+    fm_frame_rendered();
+    if (p->hr != S_OK) {
+        if (FAILED(p->hr) && !s_p.queued_failure) s_p.queued_failure = p->hr;
+        return;
+    }
+    fm_note_present(p->present_ms);
+    d3dr_frame_presented(p->present_ms);
+    window_host_frame_presented_at_ns(p->done_ns);
+    video_hd_main_presented();
+    if (++s_p.frames == 1) host_log("d3d11", "first frame presented by the render thread: %ux%u", s_p.width, s_p.height);
 }
 
 int present_submit(int vsync, unsigned generation) {
     HRESULT hr;
     LARGE_INTEGER start;
+    ID3D11DeviceContext* ctx = d3d11rt_ctx();
     if (!s_p.swapchain) return 0;
     if (s_p.back_rtv) {
-        video_test_overlay(s_p.device, s_p.context, s_p.back_rtv, (int)s_p.width, (int)s_p.height);
+        video_test_overlay(s_p.device, ctx, s_p.back_rtv, (int)s_p.width, (int)s_p.height);
         int64_t section = perf_section_begin();
-        debug_menu_overlay(s_p.device, s_p.context, s_p.back_rtv, (int)s_p.width, (int)s_p.height);
+        debug_menu_overlay(s_p.device, ctx, s_p.back_rtv, (int)s_p.width, (int)s_p.height);
         perf_section_end(PS_HUD_DRAW, section);
     }
     window_host_frame_commit(generation);
+    d3d11rt_on_presented(queued_frame_presented);
+    if (d3d11rt_present(s_p.swapchain, vsync && s_vsync ? 1 : 0, 0)) {
+        hr = s_p.queued_failure;
+        s_p.queued_failure = S_OK;
+        if (FAILED(hr)) {
+            handle_present_result(hr);
+            return 0;
+        }
+        pace_frame();
+        return 1;
+    }
     fm_frame_rendered();
     QueryPerformanceCounter(&start);
     hr = IDXGISwapChain_Present(s_p.swapchain, vsync && s_vsync ? 1 : 0, 0);
@@ -559,5 +638,6 @@ int present_submit(int vsync, unsigned generation) {
     window_host_frame_presented();
     video_hd_main_presented();
     if (++s_p.frames == 1) host_log("d3d11", "first frame presented by the hardware path: %ux%u", s_p.width, s_p.height);
+    pace_frame();
     return 1;
 }

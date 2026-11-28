@@ -3439,6 +3439,50 @@
    }
   },
   {
+   "id": "threaded-rendering",
+   "name": "Threaded rendering: a render thread executes the recorded GPU work (Direct3D 11 command lists, Vulkan submission and Present) behind a bounded frame queue with backpressure, idle waits by reason before CPU access, synchronous fallback; Low latency mode and the frame rate limit; the launcher's Threaded rendering, Frame queue, Low latency mode and Frame rate limit settings",
+   "owner": "render",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "render_queue_tests",
+     "file": "tests/render_queue_tests.c",
+     "pattern": "every packet once, in order, intact"
+    },
+    {
+     "suite": "render_queue_tests",
+     "file": "tests/render_queue_tests.c",
+     "pattern": "a frame beyond the limit waits for the render thread"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "ao_fog_tests",
+      "file": "tests/ao_fog_tests.c",
+      "pattern": "the picture the guest thread drew, pixel for pixel"
+     },
+     {
+      "suite": "render_queue_tests",
+      "file": "tests/render_queue_tests.c",
+      "pattern": "the render thread line"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "render_queue_tests",
+      "file": "tests/render_queue_tests.c",
+      "pattern": "nothing is lost after the render thread fails"
+     }
+    ]
+   }
+  },
+  {
    "id": "objectives",
    "name": "F3 Objectives: texts, language, the current objective selection",
    "owner": "overlay",

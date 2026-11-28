@@ -15,15 +15,18 @@ typedef struct {
 
 typedef struct {
     fm_hist_t interval;
-    unsigned long long rendered, stalls, gpu_n, elapsed_n;
+    unsigned long long rendered, stalls, gpu_n, elapsed_n, threaded;
     double cpu_sum, cpu_max, present_sum, present_max, gpu_sum, gpu_max, elapsed_sum, elapsed_max;
+    double producer_sum, pacing_sum;
+    unsigned depth_max;
     double counters[FM_COUNTERS];
     double timers[FM_TIMERS];
 } fm_acc_t;
 
 static struct {
-    int started, detail;
-    double last_now, window_start[2], pending_present;
+    int started, detail, render_thread;
+    double last_now, window_start[2], pending_present, pending_producer, pending_pacing;
+    unsigned depth;
     unsigned gameplay_run;
     uint64_t counters[FM_COUNTERS];
     double timers[FM_TIMERS];
@@ -160,6 +163,21 @@ void fm_note_present(double ms) {
 
 void fm_frame_rendered(void) { F.rendered++; }
 
+void fm_note_producer_wait(double ms) {
+    if (ms > 0.0) F.pending_producer += ms;
+}
+
+void fm_note_pacing(double ms) {
+    if (ms > 0.0) F.pending_pacing += ms;
+}
+
+void fm_set_render_thread(int on) { F.render_thread = on != 0; }
+
+void fm_note_queue_depth(unsigned depth) {
+    F.depth = depth;
+    F.counters[FM_RT_QUEUE_DEPTH] += depth;
+}
+
 void fm_sample_sections(void) {
     double now[PS_COUNT], d[PS_COUNT];
     for (int i = 0; i < PS_COUNT; i++) {
@@ -176,6 +194,10 @@ void fm_sample_sections(void) {
 static void frame_into(fm_acc_t* a, double interval, double cpu, double present, int stall) {
     hist_add(&a->interval, interval);
     a->rendered += F.rendered;
+    a->threaded += F.render_thread != 0;
+    a->producer_sum += F.pending_producer;
+    a->pacing_sum += F.pending_pacing;
+    if (F.depth > a->depth_max) a->depth_max = F.depth;
     a->stalls += stall != 0;
     a->cpu_sum += cpu;
     if (cpu > a->cpu_max) a->cpu_max = cpu;
@@ -190,10 +212,13 @@ static void clear_frame(void) {
     memset(F.timers, 0, sizeof F.timers);
     F.rendered = 0;
     F.pending_present = 0.0;
+    F.pending_producer = 0.0;
+    F.pending_pacing = 0.0;
+    F.depth = 0;
 }
 
 unsigned fm_frame_presented(double now_ms, int gameplay) {
-    double interval, cpu, present = F.pending_present;
+    double interval, cpu, present = F.pending_present, waited;
     unsigned closed = 0;
     int stall;
     fm_sample_sections();
@@ -207,7 +232,9 @@ unsigned fm_frame_presented(double now_ms, int gameplay) {
     if (interval < 0.0) interval = 0.0;
     F.last_now = now_ms;
     if (present > interval) present = interval;
-    cpu = interval - present;
+    /* With a render thread the Present call runs beside the guest thread: what the guest waited for is a queue slot. */
+    waited = (F.render_thread ? F.pending_producer : present) + F.pending_pacing;
+    cpu = waited < interval ? interval - waited : 0.0;
     stall = interval >= FM_STALL_MS;
     frame_into(&F.open[FM_SCOPE_OVERLAY], interval, cpu, present, stall);
     frame_into(&F.open[FM_SCOPE_WINDOW], interval, cpu, present, stall);
@@ -272,6 +299,10 @@ void fm_summary(fm_scope_t scope, fm_summary_t* out) {
     out->cpu_max_ms = a->cpu_max;
     out->present_ms = a->present_sum / frames;
     out->present_max_ms = a->present_max;
+    out->producer_wait_ms = a->producer_sum / frames;
+    out->pacing_ms = a->pacing_sum / frames;
+    out->threaded_frames = a->threaded;
+    out->queue_high_water = a->depth_max;
     for (int i = 0; i < FM_COUNTERS; i++) out->per_frame[i] = a->counters[i] / frames;
     for (int i = 0; i < FM_TIMERS; i++) out->timer_ms[i] = a->timers[i] / frames;
 }
@@ -337,6 +368,29 @@ void fm_format_overlay(const fm_summary_t* s, char* out, size_t cap) {
              "CPU/GPU polygons %.0f/%.0f\nterrain %.1f | physics %.1f | AI %.1f ms", s->fps, s->avg_ms, s->low1_fps,
              s->low01_fps, s->cpu_ms, s->present_ms, gpu, elapsed, c[FM_DRAW_CALLS], c[FM_BATCHES], c[FM_UPLOADS], c[FM_UPLOAD_BYTES] / 1048576.0,
              c[FM_READBACKS], c[FM_CPU_POLYGONS], c[FM_GPU_POLYGONS], t[FM_T_TERRAIN], t[FM_T_PHYSICS], t[FM_T_AI]);
+    if (s->threaded_frames || s->pacing_ms > 0.0) {
+        size_t used = strlen(out);
+        if (used + 1 < cap)
+            snprintf(out + used, cap - used, "\nqueue %.1f | slot wait %.1f | pacing %.1f ms", c[FM_RT_QUEUE_DEPTH],
+                     s->producer_wait_ms, s->pacing_ms);
+    }
+}
+
+int fm_format_threading(const fm_summary_t* s, char* out, size_t cap) {
+    const double* c = s->per_frame;
+    const double* t = s->timer_ms;
+    if (!cap) return 0;
+    out[0] = 0;
+    if (!s->frames || (!s->threaded_frames && s->pacing_ms <= 0.0)) return 0;
+    snprintf(out, cap, "render thread %.0f%% of frames (%.2f executed there, %.2f on the guest thread) | guest thread %.2f ms, "
+             "queue slot wait %.2f ms, pacing wait %.2f ms, waits for an idle render thread %.2f ms (%.2f) | recording "
+             "closed %.2f ms, render thread busy %.2f ms (replay %.2f ms), idle %.2f ms | queue depth "
+             "%.2f (high %u), packets %.2f (%.0f bytes), snapshot %.3f MB",
+             100.0 * (double)s->threaded_frames / (double)s->frames, c[FM_RT_FRAMES_ASYNC], c[FM_RT_FRAMES_SYNC], s->cpu_ms,
+             s->producer_wait_ms, s->pacing_ms, t[FM_T_BARRIER_WAIT], c[FM_RT_BARRIERS], t[FM_T_RECORD], t[FM_T_RENDER_EXEC],
+             t[FM_T_REPLAY], t[FM_T_CONSUMER_WAIT], c[FM_RT_QUEUE_DEPTH], s->queue_high_water,
+             c[FM_RT_PACKETS], c[FM_RT_PAYLOAD_BYTES], c[FM_RT_SNAPSHOT_BYTES] / 1048576.0);
+    return 1;
 }
 
 static void log_scope(fm_log_fn log, fm_scope_t scope, const char* label) {
@@ -348,6 +402,7 @@ static void log_scope(fm_log_fn log, fm_scope_t scope, const char* label) {
     log(line);
     fm_format_work(&s, line, sizeof line);
     log(line);
+    if (fm_format_threading(&s, line, sizeof line)) log(line);
 }
 
 void fm_log_summary(fm_log_fn log) {

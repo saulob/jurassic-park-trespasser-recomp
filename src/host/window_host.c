@@ -610,9 +610,27 @@ static void log_perf_window(void) {
     host_log_perf("perf", "%s", line);
 }
 
+/* A render thread's Present time (performance counter), 0: the frame was presented just now. */
+static int64_t s_presented_at;
+
+double window_host_refresh_hz(void) {
+    MONITORINFOEXA info;
+    DEVMODEA mode;
+    HMONITOR monitor = MonitorFromWindow(s.game, MONITOR_DEFAULTTOPRIMARY);
+    memset(&info, 0, sizeof info);
+    info.cbSize = sizeof info;
+    memset(&mode, 0, sizeof mode);
+    mode.dmSize = sizeof mode;
+    if (!monitor || !GetMonitorInfoA(monitor, (MONITORINFO*)&info) ||
+        !EnumDisplaySettingsA(info.szDevice, ENUM_CURRENT_SETTINGS, &mode))
+        return 0.0;
+    /* 0 and 1 mean the hardware's default rate, which Windows does not name. */
+    return mode.dmDisplayFrequency > 1 ? (double)mode.dmDisplayFrequency : 0.0;
+}
+
 /* The only frame source: a successful IDXGISwapChain::Present, whatever the renderer. */
 void window_host_frame_presented(void) {
-    int64_t now = qpc_now();
+    int64_t now = s_presented_at ? s_presented_at : qpc_now();
     fm_set_detail(s.frame_counter == FM_OVERLAY_PERF || host_perf_logging());
     if ((fm_frame_presented((double)now * 1000.0 / (double)s.qpc_frequency.QuadPart, gameplay_frame()) & FM_CLOSED_WINDOW) &&
         host_perf_logging())
@@ -623,6 +641,12 @@ void window_host_frame_presented(void) {
         refresh_title();
     }
     update_input("frame");
+}
+
+void window_host_frame_presented_at_ns(int64_t done_ns) {
+    s_presented_at = (int64_t)((double)done_ns * (double)s.qpc_frequency.QuadPart / 1e9);
+    window_host_frame_presented();
+    s_presented_at = 0;
 }
 
 void window_host_presentation_target(int ready) {

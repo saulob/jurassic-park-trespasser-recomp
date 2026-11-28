@@ -22,6 +22,9 @@ typedef struct {
     int ao_level;
     int water_refraction;
     int enhanced_sky;
+    int threaded;          /* the Threaded rendering setting */
+    unsigned frame_queue;  /* jpt_frame_queue_depth: frames recorded ahead of the render thread */
+    int low_latency;
 } jpt_win_renderer_cfg_t;
 
 typedef struct {

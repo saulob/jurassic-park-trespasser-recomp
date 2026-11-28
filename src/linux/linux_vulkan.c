@@ -4,11 +4,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <SDL3/SDL_video.h>
+
 #include "jpt_display.h"
 #include "jpt_present_policy.h"
 #include "linux_d3d.h"
 #include "linux_log.h"
 #include "frame_metrics.h"
+#include "frame_pacing.h"
+#include "render_queue_metrics.h"
 #include "perf_sections.h"
 #include "vk_context.h"
 #include "vk_renderer.h"
@@ -32,11 +36,30 @@ typedef struct {
     int fullscreen;
     uint8_t* frame_rgba;
     size_t frame_rgba_cap;
+    jpt_rq_stats_t rq_fed;
+    struct SDL_Window* window;
 } lx_vk_state_t;
 
 static lx_vk_state_t g_vk;
 
+static double lx_display_refresh_hz(void) {
+    const SDL_DisplayMode* mode;
+    SDL_DisplayID display;
+    if (!g_vk.window) return 0.0;
+    display = SDL_GetDisplayForWindow(g_vk.window);
+    mode = display ? SDL_GetCurrentDisplayMode(display) : NULL;
+    return mode && mode->refresh_rate > 0.0f ? (double)mode->refresh_rate : 0.0;
+}
+
 static const lx_gpu_ops_t k_gpu_ops;
+
+/* The Linux host times frames when it presents them (linux_screen.c); a frame the render thread executed adds its
+ * Present time and counts as rendered. */
+static void queued_frame_presented(void* user, const jpt_vk_presented_t* p) {
+    (void)user;
+    fm_frame_rendered();
+    if (p->presented) fm_note_present(p->present_ms);
+}
 
 static void vk_log_bridge(const char* msg, void* user) {
     (void)user;
@@ -63,6 +86,8 @@ void lx_vk_configure(const jpt_config_t* cfg, const char* cache_dir) {
 
     if (cfg) g_vk.cfg = *cfg;
     else jpt_config_defaults(&g_vk.cfg);
+    frame_pacing_configure(g_vk.cfg.fps_limit, g_vk.cfg.vsync);
+    frame_pacing_set_refresh_source(lx_display_refresh_hz);
 
     jpt_renderer_select_request(g_vk.cfg.renderer_from_ini, (jpt_renderer_t)g_vk.cfg.renderer, g_vk.env_renderer,
                                 g_vk.cli_renderer, &rsel);
@@ -137,6 +162,7 @@ int lx_vk_attach_window(struct SDL_Window* window, uint32_t width, uint32_t heig
 
     memset(&desc, 0, sizeof desc);
     desc.window = window;
+    g_vk.window = window;
     desc.gpu_request = g_vk.cfg.graphics_card;
     desc.cache_path = g_vk.cache_path[0] ? g_vk.cache_path : NULL;
     desc.log_fn = vk_log_bridge;
@@ -166,6 +192,13 @@ int lx_vk_attach_window(struct SDL_Window* window, uint32_t width, uint32_t heig
         return 0;
     }
 
+    if (g_vk.cfg.threaded_rendering) {
+        int threaded = jpt_vk_renderer_set_threading(g_vk.renderer, 1, queued_frame_presented, NULL);
+        jpt_vk_renderer_queue_stats(g_vk.renderer, &g_vk.rq_fed);
+        fm_set_render_thread(threaded && g_vk.rq_fed.fallback == JPT_RQ_FALLBACK_NONE);
+        lx_log("vulkan", "threaded rendering: %s; one frame queued for the render thread at most (two frame slots)",
+               threaded ? jpt_rq_fallback_name(g_vk.rq_fed.fallback) : "could not start");
+    }
     g_vk.rt_w = desc.cfg.internal_w;
     g_vk.rt_h = desc.cfg.internal_h;
     g_vk.win_w = width;
@@ -262,13 +295,27 @@ static void feed_frame_metrics(void) {
     prev = now;
 }
 
+static void latency_wait(void) {
+    if (g_vk.renderer) jpt_vk_renderer_latency_wait(g_vk.renderer);
+}
+
 static void close_frame(void) {
     int64_t start = perf_section_begin();
-    fm_frame_rendered();
+    int queued = jpt_vk_renderer_threaded(g_vk.renderer), ok;
+    if (!queued) fm_frame_rendered();
     jpt_vk_renderer_set_timings(g_vk.renderer, fm_detail());
-    if (jpt_vk_renderer_end_and_present(g_vk.renderer)) fm_note_present((double)(perf_section_begin() - start) / 1e6);
+    ok = jpt_vk_renderer_end_and_present(g_vk.renderer);
+    if (ok && !queued) fm_note_present((double)(perf_section_begin() - start) / 1e6);
+    if (queued) {
+        jpt_rq_stats_t now;
+        jpt_vk_renderer_poll(g_vk.renderer);
+        jpt_vk_renderer_queue_stats(g_vk.renderer, &now);
+        fm_note_queue_depth((unsigned)(now.packets - now.frames_async - now.frames_sync));
+        rq_metrics_feed(&now, &g_vk.rq_fed);
+    }
     feed_frame_metrics();
     g_vk.scene_begun = 0;
+    if (ok) frame_pacing_end_frame(g_vk.cfg.low_latency ? latency_wait : NULL);
 }
 
 /* The picture in its own shape inside the whole window (as the SDL renderer shows it), whatever shape the 3D target has. */

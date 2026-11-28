@@ -132,6 +132,10 @@ void window_host_frame_commit(unsigned generation);
 void window_host_clear_display(HWND window);
 HWND window_host_surface(HWND window);
 void window_host_frame_presented(void);
+/* The same for a frame a render thread presented, at that time (jpt_rq_now_ns). */
+void window_host_frame_presented_at_ns(int64_t done_ns);
+/* The refresh rate of the monitor showing the game window; 0 when unknown. */
+double window_host_refresh_hz(void);
 /* A swap chain was made for the presentation surface (1) or released (0). */
 void window_host_presentation_target(int ready);
 void window_host_release_cursor(void);
@@ -308,6 +312,8 @@ void d3dr_render_box(unsigned* w, unsigned* h);
 /* video_hd.c: the game's Smacker videos (CVideoWnd::Play) presented in HD on a surface of their own. */
 void video_hd_install(void);
 /* A present of the game's screen; 1 when the video surface showed it. gamma: DDGAMMARAMP. */
+/* An HD video is playing: its frames are drawn with the immediate context. */
+int video_hd_playing(void);
 int video_hd_present(HWND window, const BYTE* bits, LONG pitch, const RECT* source, int rgb565, const uint16_t* gamma);
 /* After each Present of the game's own surface. */
 void video_hd_main_presented(void);

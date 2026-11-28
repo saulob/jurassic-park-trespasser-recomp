@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "jpt_render_queue.h"
 #include "jpt_render_seam.h"
 #include "jpt_video_pass.h"
 #include "vk_context.h"
@@ -284,8 +285,24 @@ int jpt_vk_renderer_flush_overlays(jpt_vk_renderer_t* r, uint32_t legacy_w, uint
 int jpt_vk_renderer_draw_overlay(jpt_vk_renderer_t* r, const uint32_t* bgra, size_t bgra_pitch_pixels,
                                  const jpt_render_rect_t* box, uint32_t legacy_w, uint32_t legacy_h, int opaque);
 
-/* Ends scene, runs MSAA resolve, AO, overlays, and presents to swapchain (or headless target). */
+/* Ends scene, runs MSAA resolve, AO, overlays, and presents to swapchain (or headless target). With threaded rendering
+ * the submission and Present are queued for the render thread; 1 then means queued. */
 int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r);
+
+typedef struct {
+    int presented;     /* vkQueuePresentKHR succeeded (suboptimal included) */
+    double present_ms; /* the render thread's time in vkQueuePresentKHR */
+    int64_t done_ns;   /* jpt_rq_now_ns at the end of the submission */
+} jpt_vk_presented_t;
+typedef void (*jpt_vk_presented_fn)(void* user, const jpt_vk_presented_t* p);
+
+/* Between frames. presented is called on this thread, in order, for each frame the render thread executed. */
+int jpt_vk_renderer_set_threading(jpt_vk_renderer_t* r, int threaded, jpt_vk_presented_fn presented, void* user);
+int jpt_vk_renderer_threaded(const jpt_vk_renderer_t* r);
+void jpt_vk_renderer_poll(jpt_vk_renderer_t* r);
+void jpt_vk_renderer_queue_stats(const jpt_vk_renderer_t* r, jpt_rq_stats_t* out);
+/* Low latency mode: returns once the GPU has finished the last frame submitted (at most one second). */
+void jpt_vk_renderer_latency_wait(jpt_vk_renderer_t* r);
 
 /* Readback helpers (save previews, backbuffer Lock coherence, headless visual parity tests). */
 int jpt_vk_renderer_readback_rgba(jpt_vk_renderer_t* r, uint8_t* dst_rgba, uint32_t* out_w, uint32_t* out_h,

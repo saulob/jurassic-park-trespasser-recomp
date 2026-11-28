@@ -31,6 +31,7 @@ namespace {
 struct Panel {
     ImGuiContext* context = nullptr;
     const void* device = nullptr;
+    const void* device_context = nullptr;
     std::chrono::steady_clock::time_point last{};
     float scale = 0.0f;
     ImFont* vector = nullptr;
@@ -93,8 +94,24 @@ void create_context() {
 }
 
 #ifdef _WIN32
+// The DX11 backend draws through the context it was given: when the renderer starts or stops recording for its render
+// thread, the backend moves to the new context and the panel keeps its state.
+bool rebind(ID3D11Device* device, ID3D11DeviceContext* context) {
+    ImGui_ImplDX11_Shutdown();
+    if (!ImGui_ImplDX11_Init(device, context)) {
+        g_panel.device = nullptr;
+        shut_down();
+        return false;
+    }
+    g_panel.device_context = context;
+    return true;
+}
+
 bool start(ID3D11Device* device, ID3D11DeviceContext* context) {
-    if (g_panel.context && g_panel.device == device) return current();
+    if (g_panel.context && g_panel.device == device) {
+        if (!current()) return false;
+        return g_panel.device_context == context || rebind(device, context);
+    }
     shut_down();
     create_context();
     if (!ImGui_ImplDX11_Init(device, context)) {
@@ -103,6 +120,7 @@ bool start(ID3D11Device* device, ID3D11DeviceContext* context) {
         return false;
     }
     g_panel.device = device;
+    g_panel.device_context = context;
     g_panel.last = std::chrono::steady_clock::now();
     return true;
 }

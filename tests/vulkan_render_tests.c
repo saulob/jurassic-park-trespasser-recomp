@@ -1258,6 +1258,72 @@ static void run_overlay_batch_fixture(void) {
     jpt_vk_renderer_destroy(r);
 }
 
+/* The same frames with the render thread owning queue submission: the picture unchanged, a texture rewritten between
+ * frames seen only by the frames after it, every frame reported once. */
+static int s_queued_frames;
+static void count_queued(void* user, const jpt_vk_presented_t* p) {
+    (void)user;
+    (void)p;
+    s_queued_frames++;
+}
+
+static void run_threaded_fixture(void) {
+    static uint8_t pictures[2][2][64 * 64 * 4];
+    uint16_t texels[16 * 16];
+    jpt_render_tex_desc_t td;
+    jpt_render_vertex_t quad[4] = {
+        make_v(0, 0, 0.5f, 0xFFFFFFFFu, 0xFF000000u, 0, 0), make_v(64, 0, 0.5f, 0xFFFFFFFFu, 0xFF000000u, 1, 0),
+        make_v(64, 64, 0.5f, 0xFFFFFFFFu, 0xFF000000u, 1, 1), make_v(0, 64, 0.5f, 0xFFFFFFFFu, 0xFF000000u, 0, 1),
+    };
+    for (int threaded = 0; threaded <= 1; threaded++) {
+        jpt_vk_renderer_t* r = open_renderer(64, 64, 1);
+        jpt_rq_stats_t stats;
+        jpt_render_state_t st = default_state();
+        uint32_t rw = 0, rh = 0;
+        uint64_t tex;
+        if (!r) return;
+        s_queued_frames = 0;
+        CHECK(jpt_vk_renderer_set_threading(r, threaded, count_queued, NULL) && jpt_vk_renderer_threaded(r) == threaded,
+              "threaded rendering %s", threaded ? "on" : "off");
+        memset(&td, 0, sizeof td);
+        td.width = td.height = 16;
+        td.format = JPT_TEXFMT_RGB565;
+        fill_square(texels, 16, 0x07E0u);
+        tex = jpt_vk_renderer_create_texture(r, &td, texels);
+        st.has_texture = 1;
+        st.texture_id = tex;
+        for (int f = 0; f < 24; f++) {
+            if (f == 12) {
+                fill_square(texels, 16, 0xF800u);
+                CHECK(jpt_vk_renderer_update_texture(r, tex, &td, texels, NULL), "texture rewritten between frames");
+            }
+            CHECK(jpt_vk_renderer_begin_frame(r), "frame %d begins", f);
+            jpt_vk_renderer_clear(r, 1, 0xFF000000u | (uint32_t)f * 0x0A0A0Au, 1, 0.0f, 1, 0);
+            jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, quad, 4, NULL, NULL, 0);
+            CHECK(jpt_vk_renderer_end_and_present(r), "frame %d queued", f);
+            if (f == 11 || f == 23)
+                CHECK(jpt_vk_renderer_readback_rgba(r, pictures[threaded][f == 23], &rw, &rh, sizeof pictures[0][0]) && rw == 64,
+                      "readback after frame %d", f);
+        }
+        jpt_vk_renderer_poll(r);
+        if (threaded) {
+            jpt_vk_renderer_queue_stats(r, &stats);
+            CHECK(stats.frames == 24 && stats.frames_async == 24 && stats.frames_sync == 0, "24 frames on the render thread (%llu)",
+                  stats.frames_async);
+            CHECK(stats.frames_high_water <= 1, "one frame queued at most (%u)", stats.frames_high_water);
+            CHECK(stats.barriers[JPT_RQ_BARRIER_READBACK] >= 2, "each readback waited for the render thread");
+            CHECK(s_queued_frames == 24, "every frame reported once (%d)", s_queued_frames);
+        }
+        CHECK(!jpt_vk_renderer_validation_enabled(r) || jpt_vk_renderer_validation_errors(r) == 0,
+              "threaded %d: no Vulkan validation errors (%ld)", threaded, jpt_vk_renderer_validation_errors(r));
+        jpt_vk_renderer_destroy_texture(r, tex);
+        jpt_vk_renderer_destroy(r);
+    }
+    CHECK(near_rgb(px_at(pictures[0][0], 64, 32, 32), 0, 255, 0, 4) && near_rgb(px_at(pictures[0][1], 64, 32, 32), 255, 0, 0, 4),
+          "the old texels before the rewrite, the new after it");
+    CHECK(!memcmp(pictures[0], pictures[1], sizeof pictures[0]), "the render thread draws the same pictures");
+}
+
 int main(void) {
     jpt_vk_probe_result_t probe;
     int avail = jpt_vk_probe_headless("", &probe);
@@ -1282,6 +1348,7 @@ int main(void) {
     run_ui_overlay_fixture();
     run_ui_additive_fixture();
     run_overlay_batch_fixture();
+    run_threaded_fixture();
     if (g_failures) {
         fprintf(stderr, "vulkan_render_tests: %d failure(s)\n", g_failures);
         return 1;

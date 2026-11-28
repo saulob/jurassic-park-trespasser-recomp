@@ -1,8 +1,8 @@
 # Performance measurement and the renderer roadmap
 
 This page covers what the port measures about frame pacing and renderer work, how to compare two builds on the same
-scene, what Lot 1 of the Graphics & Performance update found and changed, and the smallest changes Lot 2 (render
-thread, frame queue, low-latency presentation) needs.
+scene, what Lot 1 of the Graphics & Performance update found and changed, and what Lot 2 (render thread, frame queue,
+low-latency presentation, frame rate limit) implements.
 
 ## What is measured
 
@@ -17,7 +17,7 @@ guest thread and makes no device calls.
 | p50, p95, p99, p99.9 | nearest-rank percentiles of the frame time. Bins are 0.1 ms wide; a bin reports the mean of its own samples. Intervals of 200 ms or more are kept exactly. |
 | 1% low, 0.1% low | 1000 divided by the mean frame time of the slowest ceil(1%) and ceil(0.1%) of the frames. With fewer than 100 frames, the 1% low is the single slowest frame. |
 | Present wait | time the CPU spent inside the Present call: VSync, swap-chain throttling and, on Vulkan, submission and the frame fence. |
-| CPU | frame time minus present wait. |
+| CPU | the guest thread's time: frame time minus present wait (with a render thread, minus the wait for a queue slot instead) and minus the pacing wait (Lot 2). |
 | GPU execution | time the GPU spent executing the frame's command buffers, from timestamps around them; gaps between the frame's submissions are not counted. Vulkan (Windows and Linux) measures it. D3D11 cannot separate execution from waiting in its immediate context, so it shows N/A. |
 | GPU elapsed | the GPU timeline from the frame's first timestamp to its last, any time the GPU waited for the CPU in between included. It is never shorter than GPU execution and is not GPU load. D3D11: from the frame's first BeginScene or present pass to just before Present. Vulkan: the frame's first to last timestamp, gaps between its submissions included. |
 | Draw calls, batches | guest DrawPrimitive calls; draws submitted to the GPU API. |
@@ -110,37 +110,104 @@ Changes in Lot 1:
 
 No FPS change is claimed until runs of the comparison procedure above show one.
 
-## Lot 2: the smallest viable architecture
+## Lot 2: render thread, frame queue and low latency
 
-Today everything (guest code, D3D6 translation, D3D11 or Vulkan calls, Present) runs on the guest thread, which owns
-the D3D11 immediate context. The boundaries Lot 2 needs:
+Lot 2 is opt-in (Graphics page: Threaded rendering, Frame queue, Low latency mode, Frame rate limit; docs\LAUNCHER.md).
+With Threaded rendering Off and the other three at their defaults, the renderers run exactly as in Lot 1.
 
-1. **Command capture at the backend seam.** `jpt_win_backend_ops_t` (`renderer_backend.h`) is already the single entry
-   point for every renderer call. Lot 2 inserts one recorder between `d3dr_*` and the backend: the draw arguments, the
-   state values the backend would read, and the vertex and index data (copied out of guest memory into a per-frame
-   arena) become plain-data commands. Texture contents are passed by generation: a texture's upload is recorded with
-   the converted rows, never a guest pointer.
-2. **One render thread owning the device.** It replays commands into the existing D3D11 or Vulkan backend, so the
-   backends do not change. All D3D11 calls move there: the immediate context is not thread-safe.
-3. **Two frames in flight.** The guest records frame N+1 while the render thread replays frame N. Flip enqueues "end
-   of frame" and waits only for the slot two frames back.
-4. **Synchronous fences for CPU access.** A Lock, GetDC or Blt of a render target, `readback_last_frame`, a device
-   loss or a resize flushes the queue and waits for the render thread before `target_sync` decides. This keeps
-   today's ordering and semantics exactly; the existing deferred page-guarded Locks keep most of these free.
-5. **Resource lifetime.** Release of textures, targets and pools is recorded as a command and done when the frame that
-   last used them has passed (deferred destruction per frame slot). Parked textures and pools stay on the render
-   thread.
-6. **Presentation.** Present moves to the render thread, with a flip-model swap chain, a frame-latency waitable
-   object, maximum latency 1 or 2, and the guest waiting on it before it samples input and simulates. That is the
-   UnleashedRecomp placement (`WaitOnSwapChain` at the start of the update); on Vulkan, use present IDs and present
-   wait as plume does.
-7. **Metrics.** `frame_metrics` stays on the guest thread. The render thread hands back its submit time, GPU samples
-   and queue depth with each retired frame.
+### What runs where
 
-Lot 2 does not need: shader or pipeline workers (D3D11 state objects are created on demand and the cache hit rate is
-logged), texture preparation workers, descriptor indexing, GPU geometry processing or frame interpolation. Those belong
-to Lots 3, 4 and 8. Lot 8 also needs stable object and camera identifiers from the guest, as Zelda64Recomp's transform
-tagging provides; the command recorder is where they would be attached.
+- **Render queue** (`src/common/jpt_render_queue.c`, both hosts). A ring of 8 fixed-size packets (96 bytes each, copied
+  by value, no allocation per packet) and one render thread. The guest thread submits, the render thread executes in
+  submission order, and completions come back to the guest thread in order from submit, poll and drain. A frame packet
+  waits (condition variable, no spinning) while the Frame queue's number of frames is pending; a drain waits until the
+  render thread is idle and is counted by reason. A render thread that cannot start, or a packet that fails fatally,
+  leaves a working queue that executes on the guest thread (the synchronous fallback); nothing queued is dropped.
+- **Direct3D 11** (`src/host/ddraw/d3d11_render_thread.c`). Every renderer call goes through the recording context: a
+  deferred context while threaded, the immediate one otherwise. At Present the deferred context is closed into a command
+  list and queued with the Present; the render thread runs `ExecuteCommandList`, `Present` and the timestamp reads. The
+  existing batching is unchanged: a command list holds the same ~55 draws a frame the batching already produces, not
+  the game's ~4,500 DrawPrimitive calls. Command lists keep their resources referenced, so a texture or target released
+  by the game stays alive until the list that uses it has run; `UpdateSubresource` and `Map(DISCARD)` copy their data
+  into the list, so a later change never reaches an earlier draw.
+- **Vulkan** (`src/vulkan/vk_renderer.c`, `vk_swapchain.c`; Windows and Linux). The guest thread records the frame's
+  command buffer as before; the render thread owns `vkQueueSubmit` and `vkQueuePresentKHR`. The swap chain image is
+  acquired just before the frame's last pass, once the render thread has presented the frames before it (the swap chain
+  and queue are externally synchronised). A frame slot is reused only after its previous submission ran. With two frame
+  slots, one frame is queued for the render thread at most.
+- **Frame pacing** (`src/host/frame_pacing.c`). At the end of each frame, after Present (or after queuing it) and before
+  the game goes on to sample input: the Low latency wait, then the Frame rate limit (a deadline on a high-resolution
+  waitable timer; a late frame restarts the schedule instead of bursting). With VSync on, a limit at or above the refresh
+  rate adds no second wait.
+
+### What stays synchronous, and why
+
+The guest thread takes the immediate context (Direct3D 11) or the queue (Vulkan) only after the render thread has
+executed everything before; the recording resumes at the next scene, batch, clear or present pass.
+
+| Operation | Why |
+|---|---|
+| Render target and front-buffer readbacks (`Map(READ)`), pixel calibration, CPU-polygon box reads | the CPU needs the GPU's pixels; the pack and copy are recorded first, so the read sees every earlier draw |
+| Swap chain resize and recreation, device loss and release | the back buffers and device must be idle |
+| HD video frames (`video_hd`) | they draw and present through their own swap chain on the immediate context |
+| Vulkan mid-frame flushes, one-shot copies, `vkDeviceWaitIdle` users | the queue is externally synchronised |
+| Software renderer | no GPU recording |
+
+Lot 1's readback avoidance (deferred page-guarded Locks, store-only callers, regional captures) is unchanged, so these
+waits stay as rare as the readbacks they guard (log 446: 0.001 MB of readback per gameplay frame).
+
+### Low latency mode
+
+Direct3D 11: a flip-model swap chain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, maximum frame
+latency 1, and the wait on its object before the next frame starts; without a waitable swap chain,
+`IDXGIDevice1::SetMaximumFrameLatency(1)`. Vulkan: the next frame starts once the GPU has finished the previous one
+(its fence). `VK_KHR_present_id` and `VK_KHR_present_wait` are not used: `vkWaitForPresentKHR` needs the swap chain
+externally synchronised with the render thread's Present, which would undo the overlap. Low latency keeps the Frame
+queue at 1.
+
+### Metrics added
+
+The Lot 1 timing and work lines keep their shape. A third line is logged for a scope (and a ninth line shown in the F6
+overlay) only when a render thread or a pacing wait was active:
+
+| Metric | Definition |
+|---|---|
+| Guest thread | the frame interval minus the wait for a queue slot (threaded) or the present wait (not threaded), minus the pacing wait. This is the "CPU" value of the timing line. |
+| Queue slot wait | guest thread blocked by the Frame queue (backpressure) |
+| Pacing wait | Low latency wait plus Frame rate limit wait |
+| Waits for an idle render thread | drains before readbacks, resizes and the other synchronous operations, with their count |
+| Recording closed | `FinishCommandList` (Direct3D 11) on the guest thread |
+| Render thread busy / replay / idle | the render thread's whole packet execution, its `ExecuteCommandList` part, its idle time |
+| Queue depth | packets pending after each frame's submission, average and high water |
+| Packets, packet bytes, snapshot | packets per frame, their bytes, and bytes copied into command lists (uploads, buffer writes) |
+| Frames on the render thread / on the guest thread | frames executed asynchronously / by the synchronous fallback |
+
+With a render thread, **present wait** is still the time inside Present, measured on the render thread; frames count
+as rendered and presented only when the render thread has called Present, never when queued. At exit the log has a
+`[renderer] threaded rendering (Direct3D 11)` or `[vulkan] threaded rendering` line with totals, the waits by reason
+and the fallback reason. On Linux the frame interval is still taken where the host presents (`linux_screen.c`); the
+render thread's frames and Present times are added from the completions.
+
+### Comparing Lot 1 and Lot 2
+
+Reference: log 446 (Lot 1, Release clang-cl x86, RTX 4070, Direct3D 11, English 1.0.116, Beach, 2560x1440 internal on
+a 1920x1080 60 Hz monitor, borderless, VSync On, Nearest, MSAA 1x, AO Off, water refraction and enhanced sky On,
+Movement Speed 5x, Jump Height 2x, Invulnerability): 5362 gameplay frames, 53.2 FPS, 18.81 ms average, p50 16.66,
+p95 31.74, p99 34.04, p99.9 36.90, 1% low 27.6 FPS, 0.1% low 21.2 FPS, CPU 16.38 ms, present wait 2.43 ms, GPU
+elapsed 10.60 ms.
+
+Same build, save, route, settings and cheats for every run; `--perf-log`; three runs per configuration; quit from the
+menu so the exit summary is written.
+
+- **A. VSync On, Frame rate limit Unlimited** (reproduces log 446): Threaded rendering Off, then On (Frame queue 1),
+  then On (Frame queue 2).
+- **B. VSync Off, Frame rate limit Unlimited** (rendering throughput): the same three.
+- Optional: Low latency mode On with Threaded rendering On, VSync On.
+
+Compare the `[perf] gameplay` timing line (FPS, average, p95, p99, 1% and 0.1% lows, CPU = guest thread, present
+wait), the third `[perf] gameplay` line (queue slot wait, waits for an idle render thread, render thread busy, queue
+depth), the exit `threaded rendering` line, and `address space ... in use (peak ...)` for memory. A difference smaller
+than the spread between runs of one configuration is not a result. No gain is claimed before these runs exist.
 
 ## Upstream references
 
