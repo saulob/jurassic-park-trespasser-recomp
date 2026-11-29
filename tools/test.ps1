@@ -289,6 +289,7 @@ $s = 'Graphics'
 Add-Exes $s @(
     , @('lighting_tests', 'Lighting Enhanced (default) and Original: keys, saved Original, missing-key default, Reset to Default, the developer override, view-space reconstruction, normals, relief and contact shadows', 50)
     , @('ao_tests', 'ambient occlusion levels, configuration and the ASSAO pass on a WARP device', 150)
+    , @('post_process_tests', 'SMAA 1x and FidelityFX CAS with the production shaders and lookup tables on WARP: comparison images, UI exclusion, real multisample alpha to coverage, filtering and mipmap rules, configuration and comparison hotkeys', 200)
     , @('ao_fog_tests', 'ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device: levels, vegetation, sky, translucency, gamma, MSAA, resize, device recreation, threaded rendering against the guest thread pixel for pixel', 150)
     , @('ce_gpu_tests', 'water refraction, enhanced sky and enhanced lighting shaders on a WARP device', 50)
     , @('video_tests', 'HD video presentation and GPU passes on a WARP device', 300)
@@ -435,7 +436,7 @@ Add-Suite $s 'check' 'working tree unchanged' 'no tracked, staged or untracked f
 
 # Memory class for the scheduler. Heavy: a GPU, WARP or Vulkan device, large images, compilers in WSL or nested gates. Checks run
 # inside this process and are light; everything else is normal.
-$heavySuites = 'host_tests', 'frontend_tests', 'debug_menu_tests', 'launcher_tests', 'ao_tests', 'ao_fog_tests', 'ce_gpu_tests',
+$heavySuites = 'host_tests', 'frontend_tests', 'debug_menu_tests', 'launcher_tests', 'ao_tests', 'ao_fog_tests', 'post_process_tests', 'ce_gpu_tests',
     'video_tests', 'video_vulkan_tests', 'script_draw_tests', 'vulkan_policy_tests', 'vulkan_render_tests', 'vulkan_runtime_tests',
     'renderer_benchmark_d3d11_tests', 'renderer_benchmark_vulkan_tests', 'linux audio probe', 'tests\gate_tests.ps1'
 foreach ($suite in $suites) {

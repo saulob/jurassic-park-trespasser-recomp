@@ -10,6 +10,8 @@
 
 #include "jpt_config.h"
 #include "jpt_lighting.h"
+#include "jpt_post.h"
+#include "jpt_smaa_data.h"
 #include "jpt_render_queue.h"
 #include "jpt_blob_cache.h"
 #include "jpt_worker_pool.h"
@@ -290,6 +292,10 @@ struct jpt_vk_renderer_s {
     VkDescriptorSet ao_blur_h_ds;
     VkDescriptorSet ao_blur_v_ds;
     VkDescriptorSet ao_apply_ds;
+    VkDescriptorSet smaa_edge_ds;
+    VkDescriptorSet smaa_weights_ds;
+    VkDescriptorSet smaa_blend_ds;
+    VkDescriptorSet cas_ds;
 
     /* Samplers */
     VkSampler world_samplers[JPT_VK_WORLD_SAMPLERS]; /* class * 4 + address: mips, point, min point mag linear, min linear mag point, no mips */
@@ -300,6 +306,7 @@ struct jpt_vk_renderer_s {
     VkRenderPass scene_rp_load;
     VkRenderPass scene_rp_clear;
     VkRenderPass resolved_rp_load;
+    VkRenderPass post_rp;
     VkRenderPass r32_rp;
     VkRenderPass r8_rp;
 
@@ -317,6 +324,23 @@ struct jpt_vk_renderer_s {
     jpt_vk_allocation_t scene_behind_alloc;
     VkImageView scene_behind_view;
 
+    /* SMAA 1x and CAS: scene_post is the ping-pong source and the SMAA neighbourhood target. */
+    VkImage scene_post;
+    jpt_vk_allocation_t scene_post_alloc;
+    VkImageView scene_post_view;
+    VkImage smaa_edges;
+    jpt_vk_allocation_t smaa_edges_alloc;
+    VkImageView smaa_edges_view;
+    VkImage smaa_blend;
+    jpt_vk_allocation_t smaa_blend_alloc;
+    VkImageView smaa_blend_view;
+    VkImage smaa_area;
+    jpt_vk_allocation_t smaa_area_alloc;
+    VkImageView smaa_area_view;
+    VkImage smaa_search;
+    jpt_vk_allocation_t smaa_search_alloc;
+    VkImageView smaa_search_view;
+
     VkImage last_img;
     jpt_vk_allocation_t last_alloc;
     VkImageView last_view;
@@ -331,6 +355,9 @@ struct jpt_vk_renderer_s {
 
     VkFramebuffer scene_fb;
     VkFramebuffer resolved_fb;
+    VkFramebuffer post_fb;
+    VkFramebuffer smaa_edges_fb;
+    VkFramebuffer smaa_blend_fb;
 
     /* AO targets */
     VkImage ao_lin_depth;
@@ -426,6 +453,10 @@ struct jpt_vk_renderer_s {
     VkPipeline ao_apply_pipe;
     VkPipeline present_light_pipe;
     VkPipeline present_light_msaa_pipe;
+    VkPipeline smaa_edge_pipe;
+    VkPipeline smaa_weights_pipe;
+    VkPipeline smaa_blend_post_pipe;
+    VkPipeline cas_pipe;
     VkPipeline overlay_blend_pipe;
     VkPipeline overlay_opaque_pipe;
 
@@ -1074,6 +1105,10 @@ static int create_layouts_and_descriptors(jpt_vk_renderer_t* r) {
     if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->ao_blur_h_ds) != VK_SUCCESS) return 0;
     if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->ao_blur_v_ds) != VK_SUCCESS) return 0;
     if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->ao_apply_ds) != VK_SUCCESS) return 0;
+    if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->smaa_edge_ds) != VK_SUCCESS) return 0;
+    if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->smaa_weights_ds) != VK_SUCCESS) return 0;
+    if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->smaa_blend_ds) != VK_SUCCESS) return 0;
+    if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->cas_ds) != VK_SUCCESS) return 0;
     for (int i = 0; i < JPT_LAYER_COUNT; i++) {
         if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->layers[i].desc_linear) != VK_SUCCESS) return 0;
         if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->layers[i].desc_point) != VK_SUCCESS) return 0;
@@ -1187,6 +1222,35 @@ static int create_render_passes(jpt_vk_renderer_t* r) {
         r->ctx.lifetime.render_passes++;
     }
 
+    /* Single-sample SMAA/CAS pass: the target is always written whole. */
+    {
+        VkAttachmentDescription att;
+        VkAttachmentReference cref = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+        VkSubpassDescription sub;
+        VkRenderPassCreateInfo rpci;
+        memset(&att, 0, sizeof att);
+        att.format = VK_FORMAT_R8G8B8A8_UNORM;
+        att.samples = VK_SAMPLE_COUNT_1_BIT;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        att.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        memset(&sub, 0, sizeof sub);
+        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        sub.colorAttachmentCount = 1;
+        sub.pColorAttachments = &cref;
+        memset(&rpci, 0, sizeof rpci);
+        rpci.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        rpci.attachmentCount = 1;
+        rpci.pAttachments = &att;
+        rpci.subpassCount = 1;
+        rpci.pSubpasses = &sub;
+        if (vk->vkCreateRenderPass(r->ctx.device, &rpci, NULL, &r->post_rp) != VK_SUCCESS) return 0;
+        r->ctx.lifetime.render_passes++;
+    }
+
     /* R32_SFLOAT and R8_UNORM post-process passes for AO */
     {
         VkFormat fmts[2] = { VK_FORMAT_R32_SFLOAT, VK_FORMAT_R8_UNORM };
@@ -1283,6 +1347,9 @@ static void destroy_fb(jpt_vk_renderer_t* r, VkFramebuffer* fb) {
 static void destroy_scene_targets(jpt_vk_renderer_t* r) {
     destroy_fb(r, &r->scene_fb);
     destroy_fb(r, &r->resolved_fb);
+    destroy_fb(r, &r->post_fb);
+    destroy_fb(r, &r->smaa_edges_fb);
+    destroy_fb(r, &r->smaa_blend_fb);
     destroy_fb(r, &r->ao_lin_depth_fb);
     destroy_fb(r, &r->ao_raw_fb);
     destroy_fb(r, &r->ao_blur_tmp_fb);
@@ -1301,6 +1368,9 @@ static void destroy_scene_targets(jpt_vk_renderer_t* r) {
     destroy_rt_image(r, &r->scene_color, &r->scene_color_alloc, &r->scene_color_view);
     destroy_rt_image(r, &r->scene_resolved, &r->scene_resolved_alloc, &r->scene_resolved_view);
     destroy_rt_image(r, &r->scene_behind, &r->scene_behind_alloc, &r->scene_behind_view);
+    destroy_rt_image(r, &r->scene_post, &r->scene_post_alloc, &r->scene_post_view);
+    destroy_rt_image(r, &r->smaa_edges, &r->smaa_edges_alloc, &r->smaa_edges_view);
+    destroy_rt_image(r, &r->smaa_blend, &r->smaa_blend_alloc, &r->smaa_blend_view);
     destroy_rt_image(r, &r->last_img, &r->last_alloc, &r->last_view);
     r->last_valid = 0;
     r->last_layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1412,6 +1482,18 @@ static int create_scene_targets(jpt_vk_renderer_t* r, uint32_t w, uint32_t h) {
     }
 
     if (!create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, &r->scene_post, &r->scene_post_alloc, &r->scene_post_view) ||
+        !create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                         &r->smaa_edges, &r->smaa_edges_alloc, &r->smaa_edges_view) ||
+        !create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
+                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                         &r->smaa_blend, &r->smaa_blend_alloc, &r->smaa_blend_view))
+        return 0;
+
+    if (!create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
                          VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT, &r->last_img, &r->last_alloc, &r->last_view))
         return 0;
@@ -1458,6 +1540,17 @@ static int create_scene_targets(jpt_vk_renderer_t* r, uint32_t w, uint32_t h) {
     fbci.attachmentCount = 1;
     fbci.pAttachments = &r->scene_resolved_view;
     if (vk->vkCreateFramebuffer(r->ctx.device, &fbci, NULL, &r->resolved_fb) != VK_SUCCESS) return 0;
+    r->ctx.lifetime.framebuffers++;
+
+    fbci.renderPass = r->post_rp;
+    fbci.pAttachments = &r->scene_post_view;
+    if (vk->vkCreateFramebuffer(r->ctx.device, &fbci, NULL, &r->post_fb) != VK_SUCCESS) return 0;
+    r->ctx.lifetime.framebuffers++;
+    fbci.pAttachments = &r->smaa_edges_view;
+    if (vk->vkCreateFramebuffer(r->ctx.device, &fbci, NULL, &r->smaa_edges_fb) != VK_SUCCESS) return 0;
+    r->ctx.lifetime.framebuffers++;
+    fbci.pAttachments = &r->smaa_blend_view;
+    if (vk->vkCreateFramebuffer(r->ctx.device, &fbci, NULL, &r->smaa_blend_fb) != VK_SUCCESS) return 0;
     r->ctx.lifetime.framebuffers++;
 
     /* AO targets */
@@ -1510,6 +1603,13 @@ static int create_scene_targets(jpt_vk_renderer_t* r, uint32_t w, uint32_t h) {
                          r->nearest_clamp_sampler);
     else
         update_quad_ds_1(r, r->ao_apply_ds, r->ao_blur_out_view, r->linear_clamp_sampler);
+
+    update_quad_ds_1(r, r->smaa_edge_ds, r->scene_resolved_view, r->linear_clamp_sampler);
+    update_quad_ds_3(r, r->smaa_weights_ds, r->smaa_edges_view, r->linear_clamp_sampler, r->smaa_area_view,
+                     r->linear_clamp_sampler, r->smaa_search_view, r->linear_clamp_sampler);
+    update_quad_ds_2(r, r->smaa_blend_ds, r->scene_resolved_view, r->linear_clamp_sampler, r->smaa_blend_view,
+                     r->linear_clamp_sampler);
+    update_quad_ds_1(r, r->cas_ds, r->scene_post_view, r->linear_clamp_sampler);
 
     world_ds_invalidate(r);
     return 1;
@@ -1742,6 +1842,7 @@ static VkResult build_world_pipeline(const jpt_vk_renderer_t* r, const jpt_vk_pi
     memset(&ms, 0, sizeof ms);
     ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     ms.rasterizationSamples = msaa_bits(key->sample_count);
+    ms.alphaToCoverageEnable = key->reserved[1] ? VK_TRUE : VK_FALSE;
 
     memset(&dss, 0, sizeof dss);
     dss.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
@@ -2399,6 +2500,32 @@ static void init_default_textures(jpt_vk_renderer_t* r) {
     r->gamma_dirty = 0;
 }
 
+static int create_smaa_lookups(jpt_vk_renderer_t* r) {
+    uint8_t* area = NULL;
+    uint8_t* search = NULL;
+    size_t area_bytes = 0, search_bytes = 0;
+    VkImageLayout layout;
+    if (!jpt_smaa_lookup_rgba(&area, &area_bytes, &search, &search_bytes)) return 0;
+    if (!create_image_2d(r, JPT_SMAA_AREA_WIDTH, JPT_SMAA_AREA_HEIGHT, VK_FORMAT_R8G8B8A8_UNORM,
+                         VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, &r->smaa_area, &r->smaa_area_alloc, &r->smaa_area_view) ||
+        !create_image_2d(r, JPT_SMAA_SEARCH_WIDTH, JPT_SMAA_SEARCH_HEIGHT, VK_FORMAT_R8G8B8A8_UNORM,
+                         VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                         VK_IMAGE_ASPECT_COLOR_BIT, &r->smaa_search, &r->smaa_search_alloc, &r->smaa_search_view)) {
+        free(area);
+        free(search);
+        return 0;
+    }
+    layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    upload_rgba_to_image(r, r->smaa_area, &layout, 0, 0, JPT_SMAA_AREA_WIDTH, JPT_SMAA_AREA_HEIGHT, 0, area, area_bytes);
+    layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    upload_rgba_to_image(r, r->smaa_search, &layout, 0, 0, JPT_SMAA_SEARCH_WIDTH, JPT_SMAA_SEARCH_HEIGHT, 0, search,
+                         search_bytes);
+    free(area);
+    free(search);
+    return 1;
+}
+
 static int create_frame_rings(jpt_vk_renderer_t* r) {
     for (int i = 0; i < JPT_VK_FRAMES_IN_FLIGHT; i++) {
         if (jpt_vk_create_buffer(&r->ctx.alloc, JPT_VK_STAGING_SIZE, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -2555,6 +2682,11 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
 
     init_default_textures(r);
     create_timing_queries(r);
+    if (!create_smaa_lookups(r)) {
+        if (err && err_cap) snprintf(err, err_cap, "SMAA lookup texture creation failed");
+        jpt_vk_renderer_destroy(r);
+        return NULL;
+    }
     if (!create_scene_targets(r, r->geom.internal_w, r->geom.internal_h)) {
         if (err && err_cap) snprintf(err, err_cap, "Vulkan scene target creation failed");
         jpt_vk_renderer_destroy(r);
@@ -2581,6 +2713,11 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
         !create_quad_pipeline(r, r->sc.present_pass, JPT_VK_SH_PRESENT_LIGHT_FRAG, 0, &r->present_light_pipe) ||
         !create_quad_pipeline(r, r->sc.present_pass, JPT_VK_SH_PRESENT_LIGHT_MSAA_FRAG, 0,
                               &r->present_light_msaa_pipe) ||
+        !create_quad_pipeline(r, r->post_rp, JPT_VK_SH_SMAA_EDGE_FRAG, 0, &r->smaa_edge_pipe) ||
+        !create_quad_pipeline(r, r->post_rp, JPT_VK_SH_SMAA_WEIGHTS_FRAG, 0, &r->smaa_weights_pipe) ||
+
+        !create_quad_pipeline(r, r->post_rp, JPT_VK_SH_SMAA_BLEND_FRAG, 0, &r->smaa_blend_post_pipe) ||
+        !create_quad_pipeline(r, r->post_rp, JPT_VK_SH_CAS_FRAG, 0, &r->cas_pipe) ||
         !create_quad_pipeline(r, r->r32_rp,
                               r->active_msaa > 1 ? JPT_VK_SH_AO_PREPARE_MSAA_FRAG : JPT_VK_SH_AO_PREPARE_FRAG, 0,
                               &r->ao_prepare_pipe) ||
@@ -2670,6 +2807,10 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
     destroy_pipe(r, &r->copy_present_opaque_pipe);
     destroy_pipe(r, &r->present_light_pipe);
     destroy_pipe(r, &r->present_light_msaa_pipe);
+    destroy_pipe(r, &r->smaa_edge_pipe);
+    destroy_pipe(r, &r->smaa_weights_pipe);
+    destroy_pipe(r, &r->smaa_blend_post_pipe);
+    destroy_pipe(r, &r->cas_pipe);
     destroy_pipe(r, &r->ao_prepare_pipe);
     destroy_pipe(r, &r->ao_generate_pipe);
     destroy_pipe(r, &r->ao_blur_pipe);
@@ -2712,6 +2853,8 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
     for (uint32_t i = 0; i < JPT_VK_WAVE_SLOTS; i++)
         destroy_rt_image(r, &r->waves[i].img, &r->waves[i].alloc, &r->waves[i].view);
     destroy_rt_image(r, &r->gamma_lut_img, &r->gamma_lut_alloc, &r->gamma_lut_view);
+    destroy_rt_image(r, &r->smaa_area, &r->smaa_area_alloc, &r->smaa_area_view);
+    destroy_rt_image(r, &r->smaa_search, &r->smaa_search_alloc, &r->smaa_search_view);
 
     for (int i = 0; i < JPT_VK_FRAMES_IN_FLIGHT; i++) {
         for (uint32_t p = 0; p < r->rings[i].world_pool_count; p++) {
@@ -2742,6 +2885,10 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
     }
     if (r->resolved_rp_load != VK_NULL_HANDLE) {
         vk->vkDestroyRenderPass(r->ctx.device, r->resolved_rp_load, NULL);
+        r->ctx.lifetime.render_passes--;
+    }
+    if (r->post_rp != VK_NULL_HANDLE) {
+        vk->vkDestroyRenderPass(r->ctx.device, r->post_rp, NULL);
         r->ctx.lifetime.render_passes--;
     }
     if (r->r32_rp != VK_NULL_HANDLE) {
@@ -3971,6 +4118,7 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
         if (state->fog_enable) flags |= 16u;
         if (state->specular_enable) flags |= 32u;
         if (state->shade_mode == 1u) flags |= 64u;
+        if (state->alpha_to_coverage) flags |= 2048u;
         push.draw_u[0] = flags;
     }
     push.draw_u[1] = state->tex_map_blend;
@@ -6120,6 +6268,139 @@ void jpt_vk_renderer_latency_wait(jpt_vk_renderer_t* r) {
     if (fence != VK_NULL_HANDLE) r->ctx.vk.vkWaitForFences(r->ctx.device, 1, &fence, VK_TRUE, 1000000000ull);
 }
 
+static void post_begin(jpt_vk_renderer_t* r, VkFramebuffer fb, VkRenderPassBeginInfo* rpbi) {
+    memset(rpbi, 0, sizeof *rpbi);
+    rpbi->sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    rpbi->renderPass = r->post_rp;
+    rpbi->framebuffer = fb;
+    rpbi->renderArea.extent.width = r->rt_w;
+    rpbi->renderArea.extent.height = r->rt_h;
+    r->ctx.vk.vkCmdBeginRenderPass(r->cmd, rpbi, VK_SUBPASS_CONTENTS_INLINE);
+}
+
+static void run_post_process(jpt_vk_renderer_t* r, int smaa, int cas) {
+    const jpt_vk_loader_t* vk = &r->ctx.vk;
+    VkRenderPassBeginInfo rpbi;
+    vk_quad_push_t push;
+    if (!r || !r->in_frame || (!smaa && !cas)) return;
+
+    memset(&push, 0, sizeof push);
+    push.pass_rect[0] = -1.0f;
+    push.pass_rect[1] = -1.0f;
+    push.pass_rect[2] = 1.0f;
+    push.pass_rect[3] = 1.0f;
+    push.pass_uv[2] = 1.0f;
+    push.pass_uv[3] = 1.0f;
+    push.pass_color[0] = push.pass_color[1] = push.pass_color[2] = push.pass_color[3] = 1.0f;
+
+    cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+
+    push.pass_params[0] = 1.0f / (float)r->rt_w;
+    push.pass_params[1] = 1.0f / (float)r->rt_h;
+    push.pass_params[2] = (float)r->rt_w;
+    push.pass_params[3] = (float)r->rt_h;
+
+    if (smaa) {
+        post_begin(r, r->smaa_edges_fb, &rpbi);
+        draw_quad(r, r->smaa_edge_pipe, r->smaa_edge_ds, &push, 0, 0, r->rt_w, r->rt_h);
+        vk->vkCmdEndRenderPass(r->cmd);
+        cmd_image_barrier(vk, r->cmd, r->smaa_edges, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+        post_begin(r, r->smaa_blend_fb, &rpbi);
+        draw_quad(r, r->smaa_weights_pipe, r->smaa_weights_ds, &push, 0, 0, r->rt_w, r->rt_h);
+        vk->vkCmdEndRenderPass(r->cmd);
+        cmd_image_barrier(vk, r->cmd, r->smaa_blend, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+        post_begin(r, r->post_fb, &rpbi);
+        draw_quad(r, r->smaa_blend_post_pipe, r->smaa_blend_ds, &push, 0, 0, r->rt_w, r->rt_h);
+        vk->vkCmdEndRenderPass(r->cmd);
+        if (!cas) {
+            cmd_image_barrier(vk, r->cmd, r->scene_post, VK_IMAGE_ASPECT_COLOR_BIT,
+                              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
+            cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1, 0, 1);
+            VkImageCopy copy;
+            memset(&copy, 0, sizeof copy);
+            copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            copy.srcSubresource.layerCount = 1;
+            copy.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            copy.dstSubresource.layerCount = 1;
+            copy.extent.width = r->rt_w;
+            copy.extent.height = r->rt_h;
+            copy.extent.depth = 1;
+            vk->vkCmdCopyImage(r->cmd, r->scene_post, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->scene_resolved,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+            cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 1, 0, 1);
+            r->stats.copy_bytes_resolve += (uint64_t)r->rt_w * r->rt_h * 4u;
+            return;
+        }
+        cmd_image_barrier(vk, r->cmd, r->scene_post, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+        /* The blend pass read the weights image; CAS reuses it as a target. */
+        cmd_image_barrier(vk, r->cmd, r->smaa_blend, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 1, 0, 1);
+    } else {
+        /* CAS reads the scene through scene_post, so the final image can stay scene_resolved. */
+        cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
+        cmd_image_barrier(vk, r->cmd, r->scene_post, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1, 0, 1);
+        VkImageCopy copy;
+        memset(&copy, 0, sizeof copy);
+        copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        copy.srcSubresource.layerCount = 1;
+        copy.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        copy.dstSubresource.layerCount = 1;
+        copy.extent.width = r->rt_w;
+        copy.extent.height = r->rt_h;
+        copy.extent.depth = 1;
+        vk->vkCmdCopyImage(r->cmd, r->scene_resolved, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->scene_post,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+        cmd_image_barrier(vk, r->cmd, r->scene_post, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+    }
+
+    /* CAS writes the spare target, then the result returns to scene_resolved for the layers and present. */
+    memset(&push, 0, sizeof push);
+    push.pass_rect[0] = -1.0f;
+    push.pass_rect[1] = -1.0f;
+    push.pass_rect[2] = 1.0f;
+    push.pass_rect[3] = 1.0f;
+    push.pass_uv[2] = 1.0f;
+    push.pass_uv[3] = 1.0f;
+    push.pass_color[0] = push.pass_color[1] = push.pass_color[2] = push.pass_color[3] = 1.0f;
+    push.pass_params[0] = jpt_post_cas_peak();
+    push.pass_params[2] = (float)r->rt_w;
+    push.pass_params[3] = (float)r->rt_h;
+    post_begin(r, r->smaa_blend_fb, &rpbi);
+    draw_quad(r, r->cas_pipe, r->cas_ds, &push, 0, 0, r->rt_w, r->rt_h);
+    vk->vkCmdEndRenderPass(r->cmd);
+    cmd_image_barrier(vk, r->cmd, r->smaa_blend, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
+    cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1, 0, 1);
+    {
+        VkImageCopy copy;
+        memset(&copy, 0, sizeof copy);
+        copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        copy.srcSubresource.layerCount = 1;
+        copy.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        copy.dstSubresource.layerCount = 1;
+        copy.extent.width = r->rt_w;
+        copy.extent.height = r->rt_h;
+        copy.extent.depth = 1;
+        vk->vkCmdCopyImage(r->cmd, r->smaa_blend, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->scene_resolved,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    }
+    cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 1, 0, 1);
+    r->stats.copy_bytes_resolve += (uint64_t)r->rt_w * r->rt_h * 4u;
+}
+
 int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
     static const jpt_render_layer_t k_layer_order[] = {
         JPT_LAYER_VIDEO,
@@ -6169,8 +6450,14 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
         const vk_layer_tex_t* l = &r->layers[k_layer_order[k]];
         if (l->active && !l->native_res) any_internal = 1;
     }
-    if (!any_internal) record_last_frame_copy(r);
-    run_ao_pass(r);
+    {
+        const int smaa = jpt_post_smaa_enabled() && (jpt_post_override() >= 0 || r->active_msaa <= 1);
+        const int cas = jpt_post_cas_enabled();
+        if (!any_internal && !smaa && !cas) record_last_frame_copy(r);
+        run_ao_pass(r);
+        run_post_process(r, smaa, cas);
+        if (!any_internal && (smaa || cas)) record_last_frame_copy(r);
+    }
     if (r->collect_timings && !r->ts_invalid_frame) write_timestamp(r, 3);
 
     /* Internal-resolution layers composited onto resolved scene */

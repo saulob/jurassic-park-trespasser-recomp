@@ -27,6 +27,10 @@ enum {
     D3D11_SHADER_PS_LIT_AO,
     D3D11_SHADER_PS_LIGHT_DEPTH,
     D3D11_SHADER_PS_PRESENT_LIGHT,
+    D3D11_SHADER_PS_SMAA_EDGE,
+    D3D11_SHADER_PS_SMAA_WEIGHTS,
+    D3D11_SHADER_PS_SMAA_BLEND,
+    D3D11_SHADER_PS_CAS,
     D3D11_SHADER_COUNT
 };
 
@@ -42,7 +46,8 @@ enum {
     D3D11_PS_DEBUG_TEXTURE = 128,
     D3D11_PS_DEBUG_VERTEX = 256,
     D3D11_PS_DEBUG_DEPTH = 512,
-    D3D11_PS_AO_CLOSED = 1024 /* ambient occlusion never darkens what this draw leaves */
+    D3D11_PS_AO_CLOSED = 1024, /* ambient occlusion never darkens what this draw leaves */
+    D3D11_PS_ALPHA_TO_COVERAGE = 2048 /* the multisampled coverage comes from the alpha */
 };
 
 /* A world vertex's layer: the slice, which of the batch's texture arrays (t2 onwards), the texture's

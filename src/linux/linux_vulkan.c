@@ -515,11 +515,13 @@ static int gpu_overlay(const uint32_t* bgra, size_t pitch, const jpt_render_rect
 
 static unsigned gpu_generation(void) { return g_vk.generation; }
 
+static int gpu_multisampled(void) { return g_vk.renderer && jpt_vk_renderer_active_msaa(g_vk.renderer) > 1; }
+
 _Static_assert(LX_GPU_WAVE_SLOTS == JPT_VK_WAVE_SLOTS, "one wave field per renderer slot");
 
 static const lx_gpu_ops_t k_gpu_ops = {
     "Vulkan",          gpu_available,     gpu_begin,         gpu_target_size,     gpu_uses_mips, gpu_texture_create,
     gpu_texture_update, gpu_texture_alive, gpu_texture_destroy, gpu_scissor,       gpu_draw,      gpu_clear,
     gpu_select_waves,  gpu_water_params,  gpu_sky_params,    gpu_ao_params,       gpu_read_scene, gpu_read_last,
-    gpu_overlay,       gpu_generation,
+    gpu_overlay,       gpu_generation,   gpu_multisampled,
 };

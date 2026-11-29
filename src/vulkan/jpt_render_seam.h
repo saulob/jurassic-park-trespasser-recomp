@@ -86,6 +86,7 @@ typedef struct {
     uint32_t alpha_test;
     uint32_t alpha_ref;
     uint32_t alpha_func;
+    uint32_t alpha_to_coverage;
     uint32_t fog_enable;
     uint32_t fog_color;
     uint32_t specular_enable;

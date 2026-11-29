@@ -103,7 +103,11 @@ constexpr char kFieldOfViewHelp[] =
     "original view. Wider aspect ratios add view to the sides (Hor+) without stretching; menus, HUD, subtitles and "
     "videos stay the same.";
 constexpr char kAntiAliasingHelp[] =
-    "Multisample anti-aliasing of the 3D world. Only the levels this graphics card supports are listed.";
+    "SMAA smooths the 3D world's edges without extra samples. MSAA uses the multisample levels this graphics card "
+    "supports and also improves alpha-tested vegetation. Only one method is used at a time.";
+constexpr char kSharpeningHelp[] =
+    "FidelityFX Contrast Adaptive Sharpening after anti-aliasing. It brings back some texture definition lost to "
+    "filtering, with less ringing and noise than a uniform sharpen. It cannot restore detail the textures do not have.";
 constexpr char kTextureFilteringHelp[] =
     "How the 3D world's textures are drawn. Original uses the game's own filtering. Nearest (Unfiltered) keeps them "
     "sharp and pixelated, without smoothing. Bilinear smooths every texture. Anisotropic keeps the ground and walls "
@@ -1188,6 +1192,13 @@ private:
         ui.Combo("Render resolution", kRenderResolutionHelp, JPT_KEY_RENDER_RESOLUTION, "native", resolutions);
         FieldOfViewRow(ui);
         AntiAliasingRow(ui);
+        {
+            const bool available = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
+            ImGui::BeginDisabled(!available);
+            ui.Toggle("Sharpening", available ? kSharpeningHelp : kDirect3DOnlyHelp, JPT_KEY_SHARPENING, false,
+                      "Off", "On");
+            ImGui::EndDisabled();
+        }
         ui.Combo("Ambient occlusion", kAmbientOcclusionHelp, JPT_KEY_AMBIENT_OCCLUSION, "medium",
                  {{"off", "Off"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"ultra", "Ultra"}});
         ui.Toggle("Fog", kFogHelp, JPT_KEY_FOG_ENABLED, true, "Off", "On");
@@ -1282,7 +1293,7 @@ private:
     void AntiAliasingRow(trg::Ui& ui) {
         const std::string current = settings_.Get(JPT_KEY_MSAA);
         const SampleLevels levels = AntiAliasingLevels(cards_, settings_.Get(JPT_KEY_GRAPHICS_CARD), current);
-        std::vector<trg::Option> options{{"0", "Off"}};
+        std::vector<trg::Option> options{{"0", "Off"}, {"smaa", "SMAA"}};
         for (const unsigned samples : levels.levels) {
             options.push_back({std::to_string(samples), std::to_string(samples) + "x MSAA"});
         }

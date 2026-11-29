@@ -36,6 +36,7 @@ const uint F_FLAT = 64u;
 const uint F_DEBUG_TEXTURE = 128u;
 const uint F_DEBUG_VERTEX = 256u;
 const uint F_DEBUG_DEPTH = 512u;
+const uint F_ALPHA_TO_COVERAGE_FLAG = 2048u;
 
 #ifdef JPT_BINDLESS
 /* Bindless layer word: slice in bits 0-10, the texture's descriptor index in bits 11-19 and 29-31. */
@@ -447,6 +448,10 @@ vec4 sample_world(uint layer, vec2 uv, vec2 gx, vec2 gy) {
 }
 #endif
 
+float alpha_coverage(float a) {
+    return clamp((a - pc.fog_color.a) / max(1.0 - pc.fog_color.a, 1.0 / 255.0), 0.0, 1.0);
+}
+
 bool alpha_pass(float a) {
     float r = pc.fog_color.a;
     uint fn = pc.draw_u.z;
@@ -493,7 +498,8 @@ vec4 fixed_color(float fog) {
     }
 
     if ((flags & F_SPECULAR) != 0u) c.rgb += s;
-    if (((flags & F_ALPHA_TEST) != 0u) && !alpha_pass(c.a)) discard;
+    if (((flags & F_ALPHA_TEST) != 0u) && ((flags & F_ALPHA_TO_COVERAGE_FLAG) == 0u) && !alpha_pass(c.a)) discard;
+    if ((flags & F_ALPHA_TO_COVERAGE_FLAG) != 0u) c.a = alpha_coverage(c.a);
     if ((flags & F_FOG) != 0u) c.rgb = mix(pc.fog_color.rgb, c.rgb, clamp(fog, 0.0, 1.0));
     return clamp(c, 0.0, 1.0);
 }

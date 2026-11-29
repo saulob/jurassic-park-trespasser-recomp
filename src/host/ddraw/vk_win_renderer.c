@@ -2955,9 +2955,15 @@ static HRESULT vk_win_draw_untimed(d3d_device_t* dev, int type, DWORD fvf, const
         }
     }
 
+    st.alpha_to_coverage = jpt_vk_renderer_active_msaa(V.vk) > 1 && st.alpha_test && !st.alpha_blend && !st.sky_mode &&
+                           !st.water_mode && st.has_texture && dev->texture &&
+                           d3dt_format_has_alpha(pixelformat_to_d3dt(&dev->texture->format)) &&
+                           !(st.colorkey_enable && dev->texture->has_src_key) &&
+                           (st.alpha_func == 5 || st.alpha_func == 7) && d3dt_alpha_ref(st.alpha_ref) > 0;
     if (!indices && st.has_texture && dev->texture->override_id && st.texture_id == override_for(dev->texture) && (st.lit = jpt_lit_draw(count)) != NULL &&
         (st.normal_id = override_picture(st.lit->normal, JPT_TEXHW_NORMAL, 1)) == 0)
         st.lit = NULL;
+    if (st.lit) st.alpha_to_coverage = 0;
 
     if ((size_t)count > V.vtx_cap) {
         jpt_render_vertex_t* grown = (jpt_render_vertex_t*)realloc(V.vtx_buf, (size_t)count * sizeof *grown);

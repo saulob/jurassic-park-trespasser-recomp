@@ -36,7 +36,9 @@ extern "C" {
 #define JPT_KEY_RENDER_RESOLUTION "render_resolution"
 #define JPT_KEY_ASPECT_RATIO "aspect_ratio"
 #define JPT_KEY_TEXTURE_FILTER "texture_filter"
+/* Off, SMAA, or a multisample level: 1/0, "smaa", 2, 4, 8. */
 #define JPT_KEY_MSAA "msaa"
+#define JPT_KEY_SHARPENING "sharpening"
 #define JPT_KEY_VSYNC "vsync"
 /* jpt_perf_policy.h: what the renderer turns on for performance. */
 #define JPT_KEY_PERFORMANCE_OPTIMIZATIONS "performance_optimizations"
@@ -168,6 +170,8 @@ typedef struct {
     int aspect;               /* jpt_aspects index */
     int texture_filter;
     unsigned msaa;            /* 1, 2, 4 or 8 */
+    int smaa;                 /* the antialiasing choice is SMAA instead of MSAA */
+    int sharpening;           /* FidelityFX CAS after antialiasing */
     int vsync;
     int performance_optimizations;
     /* command-line overrides of the performance policy; -1 when not given */
@@ -212,7 +216,7 @@ typedef struct {
 enum { JPT_WORLD_DETAIL_STANDARD, JPT_WORLD_DETAIL_HIGH, JPT_WORLD_DETAIL_MAXIMUM, JPT_WORLD_DETAIL_COUNT };
 extern const char* const jpt_world_detail_keys[JPT_WORLD_DETAIL_COUNT];
 
-#define JPT_SETTING_COUNT (38 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
+#define JPT_SETTING_COUNT (39 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
 extern const jpt_setting_t jpt_settings[JPT_SETTING_COUNT];
 
 void jpt_config_defaults(jpt_config_t* c);

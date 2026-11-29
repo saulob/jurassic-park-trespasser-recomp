@@ -14,6 +14,7 @@
 #include "jpt_blob_cache.h"
 #include "jpt_config.h"
 #include "jpt_fs.h"
+#include "jpt_post.h"
 #include "jpt_present_policy.h"
 #include "jpt_worker_pool.h"
 #include "vk_context.h"
@@ -1607,6 +1608,147 @@ static void run_pipeline_cache_fixture(void) {
     CHECK(jpt_fs_remove_dir(dir), "the pipeline cache fixture leaves its folder empty");
 }
 
+static int write_rgba_bmp(const char* path, const uint8_t* rgba, int w, int h) {
+    FILE* f = fopen(path, "wb");
+    int row = (w * 3 + 3) & ~3, i;
+    uint8_t header[54] = { 'B', 'M' };
+    if (!f) return 0;
+    {
+        uint32_t size = (uint32_t)(54 + row * h);
+        memcpy(header + 2, &size, 4);
+        size = 54;
+        memcpy(header + 10, &size, 4);
+        size = 40;
+        memcpy(header + 14, &size, 4);
+        memcpy(header + 18, &w, 4);
+        memcpy(header + 22, &h, 4);
+        size = 1;
+        memcpy(header + 26, &size, 2);
+        size = 24;
+        memcpy(header + 28, &size, 2);
+    }
+    fwrite(header, 1, sizeof header, f);
+    for (i = h - 1; i >= 0; i--) {
+        int x;
+        for (x = 0; x < w; x++) {
+            const uint8_t* p = rgba + ((size_t)i * w + x) * 4;
+            uint8_t bgr[3] = { p[2], p[1], p[0] };
+            fwrite(bgr, 1, 3, f);
+        }
+        for (x = w * 3; x < row; x++) fputc(0, f);
+    }
+    fclose(f);
+    return 1;
+}
+
+static int rgba_changed(const uint8_t* a, const uint8_t* b, int pixels, int tol) {
+    int n = 0;
+    for (int i = 0; i < pixels; i++) {
+        const uint8_t* p = a + (size_t)i * 4;
+        const uint8_t* q = b + (size_t)i * 4;
+        n += abs((int)p[0] - (int)q[0]) > tol || abs((int)p[1] - (int)q[1]) > tol ||
+             abs((int)p[2] - (int)q[2]) > tol;
+    }
+    return n;
+}
+
+/* Original, SMAA, CAS and SMAA + CAS through the production Vulkan renderer and its shaders, headless. */
+static void run_post_processing_fixture(void) {
+    const uint32_t W = 128, H = 96, pixels = W * H;
+    jpt_vk_renderer_desc_t desc;
+    jpt_vk_renderer_t* r;
+    char err[256] = { 0 }, dir[260] = { 0 }, path[300];
+    uint32_t rw = 0, rh = 0;
+    static uint8_t original[128 * 96 * 4], smaa[128 * 96 * 4], cas[128 * 96 * 4], both[128 * 96 * 4];
+    uint32_t checker[16 * 16];
+    uint64_t tex;
+    jpt_render_tex_desc_t td;
+    jpt_render_vertex_t a_q[4], b_q[4], line_q[4];
+    jpt_render_state_t st;
+    memset(&desc, 0, sizeof desc);
+    desc.log_fn = test_vk_log;
+    desc.cfg.guest_w = desc.cfg.internal_w = desc.cfg.window_w = W;
+    desc.cfg.guest_h = desc.cfg.internal_h = desc.cfg.window_h = H;
+    desc.cfg.msaa = 1;
+    desc.cfg.texture_filter = JPT_FILTER_ANISO16;
+    desc.cfg.vsync = 1;
+    jpt_post_configure(0, 0);
+    jpt_post_clear_override();
+    r = jpt_vk_renderer_create(&desc, err, sizeof err);
+    CHECK(r != NULL, "post-processing fixture: renderer (%s)", err);
+    if (!r) return;
+    for (int i = 0; i < 16 * 16; i++) {
+        int x = i % 16, y = i / 16;
+        checker[i] = ((x ^ y) & 1) ? 0xFFFF8040u : 0xFF204080u;
+    }
+    memset(&td, 0, sizeof td);
+    td.width = td.height = 16;
+    td.format = JPT_TEXFMT_ARGB8888;
+    tex = jpt_vk_renderer_create_texture(r, &td, checker);
+    CHECK(tex != 0, "post-processing fixture: detail texture");
+
+    a_q[0] = make_v(0, 0, 0.5f, 0xFF186018u, 0xFF000000u, 0, 0);
+    a_q[1] = make_v((float)W, 0, 0.5f, 0xFF186018u, 0xFF000000u, 8, 0);
+    a_q[2] = make_v(0, (float)H, 0.5f, 0xFF186018u, 0xFF000000u, 0, 8);
+    a_q[3] = make_v((float)W, (float)H, 0.5f, 0xFF186018u, 0xFF000000u, 8, 8);
+    b_q[0] = make_v((float)(W / 2), 0, 0.4f, 0xFF70A0E0u, 0xFF000000u, 0, 0);
+    b_q[1] = make_v((float)W, (float)(H / 2), 0.4f, 0xFF70A0E0u, 0xFF000000u, 8, 0);
+    b_q[2] = make_v((float)(W / 2), (float)H, 0.4f, 0xFF70A0E0u, 0xFF000000u, 0, 8);
+    b_q[3] = make_v(0, (float)(H / 2), 0.4f, 0xFF70A0E0u, 0xFF000000u, 8, 8);
+    line_q[0] = make_v(4, 4, 0.1f, 0xFFFFFFFFu, 0xFF000000u, 0, 0);
+    line_q[1] = make_v((float)(W - 4), 4, 0.1f, 0xFFFFFFFFu, 0xFF000000u, 1, 0);
+    line_q[2] = make_v(4, 6, 0.1f, 0xFFFFFFFFu, 0xFF000000u, 0, 1);
+    line_q[3] = make_v((float)(W - 4), 6, 0.1f, 0xFFFFFFFFu, 0xFF000000u, 1, 1);
+
+    jpt_post_cycle();
+    for (int mode = 0; mode < 4; mode++) {
+        if (mode) jpt_post_cycle();
+        st = default_state();
+        st.has_texture = 1;
+        st.texture_id = tex;
+        jpt_vk_renderer_begin_frame(r);
+        jpt_vk_renderer_clear(r, 1, 0xFF080810u, 1, 0.0f, 1, 0);
+        jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, a_q, 4, NULL, NULL, 0);
+        jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, b_q, 4, NULL, NULL, 0);
+        jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, line_q, 4, NULL, NULL, 0);
+        CHECK(jpt_vk_renderer_end_and_present(r), "post-processing fixture: present mode %d", mode);
+        {
+            uint8_t* dst = mode == 0 ? original : mode == 1 ? smaa : mode == 2 ? cas : both;
+            CHECK(jpt_vk_renderer_readback_rgba(r, dst, &rw, &rh, pixels * 4u) && rw == W && rh == H,
+                  "post-processing fixture: readback mode %d", mode);
+        }
+    }
+    CHECK(rgba_changed(original, smaa, (int)pixels, 1) > 10, "SMAA changes the diagonal edges (%d pixels)",
+          rgba_changed(original, smaa, (int)pixels, 1));
+    CHECK(rgba_changed(original, cas, (int)pixels, 1) > 1000, "CAS changes the detailed texture (%d pixels)",
+          rgba_changed(original, cas, (int)pixels, 1));
+    CHECK(rgba_changed(smaa, both, (int)pixels, 1) > 1000, "CAS follows SMAA in the production path (%d pixels)",
+          rgba_changed(smaa, both, (int)pixels, 1));
+#ifdef _WIN32
+    {
+        char base[MAX_PATH];
+        DWORD n = GetTempPathA(MAX_PATH, base);
+        snprintf(dir, sizeof dir, "%sjpt_vk_post_%lu", n ? base : ".\\", (unsigned long)GetCurrentProcessId());
+    }
+#else
+    snprintf(dir, sizeof dir, "/tmp/jpt_vk_post_%ld", (long)getpid());
+#endif
+    jpt_fs_mkdir(dir);
+    snprintf(path, sizeof path, "%s/original.bmp", dir);
+    write_rgba_bmp(path, original, (int)W, (int)H);
+    snprintf(path, sizeof path, "%s/smaa.bmp", dir);
+    write_rgba_bmp(path, smaa, (int)W, (int)H);
+    snprintf(path, sizeof path, "%s/cas.bmp", dir);
+    write_rgba_bmp(path, cas, (int)W, (int)H);
+    snprintf(path, sizeof path, "%s/smaa_cas.bmp", dir);
+    write_rgba_bmp(path, both, (int)W, (int)H);
+    printf("Vulkan production comparison images: %s\n", dir);
+    jpt_post_configure(0, 0);
+    jpt_post_clear_override();
+    jpt_vk_renderer_destroy_texture(r, tex);
+    jpt_vk_renderer_destroy(r);
+}
+
 int main(void) {
     jpt_vk_probe_result_t probe;
     int avail = jpt_vk_probe_headless("", &probe);
@@ -1634,6 +1776,7 @@ int main(void) {
     run_threaded_fixture();
     run_bindless_fixture();
     run_pipeline_cache_fixture();
+    run_post_processing_fixture();
     if (g_failures) {
         fprintf(stderr, "vulkan_render_tests: %d failure(s)\n", g_failures);
         return 1;

@@ -41,6 +41,7 @@
 #include "jpt_config.h"
 #include "jpt_display.h"
 #include "jpt_monitors.h"
+#include "jpt_post.h"
 #include "jpt_tr.h"
 #include "recomp_trace.h"
 
@@ -1173,8 +1174,14 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
             log_key(msg, wparam, lparam, "lighting comparison outside gameplay: consumed");
             return 0;
         }
-        debug_menu_notice(jpt_tr(jpt_lighting_toggle() ? "Lighting: Enhanced" : "Lighting: Original"));
-        host_log("lighting", "F12: %s for this session", jpt_lighting_enhanced() ? "Enhanced" : "Original");
+        if (GetKeyState(VK_SHIFT) < 0) {
+            const int mode = jpt_post_cycle();
+            debug_menu_notice(jpt_tr(jpt_post_mode_name(mode)));
+            host_log("post", "Shift+F12: %s for this session", jpt_post_mode_name(mode));
+        } else {
+            debug_menu_notice(jpt_tr(jpt_lighting_toggle() ? "Lighting: Enhanced" : "Lighting: Original"));
+            host_log("lighting", "F12: %s for this session", jpt_lighting_enhanced() ? "Enhanced" : "Original");
+        }
         return 0;
     case KEY_HOST_CHEATS:
         overlay_request(OV_CHEATS, "F10");

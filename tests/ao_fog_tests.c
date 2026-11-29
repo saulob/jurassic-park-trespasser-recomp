@@ -22,6 +22,7 @@
 #include "guest_ui_model.h"
 #include "jpt_blob_cache.h"
 #include "jpt_config.h"
+#include "jpt_post.h"
 #include "jpt_fs.h"
 #include "jpt_lit.h"
 #include "jpt_texhw.h"
@@ -349,6 +350,21 @@ static void scene_room_no_fog(unsigned visible) {
 }
 
 /* The room half near and clear, half behind the fog. */
+static void scene_diagonal(unsigned unused) {
+    vertex_t v[3] = { { 0, 0, 0.5f, 1.0f, 0xFF0000FFu, 0xFF000000u, 0, 0 },
+                     { W, 0, 0.5f, 1.0f, 0xFF0000FFu, 0xFF000000u, 0, 0 },
+                     { 0, H, 0.5f, 1.0f, 0xFF0000FFu, 0xFF000000u, 0, 0 } };
+    (void)unused;
+    ops->draw(&G.dev, D3DT_PT_TRIANGLELIST, FVF, v, 3, NULL, 0);
+}
+
+static void scene_post(unsigned unused) {
+    scene_diagonal(unused);
+    set(D3DRENDERSTATE_ALPHATESTENABLE, 1);
+    G.dev.texture = &G.leaf;
+    quad(60, 40, 260, 200, 3.0f, 3.0f, 0xFFFFFFFFu, 255, 255);
+}
+
 static void scene_halves(unsigned unused) {
     (void)unused;
     quad(0, 0, W / 2, WALL_BOTTOM, WALL_Z, WALL_Z, DARK, 255, 255);
@@ -892,7 +908,7 @@ static const struct {
     unsigned parameter;
     int level;
 } k_thread_scenes[THREAD_SCENES] = {
-    { scene_room, 255, JPT_AO_OFF },          { scene_halves, 0, JPT_AO_MEDIUM },
+    { scene_room, 255, JPT_AO_OFF },          { scene_diagonal, 0, JPT_AO_MEDIUM },
     { scene_leaves, 255 | LEAVES_BLEND | LEAVES_OVER_ROOM, JPT_AO_HIGH },
     { scene_pane, 180, JPT_AO_OFF },          { scene_repainted, 0, JPT_AO_OFF },
     { scene_read_midway, 200, JPT_AO_OFF },
@@ -1110,6 +1126,29 @@ static void test_shader_cache(void) {
     CHECK(jpt_fs_remove_dir(dir), "the test folder is left empty and removed");
 }
 
+/* The production present path: original, SMAA, CAS and both, from the comparison hotkey's state machine. */
+static void test_post_processing(void) {
+    configure(W, H, 1);
+    ops->configure_ao(JPT_AO_OFF);
+    jpt_post_configure(0, 0);
+    jpt_post_clear_override();
+    CHECK(render(0, JPT_AO_OFF, scene_post, 0), "the unprocessed picture");
+    CHECK(jpt_post_cycle() == JPT_POST_ORIGINAL && render(1, JPT_AO_OFF, scene_post, 0) &&
+              anywhere() == 0,
+          "Original keeps the picture bit for bit");
+    CHECK(jpt_post_cycle() == JPT_POST_SMAA && render(1, JPT_AO_OFF, scene_post, 0) &&
+              anywhere() > 0,
+          "SMAA changes the scene through the real present path (%d)", anywhere());
+    CHECK(jpt_post_cycle() == JPT_POST_CAS && render(1, JPT_AO_OFF, scene_post, 0) &&
+              anywhere() > 0,
+          "CAS changes the scene through the real present path (%d)", anywhere());
+    CHECK(jpt_post_cycle() == JPT_POST_SMAA_CAS && render(1, JPT_AO_OFF, scene_post, 0) &&
+              anywhere() > 0,
+          "SMAA + CAS changes the scene through the real present path (%d)", anywhere());
+    jpt_post_configure(0, 0);
+    jpt_post_clear_override();
+}
+
 int main(void) {
     g_stub_frames_allowed = 1;
     g_stub_ui = GUEST_UI_GAMEPLAY;
@@ -1134,6 +1173,7 @@ int main(void) {
     test_never_darkened();
     test_off_and_toggles();
     test_gamma();
+    test_post_processing();
     test_msaa();
     test_resize_and_device();
     test_override();

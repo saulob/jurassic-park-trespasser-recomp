@@ -14,6 +14,7 @@
 #include "assao_host.h"
 #include "ce_effects.h"
 #include "d3d_legacy.h"
+#include "d3d11_post.h"
 #include "d3d11_render_thread.h"
 #include "d3d11_shaders.h"
 #include "frame_metrics.h"
@@ -23,6 +24,7 @@
 #include "jpt_present_policy.h"
 #include "jpt_lit.h"
 #include "jpt_lighting.h"
+#include "jpt_post.h"
 #include "scene_light.h"
 #include "jpt_texhw.h"
 #include "loading_hd.h"
@@ -112,10 +114,7 @@ typedef struct {
     uint32_t normal; /* the normal map's layer */
 } lit_vertex_t;
 
-typedef struct {
-    float rect[4], uv[4], color[4];
-    float depth, pad[3];
-} pass_constants_t;
+typedef d3d11_pass_constants_t pass_constants_t;
 
 typedef struct {
     float dir[4], view[4], misc[4], size[4], pad[4];
@@ -168,6 +167,10 @@ struct d3dr_target {
     ID3D11ShaderResourceView* picture_srv;
     ID3D11Texture2D* raw;
     ID3D11ShaderResourceView* raw_srv;
+    /* SMAA/CAS read this lit and darkened scene instead of the back buffer. */
+    ID3D11Texture2D* post_scene;
+    ID3D11RenderTargetView* post_scene_rtv;
+    ID3D11ShaderResourceView* post_scene_srv;
     /* Every box in dirty came from the polygon run s_polys.run, inside tiles it captured. */
     int dirty_captured;
     unsigned dirty_run;
@@ -229,6 +232,7 @@ static struct {
     unsigned vb_epoch, ib_epoch, bound_epoch;
     ID3D11BlendState* blend[2][14][14];
     ID3D11BlendState *blend_overlay, *blend_none, *blend_nowrite, *blend_premultiplied;
+    ID3D11BlendState* blend_a2c;
     ID3D11DepthStencilState* depth[2][2][9];
     ID3D11DepthStencilState* depth_write_always;
     ID3D11RasterizerState* raster[4][4][2][MAX_BIAS_STEPS][2]; /* last: the bias pushes towards greater depth */
@@ -438,6 +442,7 @@ static struct {
         ID3D11DepthStencilState* cpu;
         ID3D11BlendState* blend[14][14];
         ID3D11BlendState* blend_opaque;
+        ID3D11BlendState* blend_a2c_opaque;
         d3dr_target_t* frame;
     } ao;
     /* Enhanced lighting: the target presented this frame, and the engine's sun read on the guest thread. */
@@ -446,6 +451,11 @@ static struct {
         jpt_lighting_params_t params;
         unsigned long long frames;
     } light;
+    /* SMAA 1x and FidelityFX CAS, after the lit scene and before the UI. */
+    struct {
+        d3d11_post_t* engine;
+        d3dr_target_t* target;
+    } post;
 } R;
 
 enum { EFFECT_NONE, EFFECT_WATER, EFFECT_SKY, EFFECT_LIT };
@@ -787,6 +797,23 @@ static ID3D11BlendState* make_blend(int enable, int src, int dst, int src_a, int
     return state;
 }
 
+static ID3D11BlendState* make_blend_a2c(UINT8 mask) {
+    D3D11_BLEND_DESC desc;
+    ID3D11BlendState* state = NULL;
+    memset(&desc, 0, sizeof desc);
+    desc.AlphaToCoverageEnable = TRUE;
+    desc.RenderTarget[0].BlendEnable = FALSE;
+    desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+    desc.RenderTarget[0].DestBlend = D3D11_BLEND_ZERO;
+    desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+    desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    desc.RenderTarget[0].RenderTargetWriteMask = mask;
+    ID3D11Device_CreateBlendState(R.dev, &desc, &state);
+    return state;
+}
+
 static ID3D11SamplerState* make_sampler(D3D11_FILTER filter, int address_u, int address_v, float max_lod, UINT anisotropy) {
     D3D11_SAMPLER_DESC desc;
     ID3D11SamplerState* state = NULL;
@@ -884,6 +911,9 @@ static int create_static_objects(void) {
     R.blend_premultiplied = make_blend(1, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_ZERO,
                                        D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
                                            D3D11_COLOR_WRITE_ENABLE_BLUE);
+    R.blend_a2c = make_blend_a2c(D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
+                                 D3D11_COLOR_WRITE_ENABLE_BLUE);
+    R.ao.blend_a2c_opaque = make_blend_a2c(D3D11_COLOR_WRITE_ENABLE_ALL);
     memset(&dd, 0, sizeof dd);
     dd.DepthEnable = TRUE;
     dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
@@ -915,10 +945,23 @@ static int create_static_objects(void) {
     R.gamma_valid = 0;
     R.draw_cb_valid = R.frame_cb_valid = 0;
     if (!R.vb || !R.ib || !R.cb_frame || !R.cb_draw || !R.cb_pass || !R.cb_light || !R.blend_none || !R.blend_overlay || !R.blend_nowrite ||
-        !R.depth_write_always || !R.ao.cpu || !R.ao.blend_opaque || !R.raster_pass || !R.point_clamp || !R.linear_clamp ||
-        !R.gamma_srv) {
+        !R.blend_a2c || !R.ao.blend_a2c_opaque || !R.depth_write_always || !R.ao.cpu || !R.ao.blend_opaque ||
+        !R.raster_pass || !R.point_clamp || !R.linear_clamp || !R.gamma_srv) {
         host_log("d3d11", "creating the renderer's buffers and states failed");
         return 0;
+    }
+    {
+        d3d11_post_desc_t post;
+        memset(&post, 0, sizeof post);
+        post.device = R.dev;
+        post.context = R.ctx;
+        post.vs_quad = R.vs_quad;
+        post.ps_smaa_edge = R.ps[D3D11_SHADER_PS_SMAA_EDGE];
+        post.ps_smaa_weights = R.ps[D3D11_SHADER_PS_SMAA_WEIGHTS];
+        post.ps_smaa_blend = R.ps[D3D11_SHADER_PS_SMAA_BLEND];
+        post.ps_cas = R.ps[D3D11_SHADER_PS_CAS];
+        R.post.engine = d3d11_post_create(&post);
+        if (!R.post.engine) host_log("d3d11", "SMAA and CAS could not start; the renderer continues without them");
     }
     return 1;
 }
@@ -956,6 +999,10 @@ static void release_static_objects(void) {
     SAFE_RELEASE(R.blend_none);
     SAFE_RELEASE(R.blend_nowrite);
     SAFE_RELEASE(R.blend_premultiplied);
+    SAFE_RELEASE(R.blend_a2c);
+    SAFE_RELEASE(R.ao.blend_a2c_opaque);
+    d3d11_post_destroy(R.post.engine);
+    R.post.engine = NULL;
     SAFE_RELEASE(R.ui_srv);
     SAFE_RELEASE(R.ui_tex);
     SAFE_RELEASE(R.subtitle.srv);
@@ -1450,6 +1497,9 @@ static void release_target_resources(d3dr_target_t* t) {
     SAFE_RELEASE(t->raw_srv);
     SAFE_RELEASE(t->raw);
     SAFE_RELEASE(t->picture);
+    SAFE_RELEASE(t->post_scene_srv);
+    SAFE_RELEASE(t->post_scene_rtv);
+    SAFE_RELEASE(t->post_scene);
     t->width = t->height = 0;
 }
 
@@ -1582,7 +1632,16 @@ static int create_target_resources_with(d3dr_target_t* t, UINT samples) {
                               D3D11_CPU_ACCESS_READ, 1, 0);
     t->picture = make_texture(t->legacy_w, t->legacy_h, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_USAGE_DEFAULT,
                               D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
-    if (!t->color || !t->single || !t->dsv || !t->packed || !t->staging || !t->picture ||
+    t->post_scene = make_texture(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
+    if (t->post_scene &&
+        (FAILED(ID3D11Device_CreateRenderTargetView(R.dev, (ID3D11Resource*)t->post_scene, NULL, &t->post_scene_rtv)) ||
+         FAILED(ID3D11Device_CreateShaderResourceView(R.dev, (ID3D11Resource*)t->post_scene, NULL, &t->post_scene_srv)))) {
+        SAFE_RELEASE(t->post_scene_srv);
+        SAFE_RELEASE(t->post_scene_rtv);
+        SAFE_RELEASE(t->post_scene);
+    }
+    if (!t->color || !t->single || !t->dsv || !t->packed || !t->staging || !t->picture || !t->post_scene ||
         (R.ao.capable && !t->light_depth)) {
         host_log("d3d11", "render target %ux%u (%ux MSAA) could not be created", w, h, samples);
         release_target_resources(t);
@@ -2148,11 +2207,12 @@ static ID3D11BlendState* ao_blend_for(const d3d_device_t* dev) {
     return *slot ? *slot : R.ao.blend_opaque;
 }
 
-static ID3D11BlendState* blend_for(const d3d_device_t* dev) {
+static ID3D11BlendState* blend_for(const d3d_device_t* dev, int a2c) {
     DWORD src = dev->render[D3DRENDERSTATE_SRCBLEND], dst = dev->render[D3DRENDERSTATE_DESTBLEND];
     int s11, d11, sa, da;
     ID3D11BlendState** slot;
-    if (R.ao.marking) return ao_blend_for(dev);
+    if (R.ao.marking) return a2c ? R.ao.blend_a2c_opaque : ao_blend_for(dev);
+    if (a2c && !dev->render[D3DRENDERSTATE_ALPHABLENDENABLE]) return R.blend_a2c;
     if (!dev->render[D3DRENDERSTATE_ALPHABLENDENABLE] || src > 13 || dst > 13) return R.blend_none;
     slot = &R.blend[1][src][dst];
     state_lookup(!*slot);
@@ -2818,11 +2878,11 @@ static ID3D11PixelShader* effect_shader(int effect) {
 }
 
 /* The draw states flush() binds, each set only when it differs from what flush() last bound. */
-static void bind_draw_states(d3d_device_t* dev, d3dr_target_t* t, int has_depth, ID3D11SamplerState* const* samplers,
-                             const D3D11_VIEWPORT* vp, const D3D11_RECT* scissor) {
+static void bind_draw_states(d3d_device_t* dev, d3dr_target_t* t, int has_depth, int a2c,
+                             ID3D11SamplerState* const* samplers, const D3D11_VIEWPORT* vp, const D3D11_RECT* scissor) {
     ID3D11DepthStencilView* dsv = has_depth || R.ao.marking ? t->dsv : NULL;
     ID3D11RasterizerState* raster = raster_for(dev, t->samples > 1);
-    ID3D11BlendState* blend = blend_for(dev);
+    ID3D11BlendState* blend = blend_for(dev, a2c);
     ID3D11DepthStencilState* depth = depth_for(dev, has_depth);
     ID3D11PixelShader* ps = fixed_shader();
     float factor[4] = { 0, 0, 0, 0 };
@@ -3209,6 +3269,14 @@ static void flush(void) {
     has_depth = dev->target->zbuffer != NULL;
     writes_depth = has_depth && dev->render[D3DRENDERSTATE_ZENABLE] != D3DZB_FALSE && dev->render[D3DRENDERSTATE_ZWRITEENABLE];
     d3dt_draw_constants((const uint32_t*)dev->render, &dc);
+    {
+        int a2c = t->samples > 1 && effect == EFFECT_NONE && tex && d3dt_format_has_alpha(tex->format) &&
+                  (dc.flags & D3D11_PS_ALPHA_TEST) && !dev->render[D3DRENDERSTATE_ALPHABLENDENABLE] &&
+                  (dc.alpha_func == 5 || dc.alpha_func == 7) && dc.alpha_ref > 0.0f &&
+                  !(dev->render[D3DRENDERSTATE_COLORKEYENABLE] && dev->texture && dev->texture->has_src_key &&
+                    tex == dev->texture->gpu_texture);
+        if (a2c) dc.flags |= D3D11_PS_ALPHA_TO_COVERAGE;
+    }
     if (R.ao.marking && !writes_depth) dc.flags |= D3D11_PS_AO_CLOSED;
     if (R.debug_output) dc.flags |= D3D11_PS_DEBUG_TEXTURE << (R.debug_output - 1);
     if (!R.draw_cb_valid || memcmp(&dc, &R.draw_cb, sizeof dc)) {
@@ -3247,7 +3315,8 @@ static void flush(void) {
     }
     if (effect == EFFECT_WATER && !water_ready(t, R.batch_water, &scissor, effect_views)) effect = EFFECT_NONE;
     if (effect == EFFECT_SKY && !sky_ready()) effect = EFFECT_NONE;
-    bind_draw_states(dev, t, has_depth, sampled ? samplers : NULL, &vp, &scissor);
+    bind_draw_states(dev, t, has_depth, (dc.flags & D3D11_PS_ALPHA_TO_COVERAGE) != 0, sampled ? samplers : NULL, &vp,
+                     &scissor);
     note_batch_break(&dc, effect);
     if (effect) effect_bind(effect, effect_views);
     if (effect == EFFECT_LIT) draw_lit(vb_offset, lit_offset, ib_offset);
@@ -4845,6 +4914,9 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     jpt_present_input_t pin;
     jpt_present_plan_t plan;
     ID3D11RenderTargetView* rtv;
+    ID3D11RenderTargetView* scene_rtv;
+    d3dr_target_t* post_target = NULL;
+    int post = 0;
     int allowed = window_host_frames_allowed();
     int ui_held = allowed ? ui_canvas_present_held() : 0;
     if (ui_held && !s_held_logged++)
@@ -4869,8 +4941,14 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     frame_gpu_begin();
     rtv = present_target(window, width, height);
     if (!rtv) return 0;
+    if (R.post.target && R.post.engine && R.post.target->post_scene && R.post.target->post_scene_srv &&
+        (jpt_post_smaa_enabled() || jpt_post_cas_enabled()) && d3d11_post_ready(R.post.engine)) {
+        post_target = R.post.target;
+        post = 1;
+    }
+    scene_rtv = post ? post_target->post_scene_rtv : rtv;
     update_gamma(gamma);
-    ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &rtv, NULL);
+    ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &scene_rtv, NULL);
     R.bound.valid = 0;
     set_pass(k_full_rect, k_full_uv, NULL, 0.0f);
     if (R.light.scene && R.light.scene->depth_srv && srv == R.light.scene->single_srv) {
@@ -4919,7 +4997,7 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
             ID3D11DeviceContext_Draw(RCTX, 4, 0);
             ID3D11DeviceContext_PSSetShaderResources(RCTX, 25, 4, none);
             R.bound.valid = 0;
-            ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &rtv, NULL);
+            ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &scene_rtv, NULL);
             set_pass(k_full_rect, k_full_uv, NULL, 0.0f);
         }
         depth[0] = R.light.scene->light_depth_srv;
@@ -4933,7 +5011,18 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     } else {
         draw_pass(R.ps[D3D11_SHADER_PS_PRESENT], srv, sampler, R.blend_none, NULL, width, height, NULL);
     }
-    if (R.ao.frame) apply_ambient_occlusion(R.ao.frame, rtv);
+    if (R.ao.frame) apply_ambient_occlusion(R.ao.frame, scene_rtv);
+    if (post) {
+        if (!d3d11_post_apply(R.post.engine, RCTX, jpt_post_smaa_enabled(), jpt_post_cas_enabled(),
+                              post_target->post_scene_srv, rtv)) {
+            ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &rtv, NULL);
+            R.bound.valid = 0;
+            draw_pass(R.ps[D3D11_SHADER_PS_COPY], post_target->post_scene_srv, sampler, R.blend_none, NULL, width, height,
+                      NULL);
+        }
+        ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &rtv, NULL);
+        R.bound.valid = 0;
+    }
     if (plan.draw_frontend_hd) {
         if (!draw_frontend(width, height) && pin.has_ui_layer) draw_ui_layer(width, height);
     } else if (plan.draw_ui_layer) {
@@ -5541,7 +5630,7 @@ static void log_detail(void) {
     log_stat("ASSAO CPU submission", &R.detail.assao_cpu, frames, per_frame);
     log_stat("ASSAO GPU", &R.detail.assao_gpu, frames, per_frame);
     if (R.light.frames) {
-        log_stat("Enhanced lighting CPU submission", &R.detail.light_cpu, R.light.frames, per_frame);
+        log_stat("Enhanced lighting CPU submission", &R.detail.light_cpu, (double)R.light.frames, per_frame);
         host_log("perf-detail", "Enhanced lighting: %llu frames, depth copy and present pass", R.light.frames);
     }
     log_stat("water scene copy/resolve CPU submission", &R.detail.water_cpu, frames, per_frame);
@@ -5626,6 +5715,12 @@ static int d3d11_be_flip(dd_surface_t* front, int vsync) {
     apply_sync(t, acts, NULL, READBACK_OTHER, exact);
     resolved_view(t);
     keep_last_frame(t);
+    R.post.target = t;
+    if (R.post.engine && (jpt_post_smaa_enabled() || jpt_post_cas_enabled()) &&
+        !d3d11_post_resize(R.post.engine, t->width, t->height)) {
+        static int s_post_failed;
+        if (!s_post_failed++) host_log("d3d11", "SMAA and CAS targets could not be created: the scene is presented without them");
+    }
     R.light.scene = NULL;
     if (jpt_lighting_enhanced()) {
         const scene_light_t* sun = scene_light_current();
@@ -5648,6 +5743,7 @@ static int d3d11_be_flip(dd_surface_t* front, int vsync) {
                  front->display_generation);
     R.ao.frame = NULL;
     R.light.scene = NULL;
+    R.post.target = NULL;
     t->ao_scene = 0;
     R.ao.marking = R.ao.level != JPT_AO_OFF && assao_ready();
     d->gamma_changed = 0;

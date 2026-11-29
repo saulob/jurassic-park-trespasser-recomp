@@ -52,6 +52,10 @@ SHADERS = [
     ("LIT_FRAG", "lit.frag", "frag"),
     ("PRESENT_LIGHT_FRAG", "present_light.frag", "frag"),
     ("PRESENT_LIGHT_MSAA_FRAG", "present_light_msaa.frag", "frag"),
+    ("SMAA_EDGE_FRAG", "smaa_edge.frag", "frag"),
+    ("SMAA_WEIGHTS_FRAG", "smaa_weights.frag", "frag"),
+    ("SMAA_BLEND_FRAG", "smaa_blend.frag", "frag"),
+    ("CAS_FRAG", "cas.frag", "frag"),
 ]
 
 # The same sources built again with a define: (enum, source, stage, define). Their modules need the device features the
@@ -65,10 +69,14 @@ VARIANTS = [
 
 
 def all_entries():
-    """(enum, source, stage, define, bundle name) of every module, in bundle order."""
+    """(enum, source, stage, define, bundle name) of every module, in bundle order.
+
+    The bindless variants occupy their slots in vk_shaders.h (31-34), before the lighting and
+    post-processing shaders, so the bundle index is the renderer's shader id."""
     entries = [(enum, filename, stage, None, filename) for enum, filename, stage in SHADERS]
-    entries += [(enum, filename, stage, define, f"{filename}#{define}") for enum, filename, stage, define in VARIANTS]
-    return entries
+    cut = next(i for i, e in enumerate(entries) if e[0] == "PRESENT_LIGHT_FRAG")
+    variants = [(enum, filename, stage, define, f"{filename}#{define}") for enum, filename, stage, define in VARIANTS]
+    return entries[:cut] + variants + entries[cut:]
 
 
 SPIRV_MAGIC = 0x07230203

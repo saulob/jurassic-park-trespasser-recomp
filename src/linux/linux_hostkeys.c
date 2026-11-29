@@ -8,6 +8,7 @@
 #include "guest_features.h"
 #include "host_input.h"
 #include "jpt_lighting.h"
+#include "jpt_post.h"
 #include "jpt_tr.h"
 #include "linux_features.h"
 #include "linux_guest_ui.h"
@@ -58,8 +59,14 @@ int lx_hostkeys_filter(unsigned msg, unsigned vk, int repeat, int shift, int ctr
         lx_log("fps", "F6: frame counter %s", lx_overlay_frame_counter_mode());
         return 1;
     case KEY_HOST_LIGHTING:
-        lx_log("lighting", "F12: %s for this session", jpt_lighting_toggle() ? "Enhanced" : "Original");
-        debug_menu_notice(jpt_tr(jpt_lighting_enhanced() ? "Lighting: Enhanced" : "Lighting: Original"));
+        if (shift) {
+            const int mode = jpt_post_cycle();
+            lx_log("post", "Shift+F12: %s for this session", jpt_post_mode_name(mode));
+            debug_menu_notice(jpt_tr(jpt_post_mode_name(mode)));
+        } else {
+            lx_log("lighting", "F12: %s for this session", jpt_lighting_toggle() ? "Enhanced" : "Original");
+            debug_menu_notice(jpt_tr(jpt_lighting_enhanced() ? "Lighting: Enhanced" : "Lighting: Original"));
+        }
         return 1;
     case KEY_HOST_QUICK_SAVE:
         s_counts.quick_save++;

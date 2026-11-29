@@ -89,7 +89,7 @@ struct SampleLevels {
 inline SampleLevels AntiAliasingLevels(const GraphicsCards& cards, const std::string& saved_card, const std::string& saved) {
     SampleLevels result;
     const int gpu = ChosenCard(cards, saved_card);
-    bool listed = saved == "0" || saved == "1";
+    bool listed = saved == "0" || saved == "1" || saved == "smaa";
     for (unsigned samples = 2; samples <= 8; samples *= 2) {
         const bool is_saved = saved == std::to_string(samples);
         if (gpu >= 0 ? (cards.msaa[size_t(gpu)] & (1u << samples)) != 0 : is_saved) {

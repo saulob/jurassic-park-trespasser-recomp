@@ -445,6 +445,11 @@ static void test_pipeline_key_and_barriers(void) {
     jpt_vk_pipeline_key_from_state(&s2, JPT_PRIM_TRIANGLELIST, 4, JPT_VK_RP_SCENE_MSAA, 1, &k2);
     CHECK(!jpt_vk_pipeline_key_equal(&k1, &k2), "enabling alpha blend changes pipeline key");
 
+    s2 = s1;
+    s2.alpha_to_coverage = 1;
+    jpt_vk_pipeline_key_from_state(&s2, JPT_PRIM_TRIANGLELIST, 4, JPT_VK_RP_SCENE_MSAA, 1, &k2);
+    CHECK(!jpt_vk_pipeline_key_equal(&k1, &k2), "alpha to coverage changes pipeline key");
+
     /* Barrier planner */
     jpt_vk_barrier_plan_t bp;
     CHECK(jpt_vk_plan_image_barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
