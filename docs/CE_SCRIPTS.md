@@ -138,9 +138,10 @@ Where the port differs from CE, and why:
   across a transition); its `nvram`, all CE saves of it, travels.
 * `OnScriptInit` and `OnLevelStart` run after the game's level load returned, so after the start triggers (CE calls
   `OnScriptInit` before them). Without CE's API a script cannot see the difference.
-* `OnLevelEnd` is called at transitions only. `OnLevelTransitionRequested`, `OnGameCompleted` and the handlers of action scripts
-  are not called: a level whose scripts declare one is refused, with its name. `OnConsoleCommand` is reached by the headless tests
-  only (see Console commands).
+* `OnLevelEnd` is called at transitions only. `OnGameCompleted` and the handlers of action scripts
+  are not called: a level whose scripts declare one is refused, with its name. `OnLevelTransitionRequested` is called when
+  `CWorld::DeferredLoad` (the engine's ActionType 16) asks for a transition, before the load; `TP_Engine.SetNextLevel` may
+  change its destination or `null` cancels it. `OnConsoleCommand` is reached by the headless tests only (see Console commands).
 * The nvram of game and level scripts is put back when the level's load returned, before `OnScriptInit` (CE: when the save's state
   is read, step 3), not before the load.
 
@@ -155,8 +156,9 @@ Where the port differs from CE, and why:
 * A script file that is gone: `result=missing`; a class that is not one once loaded: `result=disabled`. No line per frame.
 
 The lifecycle lines: `[script] vm create level=<scene> generation=<n> scripts=<n> files=<n> memory_limit=<bytes>`, `[script] loaded
-file=<file>`, `[script] callback level_start|level_end|script_init level=<scene> scripts=<n>`, `[script] save level=<scene>
-scripts=<n> bytes=<n>`, `[script] vm destroy level=<scene> generation=<n> peak=<bytes> abandoned=<0|1>`, `[script] session end vms=<n>`.
+file=<file>`, `[script] callback level_start|level_end|script_init level=<scene> scripts=<n>`, `[script] callback level_transition
+level=<scene> next=<scene>`, `[script] save level=<scene> scripts=<n> bytes=<n>`, `[script] vm destroy level=<scene> generation=<n>
+peak=<bytes> abandoned=<0|1>`, `[script] session end vms=<n>`.
 
 ### Saves
 
@@ -206,13 +208,22 @@ keeps the handle, the box it stands for and its world generation, never a pointe
 the object is gone, when the world is being loaded or purged (between a level's begin and its ready), when the instance belongs to an
 earlier world (the VM's generation), or when a script made the instance itself. Nothing in a script keeps a game object alive.
 
-Bound: `CPartition` (`v3Pos`, `r3Rot`), `CInstance` (`GetInstanceName`, `u4GetUniqueHandle`, `Teleport`, `MoveWithFixedVelocity`,
-`ActivateSimStep`, `bIsSimStepActive`), `CBoundaryBox`, `CEntity`, `CAnimate` (`pbbBoundaryBox`, `GetHealth`: its hit points, `bDead`: the
-engine's own test), `CAnimal` (`v3GetHeadPos`, the engine's), `CPlayer` (`pinsHeldObject`), `CGun` (`iAmmo`, `iMaxAmmo`, kept
-`0 <= iAmmo <= iMaxAmmo`), `EBoundaryBoxes` (the 8 boxes of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: the
-game's simulation time; `GetRandInt`, `GetRandIntRanged`, `GetRandFloatRanged`: a generator seeded per VM; `GetPlayer`; `rgb`, `rgba`,
-`frgb`, `frgba`; `u4DisplayFormattedString`, `u4FindSequenceEnd`, `TEXT_FORMAT_*`, `ETextType`), `SendLGMessage`, `SendMessage`.
+Bound: `CPartition` (`v3Pos`, `r3Rot`), `CInstance` (`GetInstanceName`, `u4GetUniqueHandle`, `PhysicsActivate`, `PhysicsDeactivate`,
+`Teleport`, `MoveWithFixedVelocity`, `ActivateSimStep`, `bIsSimStepActive`), `CBoundaryBox`, `CEntity`, `CAnimate` (`pbbBoundaryBox`,
+`GetHealth`: its hit points, `bDead`: the engine's own test), `CAnimal` (`v3GetHeadPos`, the engine's), `CPlayer` (`pinsHeldObject`,
+`iInventorySlots`, `pinsInventoryObject`), `CGun` (`iAmmo`, `iMaxAmmo`, kept `0 <= iAmmo <= iMaxAmmo`), `EBoundaryBoxes` (the 8 boxes
+of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: the game's simulation time; `GetRandInt`, `GetRandIntRanged`,
+`GetRandFloatRanged`: a generator seeded per VM; `GetPlayer`; `FindInstance`; `GetCurrentLevel`, `GetNextLevel`, `SetNextLevel`; `rgb`,
+`rgba`, `frgb`, `frgba`; `u4DisplayFormattedString`, `u4FindSequenceEnd`, `TEXT_FORMAT_*`, `ETextType`), `SendLGMessage`, `SendMessage`.
 
+* `FindInstance` takes a unique handle or an object name and returns the world's object, or null when it is not there.
+* `PhysicsActivate` and `PhysicsDeactivate` reach the object's physics info: the engine's own activate call (its box pool and awake
+  state) and deactivate call. An object without physics is a script error.
+* `iInventorySlots` is CE's two (belt and back). `pinsInventoryObject(slot)` returns the player's object in that slot, null when the
+  slot is empty; a slot other than 0 or 1 is null. The objects are looked up when the script uses them, as every object is.
+* `GetCurrentLevel` is the scene file name being played. `SetNextLevel(scene)` queues a transition for the end of the frame, or in
+  `OnLevelTransitionRequested` changes the requested scene; `null` there cancels it. `GetNextLevel` is the requested or queued scene.
+  A scene must be a simple `.scn` file name: no folder, drive or `..`.
 * `Teleport` places the object through the engine's teleport action (that of ActionType 114), physics included. `MoveWithFixedVelocity`
   is the fixed velocity of ATX's action 110: the velocity is applied every step for the time given (a negative time: until action 111),
   kept in saves with the actions' state; `false` when the object has no physics or, asked to fail then, already moves at one.
@@ -310,7 +321,7 @@ the handler is not refused for it.
 
 ### Still missing
 
-* `OnLevelTransitionRequested`, `OnGameCompleted`, `OnLevelEnd(false)`.
+* `OnGameCompleted`, `OnLevelEnd(false)`.
 
 ## Phase 4: the rest of the documented API (pending)
 
@@ -322,10 +333,10 @@ keeps refusing a level whose scripts call one the port does not have, with its n
 | Group | Suite | What |
 |---|---|---|
 | Script VM | `script_vm_tests` | load, compile and runtime errors, instruction and memory budgets, heap accounting, instances, methods, nvram values and limits, libraries, `print` |
-| Script lifecycle | `script_plan_tests` | the scan, kinds, the per-level rule, files and order, required functions |
-| Script lifecycle | `script_session_tests` | creation and destruction without a leak, callback order, frame step, transitions, restarts (repeated), levels without scripts in the same package, retail levels, errors and budgets per script and per VM, the campaign before and after |
+| Script lifecycle | `script_plan_tests` | the scan, kinds, the per-level rule, files and order, required functions, the seven APIs of JPT-QCL2AP accepted |
+| Script lifecycle | `script_session_tests` | creation and destruction without a leak, callback order, frame step, transitions, restarts (repeated), levels without scripts in the same package, retail levels, errors and budgets per script and per VM, the campaign before and after, `OnLevelTransitionRequested` changing or cancelling a transition, `SetNextLevel` queued for the frame end |
 | Script save | `script_save_tests` | the block's contents, loads, restart after a load, damaged, truncated and unknown blocks, scripts changed since, the block in stamped saves only |
-| Script bindings | `script_bindings_tests` | the registry against a VM, Vector3 and Rotate3, time and random numbers, handles of the world (gone, older world, world loading), player, guns, health, colours, text, nvram values |
+| Script bindings | `script_bindings_tests` | the registry against a VM, Vector3 and Rotate3, time and random numbers, handles of the world (gone, older world, world loading), find by name and handle, player, inventory slots, physics activation, guns, health, colours, text, level names and next-level selection, nvram values |
 | Script drawing | `script_draw_tests` | textures, commands, the screen, errors and budgets while painting, Restart; software, GPU list, RGBA and Direct3D 11 (WARP) backends |
 | Script input | `script_input_tests` | USER commands per level, the input handlers, modal mode, its keys and its end |
 | Script player | `script_player_tests` | the speed and jump factors, their defaults and failures, OnJump, Say, r3HeadRotRel, handles after Restart, loads and transitions, the campaign |

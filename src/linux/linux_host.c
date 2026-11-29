@@ -92,9 +92,12 @@ int guest_read_string(uint32_t va, char* out, int cap) {
 }
 
 int guest_call(uint32_t va, uint32_t self, const uint32_t* args, int count, int caller_pops, uint32_t* result) {
-    uint32_t eax;
+    uint32_t ecx = g_ecx, edx = g_edx, eax;
     if (!va || !lx_find_entry(va)) return 0;
     eax = lx_call_guest(va, caller_pops ? LX_CDECL : LX_THISCALL, count, args, self, NULL);
+    /* Match Windows guest_call: host overrides expect caller-saved ecx/edx preserved across helpers. */
+    g_ecx = ecx;
+    g_edx = edx;
     if (result) *result = eax;
     return 1;
 }

@@ -275,11 +275,12 @@ static int sdl_next_event(lx_window_backend_t* b, int timeout_ms, lx_event_t* ev
             if (s.relative) {
                 int ww = 0, wh = 0;
                 long cx, cy;
-                if (!relative_motion_accepted(s.relative, e.motion.timestamp, s.relative_since_ns)) break;
+                float dx = e.motion.xrel, dy = e.motion.yrel;
                 SDL_GetWindowSize(s.window, &ww, &wh);
                 refresh_output();
-                motion_counts(&s.counts, ww > 0 ? e.motion.xrel * (float)s.out_w / (float)ww : e.motion.xrel,
-                              wh > 0 ? e.motion.yrel * (float)s.out_h / (float)wh : e.motion.yrel, &cx, &cy);
+                if (ww > 0 && s.out_w > 0) dx *= (float)s.out_w / (float)ww;
+                if (wh > 0 && s.out_h > 0) dy *= (float)s.out_h / (float)wh;
+                motion_counts(&s.counts, dx, dy, &cx, &cy);
                 if (!cx && !cy) break;
                 ev->relative = 1, ev->dx = (float)cx, ev->dy = (float)cy;
                 return 1;
@@ -380,15 +381,34 @@ static void sdl_set_mouse_grab(lx_window_backend_t* b, int grab) {
 }
 
 static void sdl_set_relative_mouse(lx_window_backend_t* b, int on) {
+    int want = on != 0, effective;
+    bool ok;
     (void)b;
-    if (!s.window || s.relative == (on != 0)) return;
-    if (!SDL_SetWindowRelativeMouseMode(s.window, on != 0)) {
-        lx_log("Linux presentation", "SDL3 relative mouse mode: %s", SDL_GetError());
-        return;
+    if (!s.window) return;
+    effective = SDL_GetWindowRelativeMouseMode(s.window) ? 1 : 0;
+    if (s.relative == want && effective == want) return;
+    ok = SDL_SetWindowRelativeMouseMode(s.window, want != 0);
+    effective = SDL_GetWindowRelativeMouseMode(s.window) ? 1 : 0;
+    if (!ok || effective != want) {
+        const char* err = SDL_GetError();
+        lx_log("Linux presentation", "SDL3 relative mouse mode: requested=%d effective=%d error=%s", want, effective,
+               err && err[0] ? err : "none");
     }
-    s.relative = on != 0;
-    s.relative_since_ns = SDL_GetTicksNS();
+    s.relative = effective;
+    if (effective) {
+        /* Flush pre-capture motion instead of comparing timestamps: X11 XInput2 sends ms server time, not SDL_GetTicksNS(). */
+        SDL_PumpEvents();
+        SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
+        s.relative_since_ns = SDL_GetTicksNS();
+    }
     memset(&s.counts, 0, sizeof s.counts);
+}
+
+static int sdl_relative_mouse(lx_window_backend_t* b) {
+    (void)b;
+    if (!s.window) return 0;
+    s.relative = SDL_GetWindowRelativeMouseMode(s.window) ? 1 : 0;
+    return s.relative;
 }
 
 static int sdl_pointer_position(lx_window_backend_t* b, int* x, int* y) {
@@ -408,6 +428,6 @@ static void sdl_destroy(lx_window_backend_t* b) {
 
 static lx_window_backend_t s_backend = { "SDL3", sdl_open, sdl_close, sdl_set_title, sdl_set_client_size, sdl_client_size, sdl_set_visible,
                                          sdl_next_event, sdl_present, sdl_set_cursor_visible, sdl_set_mouse_grab, sdl_set_relative_mouse, sdl_destroy, sdl_toggle_fullscreen, sdl_present_scene,
-                                         sdl_pointer_position };
+                                         sdl_pointer_position, sdl_relative_mouse };
 
 lx_window_backend_t* lx_sdl_backend(void) { return &s_backend; }

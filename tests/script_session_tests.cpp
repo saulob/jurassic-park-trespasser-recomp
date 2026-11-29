@@ -2,6 +2,68 @@
 // written here: one VM per level that needs it, the CE load steps and callbacks in their order, the frame step, transitions,
 // Restart Level, errors and budgets of one script or of the whole VM, and a campaign that never makes any of it.
 #include "script_fixtures.h"
+#include "script_world.h"
+
+// CE's level transition request and SetNextLevel, over a model engine.
+static const char* kTransitions =
+    "class Router extends GameScript {\n"
+    "  function OnLevelTransitionRequested(next) {\n"
+    "    print(\"requested \" + next + \" next=\" + TP_Engine.GetNextLevel());\n"
+    "    if (next == \"cancel.scn\") TP_Engine.SetNextLevel(null);\n"
+    "    else if (next == \"old.scn\") TP_Engine.SetNextLevel(\"other.scn\");\n"
+    "  }\n"
+    "  function OnLevelEnd(bNext) { print(\"end \" + bNext + \" next=\" + TP_Engine.GetNextLevel()); }\n"
+    "}\n";
+
+static void test_level_transitions() {
+    World world;
+    world.level = "alpha.scn";
+    jpt_script_engine engine = EngineOf(world);
+    g_session_engine = &engine;
+    jpt_script_session* s = Session({{"scripts/router.nut", kTransitions}});
+    world.session = s;
+    Begin(s, "alpha.scn", JPT_SCRIPT_BEGIN_NEW_GAME);
+    jpt_script_level_ready(s, 1);
+    char chosen[64] = "";
+
+    CHECK(jpt_script_level_transition_requested(s, "next.scn", chosen, sizeof chosen) == 1);
+    CHECK(!strcmp(chosen, "next.scn") && Has(Print("requested next.scn next=next.scn")));
+    CHECK(jpt_script_level_next(s) && !strcmp(jpt_script_level_next(s), "next.scn"));
+
+    g_lines.clear();
+    CHECK(jpt_script_level_transition_requested(s, "old.scn", chosen, sizeof chosen) == 1);
+    CHECK(!strcmp(chosen, "other.scn") && Has(Print("requested old.scn next=old.scn")));
+    CHECK(Count(Print("requested old.scn next=old.scn")) == 1);
+    CHECK(jpt_script_level_next(s) && !strcmp(jpt_script_level_next(s), "other.scn"));
+
+    g_lines.clear();
+    CHECK(jpt_script_level_transition_requested(s, "cancel.scn", chosen, sizeof chosen) == 0);
+    CHECK(jpt_script_level_next(s) == nullptr && Has(Print("requested cancel.scn next=cancel.scn")));
+
+    // SetNextLevel outside the callback queues for the end of the frame.
+    CHECK(jpt_script_level_request_transition(s, "queued.scn"));
+    CHECK(jpt_script_level_next(s) && !strcmp(jpt_script_level_next(s), "queued.scn"));
+    g_lines.clear();
+    CHECK(jpt_script_level_take_transition(s, chosen, sizeof chosen) == 1 && !strcmp(chosen, "queued.scn"));
+    CHECK(Has(Print("requested queued.scn next=queued.scn")));
+    CHECK(!jpt_script_level_take_transition(s, chosen, sizeof chosen));
+
+    // A simple SCN file name, never a path.
+    CHECK(!jpt_script_level_request_transition(s, "../bad.scn"));
+    CHECK(!jpt_script_level_request_transition(s, "sub/bad.scn") && !jpt_script_level_request_transition(s, "bad.grf"));
+    CHECK(!jpt_script_level_request_transition(s, nullptr));
+
+    // OnLevelEnd sees the chosen next level, then the new level's VM replaces the old one.
+    g_lines.clear();
+    CHECK(jpt_script_level_transition_requested(s, "next.scn", chosen, sizeof chosen) == 1);
+    Begin(s, "next.scn", JPT_SCRIPT_BEGIN_TRANSITION);
+    CHECK(Has(Print("end true next=next.scn")));
+    CHECK(jpt_script_session_has_vm(s) && !jpt_script_level_next(s));
+    jpt_script_level_ready(s, 1);
+    CHECK(jpt_script_level_current(s) && !strcmp(jpt_script_level_current(s), "next.scn"));
+    Close(s);
+    g_session_engine = nullptr;
+}
 
 // alpha uses a script, beta does not: the decision is the level's, never the package's.
 static void test_level_without_scripts() {
@@ -330,6 +392,7 @@ int main() {
     test_scripts_apart();
     test_load_errors();
     test_per_level_files();
+    test_level_transitions();
     test_campaign_and_package();
     printf("script_session_tests: %lu checks, %lu failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

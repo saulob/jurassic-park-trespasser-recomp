@@ -57,6 +57,23 @@ std::string BaseName(const char* path) {
     return slash ? slash + 1 : path ? path : "";
 }
 
+// CE takes a simple SCN file name: no folder, drive or traversal.
+bool SceneNameOk(const char* scene) {
+    if (!scene || !scene[0]) return false;
+    const size_t n = strlen(scene);
+    if (n < 5 || n > 63 || scene[0] == '.') return false;
+    if (strchr(scene, '/') || strchr(scene, '\\') || strchr(scene, ':') || strstr(scene, "..")) return false;
+    for (size_t i = 0; i < n; ++i) {
+        const unsigned char c = static_cast<unsigned char>(scene[i]);
+        if (c < 0x20 || strchr("<>\"|?*", static_cast<int>(c))) return false;
+    }
+    const char* dot = strrchr(scene, '.');
+    if (!dot) return false;
+    char extension[5] = {};
+    for (size_t i = 0; i < 4 && dot[i]; ++i) extension[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(dot[i])));
+    return !strcmp(extension, ".scn");
+}
+
 }  // namespace
 
 struct jpt_script_session {
@@ -75,6 +92,10 @@ struct jpt_script_session {
     Nvram game;              // the game scripts' nvram outside the VM
     Nvram level_start;       // theirs before OnLevelStart, for Restart Level
     std::string start_scene; // the level that snapshot is of
+    std::string transition_request, transition_next; // OnLevelTransitionRequested's scene and the script's choice
+    std::string transition_pending;                  // SetNextLevel queued for the end of the frame
+    std::string last_transition;                     // the next level, until its load begins
+    bool transition_callback = false, transition_changed = false;
     std::vector<Entry> staged; // a save's level and instance scripts, until they are created
     jpt::script::LevelPlan plan;
     jpt_draw_frame_t frame{};
@@ -362,6 +383,12 @@ extern "C" void jpt_script_level_begin(jpt_script_session* s, const char* scene,
         if (Alive(s)) s->game = Capture(s, Kind::kGame);
     }
     EndVm(s);
+    s->transition_request.clear();
+    s->transition_next.clear();
+    s->transition_pending.clear();
+    s->last_transition.clear();
+    s->transition_callback = false;
+    s->transition_changed = false;
     s->level = BaseName(scene);
     s->why = why;
     if (why == JPT_SCRIPT_BEGIN_NEW_GAME) {
@@ -685,6 +712,71 @@ extern "C" uint8_t* jpt_script_session_save(jpt_script_session* s, size_t* size)
 }
 
 extern "C" int jpt_script_session_has_vm(const jpt_script_session* s) { return s && s->vm; }
+
+extern "C" const char* jpt_script_level_current(const jpt_script_session* s) { return s ? s->level.c_str() : ""; }
+
+extern "C" const char* jpt_script_level_next(const jpt_script_session* s) {
+    if (!s) return nullptr;
+    if (s->transition_callback) return s->transition_next.c_str();
+    if (!s->transition_pending.empty()) return s->transition_pending.c_str();
+    return s->last_transition.empty() ? nullptr : s->last_transition.c_str();
+}
+
+extern "C" int jpt_script_level_in_transition_callback(const jpt_script_session* s) { return s && s->transition_callback; }
+
+extern "C" int jpt_script_level_request_transition(jpt_script_session* s, const char* scene) {
+    if (!s) return 0;
+    if (s->transition_callback) {
+        if (!scene || !*scene) {
+            s->transition_next.clear();
+            s->transition_changed = true;
+            return 1;
+        }
+        if (!SceneNameOk(scene)) return 0;
+        s->transition_next = BaseName(scene);
+        s->transition_changed = true;
+        return 1;
+    }
+    if (!SceneNameOk(scene)) return 0;
+    s->transition_pending = BaseName(scene);
+    s->last_transition = s->transition_pending;
+    return 1;
+}
+
+extern "C" int jpt_script_level_transition_requested(jpt_script_session* s, const char* scene, char* chosen, size_t cap) {
+    const std::string requested = BaseName(scene);
+    if (chosen && cap) snprintf(chosen, cap, "%s", requested.c_str());
+    if (!s) return 1;
+    if (!Alive(s) || s->pending || s->transition_callback) {
+        if (!requested.empty()) s->last_transition = requested;
+        return 1;
+    }
+    s->transition_request = requested;
+    s->transition_next = requested;
+    s->transition_changed = false;
+    s->transition_callback = true;
+    jpt_script_arg arg{};
+    arg.type = JPT_SCRIPT_ARG_STRING;
+    arg.s = s->transition_request.c_str();
+    Both(s, "OnLevelTransitionRequested", &arg, 1);
+    s->transition_callback = false;
+    std::string next = s->transition_changed ? s->transition_next : s->transition_request;
+    if (next.empty()) {
+        s->last_transition.clear();
+        return 0;
+    }
+    s->last_transition = next;
+    if (chosen && cap) snprintf(chosen, cap, "%s", next.c_str());
+    Say(s, "[script] callback level_transition level=%s next=%s", s->level.c_str(), next.c_str());
+    return 1;
+}
+
+extern "C" int jpt_script_level_take_transition(jpt_script_session* s, char* chosen, size_t cap) {
+    if (!s || s->transition_pending.empty()) return 0;
+    const std::string scene = s->transition_pending;
+    s->transition_pending.clear();
+    return jpt_script_level_transition_requested(s, scene.c_str(), chosen, cap);
+}
 
 extern "C" unsigned jpt_script_session_generation(const jpt_script_session* s) { return s ? s->generation : 0; }
 

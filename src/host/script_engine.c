@@ -19,6 +19,7 @@
 
 #define FIND_INSTANCE GVA(0x00607C10) /* CWorld::pinsFindInstance(handle), thiscall */
 #define NAME_HASH GVA(0x005F6100)     /* (chars, 0, 1), cdecl */
+#define WORLD_DEFERRED_LOAD GVA(0x00607E90) /* CWorld::DeferredLoad(scene), thiscall */
 #define HEAD_POSITION GVA(0x006187A0) /* CAnimal::v3GetHeadPos(out), thiscall */
 #define BITE_ACT GVA(0x004329A0)      /* CActivityBite::Act(influence), thiscall */
 #define FEINT_ACT GVA(0x00432B10)     /* CActivityFeint::Act(influence), thiscall */
@@ -33,10 +34,16 @@
 #define PLAYER_SAY GVA(0x00464010)   /* CPlayer's voice: thiscall (sample ID), ret 4 */
 #define JUMP_VOICE GVA(0x004F8F00)   /* the player's jump vocal, from the pelvis's jump step */
 #define JUMP_Z GVA(0x0067AFA8)       /* the pelvis jump impulse's z: 1 for a standard jump, 0 for none pending */
+#define PHYSICS_ACTIVE_ARG GVA(0x0067A088)
 
 #define INSTANCE_HANDLE 0x2Cu
 #define INSTANCE_POSITION 0x30u
 #define INSTANCE_ROTATION 0x3Cu
+#define INSTANCE_INFO 0x28u
+#define INFO_PHYSICS 0xCu
+#define VF_PHYSICS_ON 0x18u
+#define VF_PHYSICS_OFF 0x1Cu
+#define PLAYER_BELT 0xE38u
 #define ANIMATE_BOXES 0xACu
 #define ANIMAL_BRAIN 0xDCu
 #define SYSTEM_BRAIN 0x31B8u /* the brain the AI is thinking with */
@@ -79,9 +86,11 @@ static const struct {
 
 static struct {
     recomp_func_t bite, feint, jump_voice;
+    recomp_func_t deferred_load;
     jpt_script_engine engine;
     int jump_scaled; /* the request just sent asks to jump with jump_scale */
     float jump_scale;
+    int bypass_transition; /* the host starts a queued transition: its wrapper must not ask the scripts again */
     uint32_t user_vk[JPT_SCRIPT_USER_KEYS];
     uint32_t held, hit;
 } S;
@@ -183,15 +192,108 @@ static uint32_t player(void* user) {
 
 static uint32_t held_object(void* user, uint32_t handle) {
     const uint32_t instance = instance_of(handle);
-    uint32_t held = 0;
+    uint32_t held = 0, item = 0;
     (void)user;
     if (!instance || strcmp(type_of(instance), "CPlayer") || !guest_read32(instance + PLAYER_HAND_OBJECT, &held)) return 0;
-    return handle_of(held);
+    item = handle_of(held);
+    return item && instance_of(item) ? item : 0;
 }
 
 static uint32_t player_instance(uint32_t handle) {
     const uint32_t instance = instance_of(handle);
     return instance && !strcmp(type_of(instance), "CPlayer") ? instance : 0;
+}
+
+static uint32_t inventory_object(void* user, uint32_t handle, int slot) {
+    const uint32_t instance = player_instance(handle);
+    uint32_t object = 0, item = 0;
+    (void)user;
+    if (!instance || slot < 0 || slot > 1 || !guest_read32(instance + PLAYER_BELT + 4u * (uint32_t)slot, &object)) return 0;
+    item = handle_of(object);
+    return item && instance_of(item) ? item : 0;
+}
+
+static int physics_active(void* user, uint32_t handle, int on) {
+    const uint32_t instance = instance_of(handle);
+    uint32_t info = 0, physics = 0;
+    (void)user;
+    if (!instance || !guest_read32(instance + INSTANCE_INFO, &info) || !info || !guest_read32(info + INFO_PHYSICS, &physics) || !physics)
+        return 0;
+    if (!on) return guest_call_virtual(physics, VF_PHYSICS_OFF, &instance, 1, NULL);
+    const uint32_t args[3] = { instance, 0, PHYSICS_ACTIVE_ARG };
+    return guest_call_virtual(physics, VF_PHYSICS_ON, args, 3, NULL);
+}
+
+static const char* current_level(void* user) {
+    (void)user;
+    return jpt_level_scripts_current_level();
+}
+
+static const char* next_level(void* user) {
+    (void)user;
+    return jpt_level_scripts_next_level();
+}
+
+static int set_next_level(void* user, const char* scene) {
+    (void)user;
+    if (!scene || !*scene) {
+        if (jpt_script_level_in_transition_callback(jpt_level_scripts_session())) return jpt_level_scripts_set_next_level(NULL);
+        host_log("script", "SetNextLevel(null) called outside of OnLevelTransitionRequested");
+        return 1;
+    }
+    return jpt_level_scripts_set_next_level(scene);
+}
+
+static int start_transition(void* user, const char* scene) {
+    uint32_t world = 0, at, result = 0;
+    int called;
+    (void)user;
+    if (!scene || !*scene || !guest_read32(WORLD, &world) || !world) return 0;
+    at = guest_scratch(3, 64);
+    if (!at) return 0;
+    snprintf((char*)ADDR(at), 64, "%s", scene);
+    S.bypass_transition = 1;
+    called = guest_call(WORLD_DEFERRED_LOAD, world, &at, 1, 0, &result);
+    S.bypass_transition = 0;
+    return called;
+}
+
+/* CWorld::DeferredLoad, the request of ActionType 16: the scripts see it before the world does, and may change or cancel it. */
+static void deferred_load(void) {
+    const uint32_t self = g_ecx, at = g_alias_entry ? 0 : GUEST_ARG(0);
+    char scene[64], chosen[64];
+    if (g_alias_entry || S.bypass_transition || !jpt_custom_level_active() || !at) {
+        S.deferred_load();
+        return;
+    }
+    if (!guest_read_string(at, scene, sizeof scene) || !scene[0]) {
+        S.deferred_load();
+        return;
+    }
+    if (!jpt_level_scripts_transition_requested(scene, chosen, sizeof chosen)) {
+        host_log("script", "level transition to %s cancelled by OnLevelTransitionRequested", scene);
+        g_eax = 0;
+        g_esp += 4;
+        return;
+    }
+    if (!chosen[0]) {
+        host_log("script", "level transition to %s has no scene file name: the game stays in the current level", scene);
+        g_eax = 0;
+        g_esp += 4;
+        return;
+    }
+    if (strcmp(scene, chosen)) {
+        const uint32_t scratch = guest_scratch(4, 64);
+        if (!scratch) {
+            S.deferred_load();
+            return;
+        }
+        snprintf((char*)ADDR(scratch), 64, "%s", chosen);
+        MEM32(g_esp + 4) = scratch;
+        host_log("script", "level transition to %s changed to %s", scene, chosen);
+    }
+    g_ecx = self;
+    S.deferred_load();
 }
 
 static int head_rotation(void* user, uint32_t handle, jpt_rot3* out) {
@@ -348,6 +450,8 @@ void script_engine_configure(const uint32_t user_vk[JPT_SCRIPT_USER_KEYS]) {
     memcpy(S.user_vk, user_vk, sizeof S.user_vk);
 }
 
+void script_engine_transition_bypass(int on) { S.bypass_transition = on != 0; }
+
 int script_engine_key(unsigned vk, int down, int repeat) {
     const unsigned used = jpt_custom_level_active() ? jpt_level_scripts_user_commands() : 0u, key = plain_key(vk);
     if (!used) return 0;
@@ -463,9 +567,17 @@ void script_engine_install(void) {
     S.engine.screen_size = screen_size;
     S.engine.head_rotation = head_rotation;
     S.engine.say = say;
+    S.engine.current_level = current_level;
+    S.engine.next_level = next_level;
+    S.engine.set_next_level = set_next_level;
+    S.engine.start_transition = start_transition;
+    S.engine.physics_active = physics_active;
+    S.engine.inventory_object = inventory_object;
     jpt_level_scripts_set_engine(&S.engine);
     if (!guest_override_install(BITE_ACT, bite_act, &S.bite) || !guest_override_install(FEINT_ACT, feint_act, &S.feint))
         host_log("custom-level", "warning: the AI's bite and feint actions could not be hooked: OnActBite is not called");
     if (!guest_override_install(JUMP_VOICE, jump_voice, &S.jump_voice))
         host_log("custom-level", "warning: the player's jump vocal could not be hooked: OnJump is not called");
+    if (!guest_override_install(WORLD_DEFERRED_LOAD, deferred_load, &S.deferred_load))
+        host_log("custom-level", "warning: level transitions could not be hooked: OnLevelTransitionRequested is not called");
 }

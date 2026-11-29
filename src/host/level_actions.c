@@ -1150,9 +1150,13 @@ void level_actions_step(void) {
     memcpy(&now, &bits, 4);
     passed = now - A.last_time;
     A.last_time = now;
-    if (!(passed > 0.0f)) return;
+    if (!(passed > 0.0f)) {
+        jpt_level_scripts_transition_step();
+        return;
+    }
     if (passed > STEP_LONGEST) passed = 0.0f;
     jpt_level_scripts_step(passed);
+    jpt_level_scripts_transition_step();
     if (A.state.speed.active && passed > 0.0f) {
         la_speed_step(&A.state.speed, passed);
         set_game_speed();

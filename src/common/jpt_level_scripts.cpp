@@ -3,6 +3,7 @@
 #include "jpt_custom_level.h"
 #include "jpt_fs.h"
 #include "jpt_save.h"
+#include "jpt_script_engine.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,6 +103,39 @@ extern "C" void jpt_level_scripts_ready(int ok) {
 
 extern "C" void jpt_level_scripts_step(float seconds) {
     if (g_session) jpt_script_level_step(g_session, seconds);
+}
+
+extern "C" void jpt_level_scripts_transition_step(void) {
+    if (!g_session) return;
+    char chosen[64];
+    if (!jpt_script_level_take_transition(g_session, chosen, sizeof chosen)) return;
+    if (!chosen[0]) return;
+    if (!g_engine || !g_engine->start_transition || !g_engine->start_transition(g_engine->user, chosen)) {
+        if (g_log) {
+            char line[256];
+            snprintf(line, sizeof line, "[script] level=%s transition to %s could not be started", jpt_script_level_current(g_session), chosen);
+            g_log(line);
+        }
+    }
+}
+
+extern "C" const char* jpt_level_scripts_current_level(void) {
+    if (g_session) return jpt_script_level_current(g_session);
+    return jpt_session_current_scene();
+}
+
+extern "C" const char* jpt_level_scripts_next_level(void) {
+    return g_session ? jpt_script_level_next(g_session) : nullptr;
+}
+
+extern "C" int jpt_level_scripts_set_next_level(const char* scene) {
+    return g_session ? jpt_script_level_request_transition(g_session, scene) : 0;
+}
+
+extern "C" int jpt_level_scripts_transition_requested(const char* scene, char* chosen, size_t cap) {
+    if (g_session) return jpt_script_level_transition_requested(g_session, scene, chosen, cap);
+    if (chosen && cap) snprintf(chosen, cap, "%s", scene ? scene : "");
+    return 1;
 }
 
 extern "C" void jpt_level_scripts_act_bite(unsigned animal, unsigned target, const float location[3], float distance, int feint) {

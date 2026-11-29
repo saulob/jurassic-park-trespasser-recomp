@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "jpt_script_engine.h"
+#include "jpt_script_session.h"
 
 struct WorldObject {
     std::string name, type;
@@ -23,6 +24,9 @@ struct WorldObject {
     float hit_points = 100.0f;
     int ammo = 0, max_ammo = 0;
     uint32_t held = 0;
+    std::vector<uint32_t> inventory{0, 0};
+    bool physics = true;
+    bool physics_on = false;
 };
 
 struct FixedMove {
@@ -61,6 +65,11 @@ struct World {
     std::set<uint32_t> samples; // the sample IDs the game has
     std::vector<Spoken> spoken;   // what reached the game's voice
     int said = 0;                 // every call that reached the game, known sample or not
+    std::string level = "t.scn";
+    std::string next_level;
+    jpt_script_session* session = nullptr;
+    std::vector<std::string> started_transitions;
+    std::vector<std::pair<uint32_t, bool>> physics_calls;
 
     uint32_t Add(const std::string& name, const std::string& type) {
         uint32_t h = 2166136261u;
@@ -222,6 +231,46 @@ static inline int WorldSay(void* user, uint32_t player, uint32_t sample) {
     return 1;
 }
 
+static inline int WorldPhysicsActive(void* user, uint32_t handle, int on) {
+    World* w = WorldOf(user);
+    WorldObject* o = w->At(handle);
+    if (!o || !o->physics) return 0;
+    o->physics_on = on != 0;
+    w->physics_calls.push_back({handle, on != 0});
+    return 1;
+}
+
+static inline uint32_t WorldInventory(void* user, uint32_t player, int slot) {
+    World* w = WorldOf(user);
+    const WorldObject* o = w->At(player);
+    if (!o || o->type != "CPlayer" || slot < 0 || slot >= static_cast<int>(o->inventory.size())) return 0;
+    return w->At(o->inventory[static_cast<size_t>(slot)]) ? o->inventory[static_cast<size_t>(slot)] : 0;
+}
+
+static inline const char* WorldCurrentLevel(void* user) {
+    World* w = WorldOf(user);
+    return w->session ? jpt_script_level_current(w->session) : w->level.c_str();
+}
+static inline const char* WorldNextLevel(void* user) {
+    World* w = WorldOf(user);
+    if (w->session) return jpt_script_level_next(w->session);
+    return w->next_level.empty() ? nullptr : w->next_level.c_str();
+}
+
+static inline int WorldSetNextLevel(void* user, const char* scene) {
+    World* w = WorldOf(user);
+    if (w->session) return jpt_script_level_request_transition(w->session, scene);
+    w->next_level = scene ? scene : "";
+    return 1;
+}
+
+static inline int WorldStartTransition(void* user, const char* scene) {
+    World* w = WorldOf(user);
+    if (!scene || !*scene) return 0;
+    w->started_transitions.push_back(scene);
+    return 1;
+}
+
 static inline jpt_script_engine EngineOf(World& world) {
     jpt_script_engine e{};
     e.user = &world;
@@ -243,5 +292,11 @@ static inline jpt_script_engine EngineOf(World& world) {
     e.screen_size = WorldScreen;
     e.head_rotation = WorldHeadRotation;
     e.say = WorldSay;
+    e.current_level = WorldCurrentLevel;
+    e.next_level = WorldNextLevel;
+    e.set_next_level = WorldSetNextLevel;
+    e.start_transition = WorldStartTransition;
+    e.physics_active = WorldPhysicsActive;
+    e.inventory_object = WorldInventory;
     return e;
 }

@@ -24,6 +24,16 @@ void jpt_level_scripts_start(jpt_session_kind_t kind, jpt_level_scripts_log_fn l
 void jpt_level_scripts_begin(jpt_level_reason_t reason, const char* scene, const char* save);
 void jpt_level_scripts_ready(int ok);
 void jpt_level_scripts_step(float seconds);
+/* After a step: SetNextLevel's transition, its callback run and the game handed the chosen scene. */
+void jpt_level_scripts_transition_step(void);
+/* TP_Engine.GetCurrentLevel and GetNextLevel. */
+const char* jpt_level_scripts_current_level(void);
+const char* jpt_level_scripts_next_level(void);
+/* TP_Engine.SetNextLevel. */
+int jpt_level_scripts_set_next_level(const char* scene);
+/* A level transition the game's own trigger asks for; OnLevelTransitionRequested may change or cancel it. chosen receives
+ * the scene to load; 0 when a script cancelled it. */
+int jpt_level_scripts_transition_requested(const char* scene, char* chosen, size_t cap);
 /* A frame of gameplay: OnPaintHW3D; the frame of the last paint (NULL without a session), as the renderers draw it. */
 void jpt_level_scripts_paint(void);
 const jpt_draw_frame_t* jpt_level_scripts_frame(void);

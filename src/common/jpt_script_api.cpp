@@ -495,6 +495,40 @@ SQInteger HeldObject(HSQUIRRELVM v) {
     return 1;
 }
 
+SQInteger InventorySlots(HSQUIRRELVM v) {
+    EntityRef ref;
+    if (!Live(v, ref, "iInventorySlots") || !WholeObject(v, ref, "iInventorySlots")) return SQ_ERROR;
+    if (sq_gettop(v) != 1) return Throw(v, "iInventorySlots: expects no arguments");
+    // CE 1.0.135 keeps a belt and a back slot whatever its dual stow setting.
+    sq_pushinteger(v, 2);
+    return 1;
+}
+
+SQInteger InventoryObject(HSQUIRRELVM v) {
+    EntityRef ref;
+    SQInteger slot = 0;
+    if (!Live(v, ref, "pinsInventoryObject") || !WholeObject(v, ref, "pinsInventoryObject")) return SQ_ERROR;
+    if (sq_gettop(v) != 1 && (sq_gettop(v) != 2 || !Integer(v, 2, slot)))
+        return Throw(v, "pinsInventoryObject(iSlotIndex): expects an int slot");
+    if (slot < 0 || slot > 1) return sq_pushnull(v), 1;
+    const jpt_script_engine* e = Engine(Owner(v));
+    PushEntity(Owner(v), e->inventory_object ? e->inventory_object(e->user, ref.handle, static_cast<int>(slot)) : 0, -1);
+    return 1;
+}
+
+SQInteger PhysicsSet(HSQUIRRELVM v, int on) {
+    EntityRef ref;
+    const char* method = on ? "PhysicsActivate" : "PhysicsDeactivate";
+    if (!Live(v, ref, method) || !WholeObject(v, ref, method)) return SQ_ERROR;
+    const jpt_script_engine* e = Engine(Owner(v));
+    if (!e->physics_active || !e->physics_active(e->user, ref.handle, on))
+        return Throw(v, std::string(method) + ": the object has no physics");
+    return 0;
+}
+
+SQInteger PhysicsActivate(HSQUIRRELVM v) { return PhysicsSet(v, 1); }
+SQInteger PhysicsDeactivate(HSQUIRRELVM v) { return PhysicsSet(v, 0); }
+
 SQInteger HeadRotRel(HSQUIRRELVM v) {
     EntityRef ref;
     jpt_rot3 r;
@@ -813,6 +847,56 @@ SQInteger Player(HSQUIRRELVM v) {
     return 1;
 }
 
+SQInteger FindInstance(HSQUIRRELVM v) {
+    jpt_script_vm* vm = Owner(v);
+    const jpt_script_engine* e = Engine(vm);
+    uint32_t handle = 0;
+    if (sq_gettop(v) != 2) return Throw(v, "TP_Engine.FindInstance(u4_handle or strInstanceName): expects an int or a string");
+    if (sq_gettype(v, 2) == OT_STRING) {
+        const SQChar* name = nullptr;
+        if (SQ_FAILED(sq_getstring(v, 2, &name))) return Throw(v, "TP_Engine.FindInstance: a string name");
+        if (name && *name && vm->world_ready && e && e->find) handle = e->find(e->user, name);
+    } else {
+        SQInteger value = 0;
+        if (!Integer(v, 2, value)) return Throw(v, "TP_Engine.FindInstance(u4_handle or strInstanceName): expects an int or a string");
+        handle = static_cast<uint32_t>(value);
+    }
+    if (!handle || !vm->world_ready || !e || !e->native_type || !e->native_type(e->user, handle)) return sq_pushnull(v), 1;
+    PushEntity(vm, handle, -1);
+    return 1;
+}
+
+SQInteger CurrentLevel(HSQUIRRELVM v) {
+    const jpt_script_engine* e = Engine(Owner(v));
+    const char* name = e && e->current_level ? e->current_level(e->user) : nullptr;
+    if (!name || !*name) return sq_pushnull(v), 1;
+    sq_pushstring(v, name, -1);
+    return 1;
+}
+
+SQInteger NextLevel(HSQUIRRELVM v) {
+    const jpt_script_engine* e = Engine(Owner(v));
+    const char* name = e && e->next_level ? e->next_level(e->user) : nullptr;
+    if (!name || !*name) return sq_pushnull(v), 1;
+    sq_pushstring(v, name, -1);
+    return 1;
+}
+
+SQInteger SetNextLevel(HSQUIRRELVM v) {
+    const jpt_script_engine* e = Engine(Owner(v));
+    const char* name = nullptr;
+    if (sq_gettop(v) != 2) return Throw(v, "TP_Engine.SetNextLevel(strSCNFile): expects a string or null");
+    if (sq_gettype(v, 2) == OT_STRING) {
+        if (SQ_FAILED(sq_getstring(v, 2, &name))) return Throw(v, "TP_Engine.SetNextLevel: a string scene");
+    } else if (sq_gettype(v, 2) != OT_NULL) {
+        return Throw(v, "TP_Engine.SetNextLevel(strSCNFile): expects a string or null");
+    }
+    if (!e || !e->set_next_level) return Throw(v, "TP_Engine.SetNextLevel: the world is not loaded");
+    if (!e->set_next_level(e->user, name) && name && *name)
+        return Throw(v, "TP_Engine.SetNextLevel(strSCNFile): a scene file name in the package or the game");
+    return 0;
+}
+
 int Channel(float f) { return f >= 1.0f ? 255 : f > 0.0f ? static_cast<int>(f * 255.0f + 0.5f) : 0; }
 int Channel(SQInteger i) { return i > 255 ? 255 : i < 0 ? 0 : static_cast<int>(i); }
 
@@ -959,6 +1043,8 @@ void BindEntities(jpt_script_vm* vm) {
         } else if (name == "CInstance") {
             Bind(v, "GetInstanceName", InstanceName);
             Bind(v, "u4GetUniqueHandle", Handle);
+            Bind(v, "PhysicsActivate", PhysicsActivate);
+            Bind(v, "PhysicsDeactivate", PhysicsDeactivate);
             Bind(v, "Teleport", Teleport);
             Bind(v, "MoveWithFixedVelocity", FixedVelocity);
             Bind(v, "ActivateSimStep", ActivateSimStep);
@@ -969,6 +1055,8 @@ void BindEntities(jpt_script_vm* vm) {
             Bind(v, "bDead", Dead);
         } else if (name == "CPlayer") {
             Bind(v, "pinsHeldObject", HeldObject);
+            Bind(v, "iInventorySlots", InventorySlots);
+            Bind(v, "pinsInventoryObject", InventoryObject);
             Bind(v, "r3HeadRotRel", HeadRotRel);
             Bind(v, "Say", PlayerSay);
         } else if (name == "CGun") {
@@ -1035,6 +1123,10 @@ void BindEngine(jpt_script_vm* vm) {
     Bind(v, "GetRandIntRanged", RandIntRanged);
     Bind(v, "GetRandFloatRanged", RandFloatRanged);
     Bind(v, "GetPlayer", Player);
+    Bind(v, "FindInstance", FindInstance);
+    Bind(v, "GetCurrentLevel", CurrentLevel);
+    Bind(v, "GetNextLevel", NextLevel);
+    Bind(v, "SetNextLevel", SetNextLevel);
     Bind(v, "rgb", Rgb);
     Bind(v, "rgba", Rgba);
     Bind(v, "frgb", Frgb);

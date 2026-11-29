@@ -7196,7 +7196,7 @@
   },
   {
    "id": "ce-script-api",
-   "name": "Trespasser CE's script API for custom levels: one registry the launcher and the VM share (a level is refused while its scripts use a name it lacks), Vector3 and Rotate3, the world's objects as handles looked up at every call (a gone object, an older world or a world being loaded is a script error), TP_Engine's time, random numbers, player, colours and the game's text overlay, guns and health, SendLGMessage and SendMessage, nvram values of those types",
+   "name": "Trespasser CE's script API for custom levels: one registry the launcher and the VM share (a level is refused while its scripts use a name it lacks), Vector3 and Rotate3, the world's objects as handles looked up at every call (a gone object, an older world or a world being loaded is a script error), FindInstance by name and handle, physics activation, the player's inventory slots and stowed objects, TP_Engine's time, random numbers, player, current and next level, SetNextLevel and OnLevelTransitionRequested, colours and the game's text overlay, guns and health, SendLGMessage and SendMessage, nvram values of those types",
    "owner": "gameplay",
    "scope": "global",
    "requirement": "none",
@@ -7225,6 +7225,16 @@
      "suite": "script_bindings_tests",
      "file": "tests/script_bindings_tests.cpp",
      "pattern": "test_player_and_guns"
+    },
+    {
+     "suite": "script_bindings_tests",
+     "file": "tests/script_bindings_tests.cpp",
+     "pattern": "test_object_physics_inventory"
+    },
+    {
+     "suite": "script_session_tests",
+     "file": "tests/script_session_tests.cpp",
+     "pattern": "test_level_transitions"
     }
    ],
    "windows": {

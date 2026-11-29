@@ -178,11 +178,23 @@ int main(void) {
     }
     b = open_window();
     if (b) {
+        push_motion(90.0f, 40.0f, SDL_GetTicksNS());
         b->set_relative_mouse(b, 1);
         CHECK(lx_sdl_relative(), "relative mouse mode goes on");
+        ev = next(b);
+        CHECK(ev.kind == LX_EV_NONE, "pre-capture motion queued before relative mode is flushed (kind %d)", ev.kind);
         push_motion(100.0f, 50.0f, SDL_GetTicksNS() + 1000000u);
         ev = next(b);
         CHECK(ev.kind == LX_EV_MOUSE_MOVE && ev.relative && (int)ev.dx == 3 && (int)ev.dy == 4, "in relative mode it is the motion (%.0f, %.0f)", ev.dx, ev.dy);
+        /* Drain the SDL3 poll sentinel from the previous cycle before pushing the next event. */
+        ev = next(b);
+        CHECK(ev.kind == LX_EV_NONE, "end of poll cycle");
+        /* X11 XInput2 raw motion stamps e.motion.timestamp with X11 server ms (far below SDL_GetTicksNS()). */
+        push_motion(100.0f, 50.0f, 123456u);
+        ev = next(b);
+        CHECK(ev.kind == LX_EV_MOUSE_MOVE && ev.relative && (int)ev.dx == 3 && (int)ev.dy == 4,
+              "X11-style millisecond timestamp in relative mode still reaches the guest (kind %d rel %d %.0f, %.0f)",
+              ev.kind, ev.relative, ev.dx, ev.dy);
         b->set_relative_mouse(b, 0);
         CHECK(!lx_sdl_relative(), "and goes off again");
         b->destroy(b);

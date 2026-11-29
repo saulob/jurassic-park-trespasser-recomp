@@ -207,7 +207,7 @@ feature may have one.
 | `level-session-log` | global | PASS | PASS | `level_session_tests` | `level_session_tests` | - |
 | `ce-script-interpreter` | global | PASS | PASS | `script_vm_tests` | `script_vm_tests` | - |
 | `ce-script-lifecycle` | global | PASS | PASS | `script_plan_tests`, `script_session_tests`, `script_save_tests`, `custom_level_session_tests` | `script_plan_tests`, `script_session_tests`, `script_save_tests`, `custom_level_session_tests` | - |
-| `ce-script-api` | global | PASS | PASS | `script_bindings_tests` | `script_bindings_tests` | - |
+| `ce-script-api` | global | PASS | PASS | `script_bindings_tests`, `script_session_tests` | `script_bindings_tests`, `script_session_tests` | - |
 | `ce-instance-scripts` | global | PASS | PASS | `script_instance_tests` | `script_instance_tests` | - |
 | `ce-script-drawing` | global | PASS | PASS | `script_draw_tests` | `script_draw_tests` | - |
 | `ce-script-input` | global | PASS | PASS | `script_input_tests`, `ce_tests` | `script_input_tests`, `ce_tests` | - |

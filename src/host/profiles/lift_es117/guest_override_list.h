@@ -65,6 +65,7 @@ GUEST_OVERRIDE(005DE210, OPTIONAL) /* CInput::tinReadDefaultControls (gamepad.c)
 GUEST_OVERRIDE(005DEFA0, REQUIRED) /* pHeapAlloc (engine_heaps.c) */
 GUEST_OVERRIDE(005DF090, REQUIRED) /* pvCommitMem (engine_heaps.c) */
 GUEST_OVERRIDE(005EC660, OPTIONAL) /* CWorld::bLoadScene (level_actions.c) */
+GUEST_OVERRIDE(005EDEC0, OPTIONAL) /* CWorld::DeferredLoad, CE level transitions (script_engine.c) */
 GUEST_OVERRIDE(005F4970, OPTIONAL) /* water texture rows (water_kernels.c) */
 GUEST_OVERRIDE(005F6190, REQUIRED) /* CEntityWater::CPriv::Integrate (physics_fixes.c) */
 GUEST_OVERRIDE(005FB4D0, REQUIRED) /* CInstance::pcLoad, scenes of Trespasser CE (scene_scripts.c) */

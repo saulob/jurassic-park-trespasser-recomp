@@ -901,6 +901,25 @@ static void test_threads(void) {
     lx_thread_attach(s_thread);
 }
 
+static void clobber_ecx_edx_callee(void) {
+    g_ecx = 0xDEADBEEFu;
+    g_edx = 0xBAD0F00Du;
+    g_eax = 0x42u;
+    g_esp += 4u;
+}
+
+static void test_guest_call_preserves_ecx_edx(void) {
+    static const lx_entry_t entries[] = { { 0x00419990u, clobber_ecx_edx_callee } };
+    uint32_t res = 0;
+    lx_spine_init((lx_table_t){ entries, 1 }, (lx_table_t){ NULL, 0 });
+    g_ecx = 0x00A01234u;
+    g_edx = 0x00B05678u;
+    CHECK(guest_call(0x00419990u, 0x00C00000u, NULL, 0, 0, &res) == 1 && res == 0x42u, "guest_call invokes registered callee");
+    CHECK(g_ecx == 0x00A01234u && g_edx == 0x00B05678u,
+          "guest_call preserves caller ecx/edx across nested calls (ecx=0x%08X edx=0x%08X)", g_ecx, g_edx);
+    lx_spine_init((lx_table_t){ NULL, 0 }, (lx_table_t){ NULL, 0 });
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (!gm_init(0, 0) || !ht_init()) {
@@ -938,6 +957,7 @@ int main(void) {
     test_safe_mode_and_registry_policy();
     test_language_vs_version_codepage();
     test_menu_ddf_translation();
+    test_guest_call_preserves_ecx_edx();
     test_threads();
     lx_thread_detach();
     lx_thread_free(s_thread);

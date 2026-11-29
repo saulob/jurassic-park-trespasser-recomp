@@ -114,9 +114,16 @@ static void v_set_mouse_grab(lx_window_backend_t* b, int grab) {
 }
 
 static void v_set_relative_mouse(lx_window_backend_t* b, int on) {
+    int want = on != 0;
     (void)b;
-    if (s_state.relative != (on != 0)) s_state.relative_changes++;
-    s_state.relative = on != 0;
+    if (want && s_state.refuse_relative) return;
+    if (s_state.relative != want) s_state.relative_changes++;
+    s_state.relative = want;
+}
+
+static int v_relative_mouse(lx_window_backend_t* b) {
+    (void)b;
+    return s_state.relative;
 }
 
 static void v_destroy(lx_window_backend_t* b) { (void)b; }
@@ -134,7 +141,7 @@ static void v_present_scene(lx_window_backend_t* b, const lx_scene_frame_t* f) {
 
 static lx_window_backend_t s_virtual = { "virtual", v_open, v_close, v_set_title, v_set_client_size, v_client_size, v_set_visible,
                                          v_next_event, v_present, v_set_cursor_visible, v_set_mouse_grab, v_set_relative_mouse, v_destroy, v_toggle_fullscreen, v_present_scene,
-                                         v_pointer_position };
+                                         v_pointer_position, v_relative_mouse };
 
 lx_window_backend_t* lx_virtual_backend(void) { return &s_virtual; }
 const lx_virtual_state_t* lx_virtual_state(void) { return &s_state; }
@@ -165,6 +172,8 @@ void lx_virtual_reset(void) {
     memset(&s_state, 0, sizeof s_state);
     s_head = s_count = 0;
 }
+
+void lx_virtual_set_refuse_relative(int refuse) { s_state.refuse_relative = refuse != 0; }
 
 void lx_virtual_queue_event(const lx_event_t* ev) {
     if (s_count == VIRTUAL_QUEUE) return;

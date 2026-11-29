@@ -400,6 +400,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "trespasser_recomp: cannot create a log in %s\n", paths.logs_dir);
         return EXIT_SETUP;
     }
+    lx_crash_set_build(JPT_BUILD_VERSION, JPT_BUILD_GIT_COMMIT, JPT_BUILD_GIT_DIRTY);
     lx_crash_install();
     setenv("SDL_NO_SIGNAL_HANDLERS", "1", 1);
     lx_shutdown_install_signals();

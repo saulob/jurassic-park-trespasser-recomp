@@ -168,10 +168,15 @@ static int listed_level(const char* scene) {
 
 static int load_level(const char* scene, const guest_ui_view_t* v, uint32_t scratch) {
     uint32_t world, name, result = 0;
+    int loaded;
     if (!dm_scene_valid(scene)) return 0;
     name = guest_string(scratch, scene);
-    if (D.world.place == DM_PLACE_LEVEL)
-        return guest_read32(WORLD, &world) && world && guest_call(WORLD_DEFERRED_LOAD, world, &name, 1, 0, NULL);
+    if (D.world.place == DM_PLACE_LEVEL) {
+        script_engine_transition_bypass(1);
+        loaded = guest_read32(WORLD, &world) && world && guest_call(WORLD_DEFERRED_LOAD, world, &name, 1, 0, NULL);
+        script_engine_transition_bypass(0);
+        return loaded;
+    }
     if (D.world.place != DM_PLACE_MAIN_MENU || v->kind != GUEST_WND_MAIN_MENU) return 0;
     if (!guest_call(APP_MENU_SOUNDS_OFF, APP, NULL, 0, 0, NULL) ||
         !guest_call(APP_LOAD_LEVEL, APP, &name, 1, 0, &result))

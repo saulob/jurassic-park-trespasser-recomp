@@ -113,6 +113,7 @@ void jpt_level_scripts_start(jpt_session_kind_t kind, jpt_level_scripts_log_fn l
 void jpt_level_scripts_begin(jpt_level_reason_t reason, const char* scene, const char* save) { (void)scene, (void)save, g_scripts.begins++, g_scripts.reason = reason; }
 void jpt_level_scripts_ready(int ok) { g_scripts.readies++, g_scripts.ok = ok; }
 void jpt_level_scripts_step(float seconds) { g_scripts.steps++, g_scripts.seconds = seconds; }
+void jpt_level_scripts_transition_step(void) {}
 
 static size_t (*g_write_state)(uint8_t*, size_t);
 static uint8_t g_saved[LA_STATE_MAX];

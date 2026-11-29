@@ -18,6 +18,8 @@ static struct {
     input_state_t state;
     int relative, cursor_hidden;
     int applied;
+    int relative_mismatch_logged;
+    int first_relative_logged;
     guest_ui_view_t view;
     float sensitivity;
     mouse_scale_t scale;
@@ -88,43 +90,68 @@ static void adopt_real_pointer(void) {
 }
 
 void lx_mouse_update(void) {
+    lx_window_backend_t* b = lx_window_backend();
     input_state_t before = S.state, state = derive();
     int relative = input_captured(state), hidden = input_hide_pointer(state, S.count < 0), changed = 0;
+    int effective = S.relative;
     long x, y;
-    int width, height;
+    int width, height, client_w = 0, client_h = 0;
     lx_display_mode_t mode = lx_screen_mode();
     if (!lx_screen_window_is_open()) {
         S.state = state;
         return;
     }
     width = mode.width, height = mode.height;
+    lx_screen_window_client(&client_w, &client_h);
     if (relative != S.relative || !S.applied) {
-        lx_window_backend()->set_relative_mouse(lx_window_backend(), relative);
-        S.relative = relative;
-        changed = 1;
+        b->set_relative_mouse(b, relative);
+        effective = b->relative_mouse ? b->relative_mouse(b) : relative;
+        if (effective != S.relative) {
+            S.relative = effective;
+            changed = 1;
+        }
+        if (effective != relative) {
+            if (!S.relative_mismatch_logged) {
+                lx_log("Linux mouse", "relative requested=%d effective=%d (focused=%d, %s, guest=%dx%d, host=%dx%d)",
+                       relative, effective, S.focused, input_state_name(state), width, height, client_w, client_h);
+                S.relative_mismatch_logged = 1;
+            }
+        } else {
+            S.relative_mismatch_logged = 0;
+        }
     }
     if (hidden != S.cursor_hidden || !S.applied) {
-        lx_window_backend()->set_cursor_visible(lx_window_backend(), !hidden);
+        b->set_cursor_visible(b, !hidden);
         S.cursor_hidden = hidden;
         changed = 1;
     }
     S.state = state;
     if (state != before && S.applied) {
         S.stats.context_switches++;
+        memset(&S.scale, 0, sizeof S.scale);
+        S.first_relative_logged = 0;
+        changed = 1;
         lx_mouse_log_summary();
     }
     if (lx_user32_cursor_get(&x, &y) && pointer_recapture(before, state, &x, &y, width, height)) lx_user32_cursor_set((int)x, (int)y);
     else if (S.applied && input_cursor_virtual(before) && !input_cursor_virtual(state)) adopt_real_pointer();
     if (changed && S.applied)
-        lx_log("Linux mouse", "relative %s, pointer %s (%s, the game's %s in front); the guest's ClipCursor and capture stay logical", S.relative ? "on" : "off",
-               S.cursor_hidden ? "hidden" : "shown", input_state_name(state), guest_ui_model_class_name(jpt_gva_table(), S.view.top_vtable));
+        lx_log("Linux mouse", "relative %s (requested=%d effective=%d), pointer %s (focused=%d, %s, %s in front, guest=%dx%d, host=%dx%d)",
+               S.relative ? "on" : "off", relative, S.relative, S.cursor_hidden ? "hidden" : "shown", S.focused, input_state_name(state),
+               guest_ui_model_class_name(jpt_gva_table(), S.view.top_vtable), width, height, client_w, client_h);
     S.applied = 1;
 }
 
 int lx_mouse_motion(long dx, long dy, long* x, long* y) {
     long sx = dx, sy = dy;
+    int moved;
     if (input_captured(S.state)) mouse_scale_counts(&S.scale, S.sensitivity, dx, dy, &sx, &sy);
-    return pointer_add_relative(S.state, x, y, sx, sy);
+    moved = pointer_add_relative(S.state, x, y, sx, sy);
+    if (moved && !S.first_relative_logged) {
+        S.first_relative_logged = 1;
+        lx_log("Linux mouse", "relative motion reached guest (dx=%ld dy=%ld -> cursor=%ld,%ld)", sx, sy, *x, *y);
+    }
+    return moved;
 }
 
 int lx_mouse_cursor_virtual(void) { return input_cursor_virtual(S.state); }

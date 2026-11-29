@@ -96,9 +96,30 @@ static void test_names() {
     CHECK(IsDrivenHandler(Kind::kGame, "OnSimStep") && IsDrivenHandler(Kind::kLevel, "OnLevelEnd") && IsDrivenHandler(Kind::kGame, "OnGameStart"));
     CHECK(!IsDrivenHandler(Kind::kLevel, "OnGameStart") && !IsDrivenHandler(Kind::kGame, "OnPaint"));
     CHECK(IsDrivenHandler(Kind::kGame, "OnPaintHW3D") && !IsDrivenHandler(Kind::kLevel, "OnPaintHW3D"));
-    CHECK(!IsDrivenHandler(Kind::kGame, "OnLevelTransitionRequested") && !IsDrivenHandler(Kind::kGame, "OnGameCompleted"));
+    CHECK(IsDrivenHandler(Kind::kGame, "OnLevelTransitionRequested") && IsDrivenHandler(Kind::kLevel, "OnLevelTransitionRequested"));
+    CHECK(!IsDrivenHandler(Kind::kGame, "OnGameCompleted"));
     CHECK(IsDrivenHandler(Kind::kInstance, "OnScriptInit") && IsDrivenHandler(Kind::kInstance, "OnActBite"));
     CHECK(!IsDrivenHandler(Kind::kInstance, "OnUse") && !IsDrivenHandler(Kind::kAction, "Run") && !IsDrivenHandler(Kind::kGame, "OnActBite"));
+}
+
+// The seven names of JPT-QCL2AP are the launcher's too: a script that uses them and the transition callback is supported.
+static void test_transition_and_inventory_api() {
+    const std::vector<FileInfo> files = {ScanFile("scripts/probe.nut",
+                                                  "class Probe extends GameScript {\n"
+                                                  "  function OnLevelTransitionRequested(next) {}\n"
+                                                  "  function OnSimStep(dt) {\n"
+                                                  "    local player = TP_Engine.GetPlayer();\n"
+                                                  "    local object = TP_Engine.FindInstance(\"rock\");\n"
+                                                  "    object.PhysicsActivate();\n"
+                                                  "    local slots = player.iInventorySlots();\n"
+                                                  "    local belt = player.pinsInventoryObject(0);\n"
+                                                  "    local here = TP_Engine.GetCurrentLevel();\n"
+                                                  "    TP_Engine.SetNextLevel(here);\n"
+                                                  "    local next = TP_Engine.GetNextLevel();\n"
+                                                  "  }\n"
+                                                  "}\n")};
+    const LevelPlan plan = PlanLevel(files, "alpha.scn", {});
+    CHECK(plan.supported() && plan.needs_scripts() && plan.required.empty());
 }
 
 // The package of the brief: alpha uses a script, beta does not, both beside shared.nut.
@@ -228,7 +249,7 @@ static void test_required() {
     const LevelPlan q = PlanLevel(plain, "any.scn", {});
     CHECK(q.supported() && q.needs_scripts() && q.required.empty());
     // Handlers CE has that the port does not call yet.
-    for (const char* h : {"OnLevelTransitionRequested", "OnGameCompleted", "OnPaint", "OnModalChar"}) {
+    for (const char* h : {"OnGameCompleted", "OnPaint", "OnModalChar"}) {
         const std::vector<FileInfo> one = {ScanFile("s.nut", std::string("class G extends GameScript { function ") + h + "() {} }\n")};
         CHECK(HasText(PlanLevel(one, "l.scn", {}).required, h));
     }
@@ -281,6 +302,7 @@ int main() {
     test_four_levels();
     test_scan();
     test_names();
+    test_transition_and_inventory_api();
     test_level_decides();
     test_kinds_and_world();
     test_files_and_order();

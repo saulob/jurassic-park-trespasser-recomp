@@ -76,6 +76,8 @@ struct lx_window_backend {
     void (*present_scene)(lx_window_backend_t* b, const lx_scene_frame_t* frame);
     /* Where the pointer is, in client pixels; 0 when it is not over the window. */
     int (*pointer_position)(lx_window_backend_t* b, int* client_x, int* client_y);
+    /* Effective relative mouse mode reported by the backend. */
+    int (*relative_mouse)(lx_window_backend_t* b);
 };
 
 /* The window the guest's windows use. A backend is installed before the guest runs; with none, the virtual one is. */
@@ -94,11 +96,13 @@ typedef struct {
     unsigned events_returned;
     unsigned fullscreen_toggles;
     int pointer_known, pointer_x, pointer_y; /* the last absolute position it returned, as a window system knows it */
+    int refuse_relative;
 } lx_virtual_state_t;
 
 lx_window_backend_t* lx_virtual_backend(void);
 const lx_virtual_state_t* lx_virtual_state(void);
 void lx_virtual_reset(void);
+void lx_virtual_set_refuse_relative(int refuse);
 /* Writes the last presented frame as a binary PPM (P6); 0 when there is none or the file cannot be written. */
 int lx_virtual_dump_ppm(const char* path);
 void lx_virtual_queue_event(const lx_event_t* ev);

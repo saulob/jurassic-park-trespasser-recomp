@@ -1,6 +1,7 @@
 #include "linux_crash.h"
 
 #include <execinfo.h>
+#include <fcntl.h>
 #include <link.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -27,12 +28,20 @@
 
 static volatile uint32_t s_present_stage, s_audio_stage, s_import_va;
 static volatile uintptr_t s_load_base, s_text_lo, s_text_hi;
+static const char *s_build_version, *s_build_commit;
+static int s_build_dirty;
 static __thread uint32_t t_guest_id, t_guest_entry;
 
 static const char* const k_present_names[] = { "none", "PRESENT_BEGIN", "TEXTURE_LOCK", "TEXTURE_UPLOAD", "RENDER_CLEAR", "RENDER_TEXTURE",
                                                "RENDER_PRESENT", "EVENT_PUMP", "FRAME_HOOK", "PRESENT_END" };
 static const char* const k_audio_names[] = { "none", "AUDIO_DEVICE_OPEN", "STREAM_THREAD", "GUEST_AUDIO_THREAD", "BUFFER_LOCK", "BUFFER_UNLOCK",
                                              "DSOUND_METHOD" };
+
+void lx_crash_set_build(const char* version, const char* commit, int dirty) {
+    s_build_version = version;
+    s_build_commit = commit;
+    s_build_dirty = dirty != 0;
+}
 
 void lx_crash_present_stage(lx_present_stage_t stage) { __atomic_store_n(&s_present_stage, (uint32_t)stage, __ATOMIC_RELAXED); }
 void lx_crash_audio_stage(lx_audio_stage_t stage) { __atomic_store_n(&s_audio_stage, (uint32_t)stage, __ATOMIC_RELAXED); }
@@ -83,22 +92,91 @@ static void field(out_t* o, const char* label, uint64_t value) {
     put_str(o, "\n");
 }
 
+static int parse_hex_word(const char* s, int len, int* pos, uint64_t* out) {
+    uint64_t v = 0;
+    int i = *pos, digits = 0;
+    while (i < len) {
+        char c = s[i];
+        uint64_t d;
+        if (c >= '0' && c <= '9') d = (uint64_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (uint64_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (uint64_t)(c - 'A' + 10);
+        else break;
+        v = (v << 4) | d;
+        i++;
+        digits++;
+    }
+    *pos = i;
+    *out = v;
+    return digits > 0;
+}
+
+/* Async-signal-safe /proc/self/maps scan for the protection flags of fault_address. */
+static void put_fault_mapping(out_t* o, uintptr_t addr) {
+    char buf[512], line[256];
+    int fd, line_len = 0;
+    ssize_t n;
+    if (!addr) return;
+    fd = open("/proc/self/maps", O_RDONLY);
+    if (fd < 0) return;
+    while ((n = read(fd, buf, sizeof buf)) > 0) {
+        for (ssize_t i = 0; i < n; i++) {
+            if (buf[i] != '\n') {
+                if (line_len < (int)sizeof line - 1) line[line_len++] = buf[i];
+                continue;
+            }
+            line[line_len] = 0;
+            {
+                int p = 0;
+                uint64_t lo = 0, hi = 0;
+                if (parse_hex_word(line, line_len, &p, &lo) && p < line_len && line[p++] == '-' &&
+                    parse_hex_word(line, line_len, &p, &hi) && (uint64_t)addr >= lo && (uint64_t)addr < hi) {
+                    put_str(o, "  fault mapping      ");
+                    put_str(o, line);
+                    put_str(o, "\n");
+                    close(fd);
+                    return;
+                }
+            }
+            line_len = 0;
+        }
+    }
+    close(fd);
+}
+
 static int build_report(out_t* o, int signo, int code, void* fault_address, void* host_rip) {
     uint32_t import_va = __atomic_load_n(&s_import_va, __ATOMIC_RELAXED);
     const char* import_name = import_va ? ht_name(import_va) : NULL;
+    uintptr_t base = (uintptr_t)gm_base();
+    uintptr_t fa = (uintptr_t)fault_address;
     o->len = 0;
     put_str(o, "\n==== trespasser_recomp fatal signal ");
     put_dec(o, signo);
     put_str(o, " si_code ");
     put_dec(o, code);
     put_str(o, "\n");
-    field(o, "fault address      ", (uint64_t)(uintptr_t)fault_address);
+    if (s_build_version || s_build_commit) {
+        put_str(o, "  build              ");
+        if (s_build_version) put_str(o, s_build_version);
+        if (s_build_commit) {
+            put_str(o, " ");
+            put_str(o, s_build_commit);
+        }
+        if (s_build_dirty) put_str(o, " (dirty)");
+        put_str(o, "\n");
+    }
+    field(o, "fault address      ", (uint64_t)fa);
     field(o, "host rip           ", (uint64_t)(uintptr_t)host_rip);
     field(o, "host rip - base    ", (uint64_t)((uintptr_t)host_rip - s_load_base));
     field(o, "load base          ", (uint64_t)s_load_base);
-    if ((uintptr_t)fault_address >= (uintptr_t)gm_base() && (uintptr_t)fault_address - (uintptr_t)gm_base() <= UINT32_MAX &&
-        engine_heaps_guard((uint32_t)((uintptr_t)fault_address - (uintptr_t)gm_base())))
-        put_str(o, "  GUARD_PAGE_HIT: past an engine heap that was not asked for the room, a bug of the port\n");
+    if (base && fa >= base && fa - base <= UINT32_MAX) {
+        uint32_t gva = (uint32_t)(fa - base);
+        field(o, "guest base         ", (uint64_t)base);
+        field(o, "guest fault va     ", gva);
+        if (engine_heaps_guard(gva))
+            put_str(o, "  GUARD_PAGE_HIT: past an engine heap that was not asked for the room, a bug of the port\n");
+    }
+    put_fault_mapping(o, fa);
     put_str(o, "  host thread        ");
     put_dec(o, syscall(SYS_gettid));
     put_str(o, "\n  guest thread       ");
@@ -109,6 +187,8 @@ static int build_report(out_t* o, int signo, int code, void* fault_address, void
     field(o, "guest function     ", g_cur_func);
     field(o, "guest esp          ", g_esp);
     field(o, "guest ebp          ", g_ebp);
+    field(o, "guest ecx          ", g_ecx);
+    field(o, "guest edx          ", g_edx);
     put_str(o, "  last import        ");
     put_hex(o, import_va);
     put_str(o, " ");

@@ -497,6 +497,46 @@ static void test_y2chnm(void) {
     CHECK(x == 256 && y == 192, "Y2CHNM J: back to 640x480 (%d, %d)", x, y);
 }
 
+static void test_custom_level_capture_and_retry(void) {
+    const lx_virtual_state_t* v = lx_virtual_state();
+    lx_mouse_snapshot_t s;
+    int x, y;
+    lx_mouse_reset();
+    lx_shutdown_reset();
+    lx_screen_set_mode(640, 480, 16);
+    present(640, 480);
+    show_at(GUEST_UI_MENU, GUEST_WND_MAIN_MENU, 1);
+    pump(NULL, 0);
+
+    lx_screen_set_mode(512, 384, 16);
+    present(512, 384);
+    lx_virtual_set_refuse_relative(1);
+    show_at(GUEST_UI_GAMEPLAY, GUEST_WND_GAME, 1);
+    pump(NULL, 0);
+    s = snap();
+    CHECK(s.state == INPUT_GAMEPLAY_CAPTURED && !s.relative && v->relative == 0,
+          "when the backend refuses relative mode, snapshot reports effective=0 so it can retry");
+
+    lx_virtual_set_refuse_relative(0);
+    pump(NULL, 0);
+    s = snap();
+    CHECK(s.state == INPUT_GAMEPLAY_CAPTURED && s.relative && v->relative == 1,
+          "once the backend accepts relative mode, retry succeeds on the next pump");
+    cursor(&x, &y);
+    CHECK(x == 256 && y == 192, "custom-level startup centres virtual cursor in 512x384 guest space (%d, %d)", x, y);
+
+    send_motion(14.0f, -9.0f);
+    pump(NULL, 0);
+    cursor(&x, &y);
+    CHECK(x == 270 && y == 183, "horizontal and vertical relative deltas move the virtual cursor (%d, %d)", x, y);
+
+    U32(SetCursorPos, 2, 256u, 192u);
+    send_motion(-6.0f, 11.0f);
+    pump(NULL, 0);
+    cursor(&x, &y);
+    CHECK(x == 250 && y == 203, "after guest SetCursorPos recenter, deltas apply once with no drift (%d, %d)", x, y);
+}
+
 int main(void) {
     if (!harness_start()) return 2;
     create_main_window();
@@ -509,6 +549,7 @@ int main(void) {
     test_no_stack_yet();
     test_changes_are_few();
     test_y2chnm();
+    test_custom_level_capture_and_retry();
     lx_guest_ui_set_probe(NULL);
     harness_stop();
     printf("linux_mouse_tests: %d checks, %d failures\n", g_checks, g_failures);

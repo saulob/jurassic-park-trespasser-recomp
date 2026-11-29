@@ -53,6 +53,19 @@ typedef struct jpt_script_engine {
     /* A player speaks the sample of that ID through the game's voice: 1 when the call reached the game, which itself ignores a
      * sample it does not have or a player who cannot speak. */
     int (*say)(void* user, uint32_t player, uint32_t sample);
+    /* The scene being played, its file name; NULL without one. */
+    const char* (*current_level)(void* user);
+    /* The next level of a transition being requested or queued; NULL when none. */
+    const char* (*next_level)(void* user);
+    /* CE's SetNextLevel: a level in OnLevelTransitionRequested, or NULL to cancel it; otherwise a transition queued for the
+     * end of the frame. 1 when accepted. */
+    int (*set_next_level)(void* user, const char* scene);
+    /* Start the transition a script queued, through the game's own level load: 1 when handed to the game. */
+    int (*start_transition)(void* user, const char* scene);
+    /* PhysicsActivate (on 1) or PhysicsDeactivate (on 0): 1 when the object has physics. */
+    int (*physics_active)(void* user, uint32_t handle, int on);
+    /* The object in a player's inventory slot (0 belt, 1 back), 0 for none. */
+    uint32_t (*inventory_object)(void* user, uint32_t player, int slot);
 } jpt_script_engine;
 
 /* The text overlay's format bits CE's TEXT_FORMAT_* name; the others are the overlay's own state. */

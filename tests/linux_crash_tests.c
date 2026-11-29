@@ -7,6 +7,7 @@
 
 #include "linux_crash.h"
 #include "linux_win32_harness.h"
+#include "recomp_types.h"
 
 static int read_all(int fd, char* out, int cap) {
     int n = 0, r;
@@ -19,16 +20,23 @@ static void test_report(void) {
     char text[8192];
     int fds[2];
     CHECK(pipe(fds) == 0, "pipe");
+    lx_crash_set_build("0.1.4-test", "abcdef0", 1);
     lx_crash_present_stage(LX_PRESENT_RENDER_PRESENT);
     lx_crash_audio_stage(LX_AUDIO_BUFFER_LOCK);
     lx_crash_import(hle_resolve("kernel32.dll", "Sleep", 0, NULL));
     lx_crash_thread_started(0x1000, 0x00435580);
-    lx_crash_report(fds[1], SIGSEGV, (void*)0x10, (void*)0x1234);
+    g_ecx = 0x11223344u;
+    g_edx = 0x55667788u;
+    lx_crash_report(fds[1], SIGSEGV, (void*)(gm_base() + 0x123456u), (void*)0x1234);
     close(fds[1]);
     read_all(fds[0], text, sizeof text);
     close(fds[0]);
     CHECK(strstr(text, "fatal signal 11"), "the report names the signal");
-    CHECK(strstr(text, "fault address       0x10"), "the fault address");
+    CHECK(strstr(text, "build              0.1.4-test abcdef0 (dirty)"), "the report names the build");
+    CHECK(strstr(text, "guest fault va      0x123456"), "the report names the guest fault VA");
+    CHECK(strstr(text, "fault mapping      "), "the report includes the fault memory mapping");
+    CHECK(strstr(text, "guest ecx           0x11223344") && strstr(text, "guest edx           0x55667788"),
+          "the report includes guest ecx and edx");
     CHECK(strstr(text, "RENDER_PRESENT") && strstr(text, "BUFFER_LOCK"), "the last present and audio stages");
     CHECK(strstr(text, "guest thread       0x1000 (entry 0x435580)"), "the guest thread and its entry");
     CHECK(strstr(text, "Sleep"), "the last import");

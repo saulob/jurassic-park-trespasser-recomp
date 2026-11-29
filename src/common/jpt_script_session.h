@@ -96,6 +96,20 @@ unsigned jpt_script_session_user_commands(const jpt_script_session* s);
 uint8_t* jpt_script_session_save(jpt_script_session* s, size_t* size);
 
 int jpt_script_session_has_vm(const jpt_script_session* s);
+/* The scene being played, its file name; "" without a level. */
+const char* jpt_script_level_current(const jpt_script_session* s);
+/* The next level of a transition being requested or queued; NULL when none. */
+const char* jpt_script_level_next(const jpt_script_session* s);
+/* SetNextLevel from a script: in OnLevelTransitionRequested it changes or cancels the request, otherwise it queues a
+ * transition for the end of the frame. 0 for a scene that is not a simple ".scn" file name. */
+int jpt_script_level_request_transition(jpt_script_session* s, const char* scene);
+/* Whether OnLevelTransitionRequested is running now. */
+int jpt_script_level_in_transition_callback(const jpt_script_session* s);
+/* A transition the game asks for: OnLevelTransitionRequested on the game and level scripts, in their order. chosen receives
+ * the scene to load; 0 when a script cancelled it. */
+int jpt_script_level_transition_requested(jpt_script_session* s, const char* scene, char* chosen, size_t cap);
+/* After a step: a queued transition, its callback run; 1 when one is ready in chosen. */
+int jpt_script_level_take_transition(jpt_script_session* s, char* chosen, size_t cap);
 /* Counts the VMs created; 0 before the first. */
 unsigned jpt_script_session_generation(const jpt_script_session* s);
 /* Of the current VM; 0 without one. */

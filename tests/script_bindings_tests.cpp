@@ -327,6 +327,74 @@ static void test_player_and_guns() {
     jpt_script_vm_destroy(vm);
 }
 
+// CE's object lookup, physics, inventory and the current level.
+static void test_object_physics_inventory() {
+    g_world = World{};
+    g_world.player = g_world.Add("Anne", "CPlayer");
+    const uint32_t rock = g_world.Add("Rock", "CInstance");
+    const uint32_t box = g_world.Add("Box", "CInstance");
+    const uint32_t crate = g_world.Add("Crate", "CInstance");
+    g_world.objects[g_world.player].inventory = {box, crate};
+    g_world.objects[g_world.player].physics = false;
+    g_world.objects[rock].physics = true;
+    g_world.objects[box].physics = false;
+    jpt_script_vm* vm = Vm();
+    CHECK(Run(vm,
+              "function Find() {\n"
+              "  local p = TP_Engine.FindInstance(\"Anne\"), r = TP_Engine.FindInstance(\"Rock\");\n"
+              "  print((p instanceof CPlayer) + \" \" + (r != null) + \" \" + (TP_Engine.FindInstance(\"Missing\") == null));\n"
+              "  print(TP_Engine.FindInstance(r.u4GetUniqueHandle()).GetInstanceName() == r.GetInstanceName());\n"
+              "  print((TP_Engine.FindInstance(0) == null) + \" \" + (TP_Engine.FindInstance(\"\") == null));\n"
+              "}\n"
+              "gBox <- TP_Engine.FindInstance(\"Box\");\n"
+              "function Stale() { gBox.PhysicsActivate(); }\n"
+              "function Physics() {\n"
+              "  local r = TP_Engine.FindInstance(\"Rock\");\n"
+              "  r.PhysicsActivate(); r.PhysicsDeactivate();\n"
+              "}\n"
+              "function Inventory() {\n"
+              "  local p = TP_Engine.GetPlayer();\n"
+              "  print(p.iInventorySlots());\n"
+              "  print(p.pinsInventoryObject() == p.pinsInventoryObject(0));\n"
+              "  print(p.pinsInventoryObject(0).GetInstanceName() + \" \" + p.pinsInventoryObject(1).GetInstanceName());\n"
+              "  print(p.pinsInventoryObject(2) == null);\n"
+              "}\n"
+              "function Levels() {\n"
+              "  print(TP_Engine.GetCurrentLevel() + \" \" + (TP_Engine.GetNextLevel() == null));\n"
+              "  TP_Engine.SetNextLevel(\"next.scn\");\n"
+              "  print(TP_Engine.GetNextLevel());\n"
+              "  TP_Engine.SetNextLevel(null);\n"
+              "}\n") == JPT_SCRIPT_OK);
+    CHECK(jpt_script_vm_call(vm, "Find", "Find") == JPT_SCRIPT_OK);
+    CHECK(Has(Print("true true true")) && Has(Print("true")) && Has(Print("true true")));
+    CHECK(jpt_script_vm_call(vm, "Physics", "Physics") == JPT_SCRIPT_OK);
+    CHECK(g_world.physics_calls.size() == 2 && g_world.physics_calls[0].first == rock && g_world.physics_calls[0].second &&
+          g_world.physics_calls[1].first == rock && !g_world.physics_calls[1].second && !g_world.objects[rock].physics_on);
+    CHECK(jpt_script_vm_call(vm, "Inventory", "Inventory") == JPT_SCRIPT_OK);
+    char belt[16], back[16];
+    snprintf(belt, sizeof belt, "%08X", box);
+    snprintf(back, sizeof back, "%08X", crate);
+    CHECK(Has(Print("2")) && Has(Print("true")) && Has(Print(std::string(belt) + " " + back)) && Has(Print("true")));
+    g_world.level = "be.scn";
+    CHECK(jpt_script_vm_call(vm, "Levels", "Levels") == JPT_SCRIPT_OK);
+    CHECK(Has(Print("be.scn true")) && Has(Print("next.scn")) && g_world.next_level.empty());
+
+    // Gone, made by a script and without physics: safely refused or null.
+    g_world.objects.erase(rock);
+    g_world.objects.erase(box);
+    CHECK(Run(vm, "print((TP_Engine.FindInstance(\"Rock\") == null) + \" \" + (TP_Engine.GetPlayer().pinsInventoryObject(0) == null));") == JPT_SCRIPT_OK);
+    CHECK(Has(Print("true true")));
+    jpt_script_vm_end_level(vm);
+    CHECK(jpt_script_vm_call(vm, "Stale", "Stale") == JPT_SCRIPT_FAILED && Contains("the object is no longer in the world"));
+    jpt_script_vm_end_level(vm);
+    CHECK(Run(vm, "TP_Engine.GetPlayer().PhysicsActivate();") == JPT_SCRIPT_FAILED && Contains("the object has no physics"));
+    jpt_script_vm_end_level(vm);
+    CHECK(Run(vm, "TP_Engine.FindInstance({});") == JPT_SCRIPT_FAILED && Contains("expects an int or a string"));
+    jpt_script_vm_end_level(vm);
+    CHECK(Run(vm, "TP_Engine.SetNextLevel(5);") == JPT_SCRIPT_FAILED && Contains("expects a string or null"));
+    jpt_script_vm_destroy(vm);
+}
+
 // The game's text overlay: the formats and types as the game uses them, a pick-up message after the last of every type.
 static void test_text() {
     g_world = World{};
@@ -356,6 +424,7 @@ int main() {
     test_registry_in_runtime();
     test_text();
     test_player_and_guns();
+    test_object_physics_inventory();
     test_vector3();
     test_rotate3();
     test_engine_functions();

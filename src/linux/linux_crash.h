@@ -29,6 +29,7 @@ typedef enum {
 } lx_audio_stage_t;
 
 void lx_crash_install(void);
+void lx_crash_set_build(const char* version, const char* commit, int dirty);
 void lx_crash_present_stage(lx_present_stage_t stage);
 void lx_crash_audio_stage(lx_audio_stage_t stage);
 void lx_crash_import(uint32_t thunk_va);

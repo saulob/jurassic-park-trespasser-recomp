@@ -33,6 +33,8 @@ void scene_scripts_install(void);
 /* The world CE's script API reaches, and the AI's bite and feint for OnActBite (script_engine.c); custom sessions only. */
 void script_engine_install(void);
 void script_engine_configure(const uint32_t user_vk[8]);
+/* Level Select: its DeferredLoad must not ask OnLevelTransitionRequested, which may cancel a story transition. */
+void script_engine_transition_bypass(int on);
 /* A key of the keyboard: the level's uCMD_USER keys, and a modal script's keys (1: it took it). */
 int script_engine_key(unsigned vk, int down, int repeat);
 /* The game read its controls into its SInput: the scripts' input, and a modal script holds the player still. */

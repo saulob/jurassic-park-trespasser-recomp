@@ -595,14 +595,15 @@ static void count_active(uint32_t sys) {
 }
 
 static void ai_process(void) {
+    uint32_t sys = g_ecx;
     int64_t begin;
     if (g_alias_entry) {
         A.process();
         return;
     }
     begin = perf_section_begin();
-    process(g_ecx, GUEST_ARG(0));
-    count_active(g_ecx);
+    process(sys, GUEST_ARG(0));
+    count_active(sys);
     perf_section_end(PS_AI, begin);
     GUEST_RETURN_STDCALL(1);
 }

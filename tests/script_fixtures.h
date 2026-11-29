@@ -20,6 +20,7 @@
 #include "jpt_custom_level.h"
 #include "jpt_level_scripts.h"
 #include "jpt_save.h"
+#include "jpt_script_engine.h"
 #include "jpt_script_heap.h"
 #include "jpt_script_session.h"
 #include "jpt_script_state.h"
@@ -107,6 +108,9 @@ static inline void FakeRelease(void* block) {
 
 static const jpt_script_allocator kFake = {FakeAllocate, FakeReallocate, FakeRelease};
 
+// A suite that needs CE's API reaches this model world from its session.
+static const jpt_script_engine* g_session_engine;
+
 // The package's scripts as the session reads them; a path in g_fail_after fails from that read on.
 static std::map<std::string, std::string> g_files;
 static std::map<std::string, int> g_reads, g_fail_after;
@@ -136,6 +140,7 @@ static inline jpt_script_session* Session(const Files& files, size_t memory = 0,
     config.instructions = instructions;
     config.memory_limit = memory;
     config.allocator = &kFake;
+    config.engine = g_session_engine;
     jpt_script_session* s = jpt_script_session_create(&config);
     for (const auto& [path, text] : files) {
         g_files[path] = text;
