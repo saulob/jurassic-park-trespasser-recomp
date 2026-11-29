@@ -1101,12 +1101,38 @@ void TestLegacyLinuxAndBootstrapLogs() {
     fs::remove_all(dir, ec);
 }
 
+void TestLauncherHandoffMarker() {
+    const fs::path dir = MakeTempDir("handoff_marker");
+    const fs::path handoff = dir / "trespasser_recomp_012.log";
+    const fs::path older = dir / "trespasser_recomp_011.log";
+    // The launcher logs this before its renderer and window are torn down; a crash in the handoff leaves a log that
+    // must still name the game as started.
+    WriteBytes(handoff,
+               "[   0.000] [launcher] opening: game ready, show_launcher on\n"
+               "[  11.406] [launcher] loop sample: renderer=direct3d11 frames=300 hz=60.0\n"
+               "[  12.000] [launcher] starting the game: the launcher closes now\n");
+    WriteBytes(older, "[launcher] closed, starting the game\n[guest   ] entering the CRT entry point\n");
+    std::error_code ec;
+    const auto now = fs::file_time_type::clock::now();
+    fs::last_write_time(older, now - std::chrono::minutes(5), ec);
+    fs::last_write_time(handoff, now - std::chrono::minutes(1), ec);
+    const auto logs = FindGameLogs(dir, {});
+    Check(!logs.empty() && logs[0].name == "trespasser_recomp_012.log", "the handoff log is the newest");
+    if (!logs.empty()) {
+        Check(logs[0].activity == LogActivity::kGameStarted, "the launcher's handoff line names the game as started");
+        Check(logs[0].role == LogRole::kNone, "a handoff log that ended is not called a gameplay session");
+    }
+    Check(!logs.empty() && DefaultGameLog(logs) == 0, "the failed handoff log is the default, not an older game log");
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     TestJson();
     TestEndpointAndTransportAddress();
     TestPrivacyScrubber();
     TestLogDiscoveryAndCrashValidation();
     TestLegacyLinuxAndBootstrapLogs();
+    TestLauncherHandoffMarker();
     TestDraftPayloadAndPreview();
     TestOutcomeMappingAndClientId();
     TestClientAgainstStandInTransport();

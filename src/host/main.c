@@ -643,6 +643,7 @@ static int host_main(int argc, char** argv) {
     }
     host_log("host", "user data %s: settings %s, saves %s", user.root, user.settings_file, user.saves_dir);
     settings_file = user.settings_file;
+    diagnostics_install_startup();
 
     window_host_init();
     if (!jpt_make_dirs(user.saves_dir)) host_log("host", "cannot create the saves folder %s", user.saves_dir);

@@ -118,6 +118,28 @@ static void test_numbered_parity(void) {
     remove(f4);
 }
 
+/* The crash handler must already be installed while the launcher runs: a crash in the launcher or its handoff has to
+ * land in the run's log with a dump, not only a crash in the game. */
+static void test_crash_handler_precedes_the_launcher(void) {
+    char* main_c = read_all(JPT_SOURCE_DIR "\\src\\host\\main.c");
+    char* diagnostics = read_all(JPT_SOURCE_DIR "\\src\\host\\diagnostics.c");
+    const char *early, *launcher, *full;
+    CHECK(main_c && diagnostics);
+    if (!main_c || !diagnostics) {
+        free(main_c);
+        free(diagnostics);
+        return;
+    }
+    early = strstr(main_c, "diagnostics_install_startup();");
+    launcher = strstr(main_c, "jpt_launcher_run(&launcher)");
+    full = strstr(main_c, "diagnostics_install(opt.dry_run ? 0 : opt.watchdog_seconds);");
+    CHECK(early && launcher && full && early < launcher && launcher < full);
+    CHECK(strstr(diagnostics, "void diagnostics_install_startup(void)") &&
+          strstr(diagnostics, "s_startup_only = 0;") && strstr(diagnostics, "if (s_handler_installed)"));
+    free(main_c);
+    free(diagnostics);
+}
+
 int main(void) {
     char path[MAX_PATH];
     char* text;
@@ -146,6 +168,7 @@ int main(void) {
     remove(path);
     test_producers();
     test_numbered_parity();
+    test_crash_handler_precedes_the_launcher();
     printf("log_tests: %d checks, %d failures\n", s_checks, s_failures);
     return s_failures ? 1 : 0;
 }

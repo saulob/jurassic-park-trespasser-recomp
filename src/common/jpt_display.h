@@ -2,6 +2,8 @@
 #ifndef JPT_DISPLAY_H
 #define JPT_DISPLAY_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -140,6 +142,40 @@ jpt_rect_t jpt_presentation_next_view(const jpt_presentation_t* p);
 /* The active screen's pixel under a host client pixel (rounded down); 0 when it is outside the view or nothing is
  * shown. */
 int jpt_presentation_to_guest(const jpt_presentation_t* p, int client_x, int client_y, int* guest_x, int* guest_y);
+
+/* 1 when a button press at a host client pixel is over the game's 640x480 UI canvas of the shown screen. Outside it
+ * (a letterbox or pillarbox around a menu) the press is dropped like one on a black bar; it must not be clamped onto a
+ * menu control at the canvas edge. */
+int jpt_ui_canvas_accepts_press(const jpt_presentation_t* p, int client_x, int client_y);
+
+/* The client size of a window whose content is content_w x content_h at a monitor's DPI, in physical pixels (96 is
+ * 100%). The process is per-monitor DPI aware, so nothing else is scaled. */
+jpt_size_t jpt_client_size_for_dpi(jpt_size_t content, unsigned dpi);
+
+/* 1 when a 16-bit raster read from the guest (bpp, width, height, pitch) can be hashed or scaled without its bounds
+ * wrapping: sides and pitch at most most_side pixels. */
+int jpt_raster_565_valid(uint32_t width, uint32_t height, uint32_t bpp, uint32_t pitch, uint32_t most_side);
+
+/* A swap chain that could not be created, so a transient failure does not leave the window black for the rest of the
+ * run: retried at once when the window, the size or the device generation changed, else after a delay that doubles per
+ * attempt, 500 ms to 8 s. */
+#define JPT_PRESENT_RETRY_MIN_MS 500u
+#define JPT_PRESENT_RETRY_MAX_MS 8000u
+
+typedef struct {
+    unsigned long long window; /* the presentation window, as an integer; 0 when no failure is recorded */
+    int width, height;
+    unsigned generation, attempts;
+    unsigned long long last_ms;
+} jpt_present_failure_t;
+
+unsigned jpt_present_retry_delay_ms(unsigned attempts);
+/* 1 when a target should be created (or tried again) now. */
+int jpt_present_retry_due(const jpt_present_failure_t* f, unsigned long long window, int width, int height,
+                          unsigned generation, unsigned long long now_ms);
+void jpt_present_failed(jpt_present_failure_t* f, unsigned long long window, int width, int height, unsigned generation,
+                        unsigned long long now_ms);
+void jpt_present_succeeded(jpt_present_failure_t* f);
 
 typedef struct {
     const char* key;

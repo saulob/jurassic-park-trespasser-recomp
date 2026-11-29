@@ -10,6 +10,12 @@
 
 #include "jpt_display.h"
 
+#ifdef _WIN32
+#define SOURCE_FILE(name) JPT_SOURCE_DIR "\\" name
+#else
+#define SOURCE_FILE(name) JPT_SOURCE_DIR "/" name
+#endif
+
 static int s_failures, s_checks;
 
 #define CHECK(cond)                                                                                                    \
@@ -182,7 +188,7 @@ static char* function_body(const char* source, const char* signature) {
 
 /* The transition code itself: the handler that receives the game's screen size resizes nothing. */
 static void test_transition_code_does_not_resize_the_window(void) {
-    char* source = read_file(JPT_SOURCE_DIR "\\src\\host\\window_host.c");
+    char* source = read_file(SOURCE_FILE("src/host/window_host.c"));
     char* body;
     CHECK(source != NULL);
     if (!source) return;
@@ -197,7 +203,7 @@ static void test_transition_code_does_not_resize_the_window(void) {
         CHECK(strstr(body, "GetWindowRect") == NULL && strstr(body, "round_div") == NULL);
     }
     free(source);
-    source = read_file(JPT_SOURCE_DIR "\\src\\host\\ddraw\\dd_device.c");
+    source = read_file(SOURCE_FILE("src/host/ddraw/dd_device.c"));
     CHECK(source != NULL);
     if (source) {
         body = function_body(source, "static void sync_window_display(dd_device_t* d) {");
@@ -350,8 +356,8 @@ static void test_requests_with_nothing_shown_or_invalid(void) {
 
 /* The presenters commit just before the swap chain's Present, and the DirectDraw layer stamps frames. */
 static void test_presenters_commit_before_present(void) {
-    char* present = read_file(JPT_SOURCE_DIR "\\src\\host\\ddraw\\d3d11_present.c");
-    char* dd_surface = read_file(JPT_SOURCE_DIR "\\src\\host\\ddraw\\dd_surface.c");
+    char* present = read_file(SOURCE_FILE("src/host/ddraw/d3d11_present.c"));
+    char* dd_surface = read_file(SOURCE_FILE("src/host/ddraw/dd_surface.c"));
     char* body;
     CHECK(present != NULL && dd_surface != NULL);
     if (present) {
@@ -528,7 +534,7 @@ static void test_auto_client_fits_and_scales(void) {
 }
 
 static void test_window_host_follows_only_in_auto(void) {
-    char* source = read_file(JPT_SOURCE_DIR "\\src\\host\\window_host.c");
+    char* source = read_file(SOURCE_FILE("src/host/window_host.c"));
     char* body;
     CHECK(source != NULL);
     if (!source) return;
@@ -720,7 +726,7 @@ static int ordered(const char* body, const char* a, const char* b) {
 }
 
 static void test_window_host_surface_is_black(void) {
-    char* source = read_file(JPT_SOURCE_DIR "\\src\\host\\window_host.c");
+    char* source = read_file(SOURCE_FILE("src/host/window_host.c"));
     char* body;
     CHECK(source != NULL);
     if (!source) return;
@@ -747,10 +753,10 @@ static void test_window_host_surface_is_black(void) {
 }
 
 static void test_presenters_report_targets_and_clear(void) {
-    char* present = read_file(JPT_SOURCE_DIR "\\src\\host\\ddraw\\d3d11_present.c");
-    char* vk_win = read_file(JPT_SOURCE_DIR "\\src\\host\\ddraw\\vk_win_renderer.c");
-    char* vk_swapchain = read_file(JPT_SOURCE_DIR "\\src\\vulkan\\vk_swapchain.c");
-    char* vk_renderer = read_file(JPT_SOURCE_DIR "\\src\\vulkan\\vk_renderer.c");
+    char* present = read_file(SOURCE_FILE("src/host/ddraw/d3d11_present.c"));
+    char* vk_win = read_file(SOURCE_FILE("src/host/ddraw/vk_win_renderer.c"));
+    char* vk_swapchain = read_file(SOURCE_FILE("src/vulkan/vk_swapchain.c"));
+    char* vk_renderer = read_file(SOURCE_FILE("src/vulkan/vk_renderer.c"));
     char* body;
     CHECK(present && vk_win && vk_swapchain && vk_renderer);
     if (present) {
@@ -783,6 +789,93 @@ static void test_presenters_report_targets_and_clear(void) {
     free(vk_win);
     free(vk_swapchain);
     free(vk_renderer);
+}
+
+static void test_frontend_release_forgets_the_layer(void) {
+    char* source = read_file(SOURCE_FILE("src/host/ddraw/d3d11_renderer.c"));
+    char* body;
+    CHECK(source != NULL);
+    if (!source) return;
+    body = function_body(source, "static void d3d11_be_frontend_release(void) {");
+    /* The caller frees the layer right after this call: a present that is not held must not upload from it again. */
+    CHECK(body && strstr(body, "R.fe.pixels = NULL") && strstr(body, "R.fe.pointer = NULL") &&
+          strstr(body, "R.fe.w = R.fe.h = 0") && strstr(body, "R.fe.pointer_size = 0"));
+    free(source);
+}
+
+static void test_client_size_for_dpi(void) {
+    static const struct {
+        unsigned dpi;
+        int w, h;
+    } k[] = { { 96, 640, 480 },   { 120, 800, 600 },   { 144, 960, 720 },
+              { 192, 1280, 960 }, { 216, 1440, 1080 }, { 288, 1920, 1440 } };
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+        jpt_size_t content = { 640, 480 };
+        jpt_size_t client = jpt_client_size_for_dpi(content, k[i].dpi);
+        CHECK(client.width == k[i].w && client.height == k[i].h);
+    }
+    jpt_size_t empty = { 0, 480 }, content = { 640, 480 };
+    CHECK(jpt_client_size_for_dpi(empty, 288).width == 0);
+    CHECK(jpt_client_size_for_dpi(content, 0).width == 640); /* no DPI: 100% */
+}
+
+static void test_menu_press_on_the_canvas(void) {
+    jpt_presentation_t widescreen = shown(1920, 1080, 1920, 1080); /* 16:9 game screen, 4:3 canvas 240..1680 */
+    jpt_presentation_t window300 = shown(1920, 1440, 1920, 1080);  /* a 300% Auto window of that screen */
+    jpt_presentation_t small = shown(800, 600, 800, 600);          /* software renderer's compatibility menu */
+    CHECK(jpt_ui_canvas_accepts_press(&widescreen, 240, 540));
+    CHECK(jpt_ui_canvas_accepts_press(&widescreen, 1679, 1079));
+    CHECK(!jpt_ui_canvas_accepts_press(&widescreen, 239, 540));  /* pillarbox */
+    CHECK(!jpt_ui_canvas_accepts_press(&widescreen, 1680, 540));
+    CHECK(jpt_ui_canvas_accepts_press(&window300, 960, 720));
+    CHECK(jpt_ui_canvas_accepts_press(&window300, 240, 180)); /* canvas top-left in the window */
+    CHECK(!jpt_ui_canvas_accepts_press(&window300, 239, 720));
+    CHECK(!jpt_ui_canvas_accepts_press(&window300, 960, 179)); /* letterbox above the picture */
+    CHECK(jpt_ui_canvas_accepts_press(&small, 0, 0) && jpt_ui_canvas_accepts_press(&small, 799, 599));
+    /* A press waits for the canvas the game drew: with nothing shown there is no screen to accept it. */
+    CHECK(!jpt_ui_canvas_accepts_press(&small, -1, 0));
+    CHECK(!jpt_ui_canvas_accepts_press(NULL, 0, 0));
+    /* Monitors are physical pixels; the client-relative transform is the same wherever the window sits. */
+    {
+        int origin_x = -1920, origin_y = 0; /* a second monitor left of the primary */
+        int screen_x = origin_x + 960, screen_y = origin_y + 720;
+        int x, y;
+        CHECK(jpt_presentation_to_guest(&window300, screen_x - origin_x, screen_y - origin_y, &x, &y) && x == 960 &&
+              y == 540);
+    }
+}
+
+static void test_guest_raster_bounds(void) {
+    CHECK(jpt_raster_565_valid(640, 480, 16, 640, 16384));
+    CHECK(jpt_raster_565_valid(16384, 16384, 16, 16384, 16384)); /* the largest product still fits 32 bits */
+    CHECK(jpt_raster_565_valid(320, 240, 16, 512, 4096));        /* padded rows are fine */
+    CHECK(!jpt_raster_565_valid(640, 480, 32, 640, 16384));      /* not RGB565 */
+    CHECK(!jpt_raster_565_valid(0, 480, 16, 640, 16384));
+    CHECK(!jpt_raster_565_valid(640, 0, 16, 640, 16384));
+    CHECK(!jpt_raster_565_valid(640, 480, 16, 639, 16384));      /* a pitch narrower than the row */
+    CHECK(!jpt_raster_565_valid(640, 480, 16, 0xFFFFFFF0u, 16384)); /* a pitch whose rows would wrap */
+    CHECK(!jpt_raster_565_valid(16385, 480, 16, 16385, 16384));
+    CHECK(!jpt_raster_565_valid(8192, 480, 16, 8192, 4096)); /* a side beyond the caller's limit */
+}
+
+static void test_present_retry_backoff(void) {
+    jpt_present_failure_t f;
+    memset(&f, 0, sizeof f);
+    CHECK(jpt_present_retry_due(&f, 1, 1920, 1080, 1, 1000)); /* never failed */
+    jpt_present_failed(&f, 1, 1920, 1080, 1, 1000);
+    CHECK(!jpt_present_retry_due(&f, 1, 1920, 1080, 1, 1499)); /* one attempt: 500 ms */
+    CHECK(jpt_present_retry_due(&f, 1, 1920, 1080, 1, 1500));
+    jpt_present_failed(&f, 1, 1920, 1080, 1, 1500);
+    CHECK(!jpt_present_retry_due(&f, 1, 1920, 1080, 1, 2499)); /* two attempts: 1000 ms */
+    CHECK(jpt_present_retry_due(&f, 1, 1920, 1080, 1, 2500));
+    CHECK(jpt_present_retry_due(&f, 2, 1920, 1080, 1, 2500)); /* another window */
+    CHECK(jpt_present_retry_due(&f, 1, 1920, 1440, 1, 2500)); /* another size */
+    CHECK(jpt_present_retry_due(&f, 1, 1920, 1080, 2, 2500)); /* a new device */
+    CHECK(jpt_present_retry_delay_ms(1) == 500 && jpt_present_retry_delay_ms(2) == 1000 &&
+          jpt_present_retry_delay_ms(3) == 2000 && jpt_present_retry_delay_ms(4) == 4000 &&
+          jpt_present_retry_delay_ms(5) == 8000 && jpt_present_retry_delay_ms(9) == 8000);
+    jpt_present_succeeded(&f);
+    CHECK(f.window == 0 && f.attempts == 0 && jpt_present_retry_due(&f, 1, 1920, 1080, 1, 2500));
 }
 
 int main(void) {
@@ -828,6 +921,11 @@ int main(void) {
     test_surface_sessions_and_presenters();
     test_window_host_surface_is_black();
     test_presenters_report_targets_and_clear();
+    test_frontend_release_forgets_the_layer();
+    test_client_size_for_dpi();
+    test_guest_raster_bounds();
+    test_menu_press_on_the_canvas();
+    test_present_retry_backoff();
     printf("presentation_tests: %d checks, %d failures\n", s_checks, s_failures);
     return s_failures ? 1 : 0;
 }

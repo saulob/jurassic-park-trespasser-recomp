@@ -33,6 +33,8 @@ static int g_checks, g_failures;
 #define VT_LOADER 0x006467A0u
 #define VT_VIDEO 0x00646FC8u
 #define VT_CONTROLS 0x00645F38u
+#define VT_OPTIONS 0x00646A58u
+#define VT_LOAD 0x006460D0u
 #define MAIN_WND 0x01000000u
 #define MANAGER 0x01001000u
 #define STACK 0x01002000u
@@ -111,10 +113,15 @@ static void test_the_game_windows(void) {
     static const uint32_t paused[] = { VT_GAME, VT_OPTIONS_INGAME };
     static const uint32_t quit[] = { VT_GAME, VT_OPTIONS_INGAME, VT_QUIT };
     static const uint32_t controls[] = { VT_MAIN_MENU, VT_CONTROLS };
+    static const uint32_t options[] = { VT_MAIN_MENU, VT_OPTIONS };
+    static const uint32_t load[] = { VT_MAIN_MENU, VT_LOAD };
     expect("the intro video", video, 1, 0, GUEST_UI_MENU, GUEST_WND_VIDEO, INPUT_MENU);
     expect("the main menu", menu, 1, 0, GUEST_UI_MENU, GUEST_WND_MAIN_MENU, INPUT_MENU);
     expect("the loading screen", loader, 2, 0, GUEST_UI_MENU, GUEST_WND_LOADER, INPUT_MENU);
     expect("a window of the main menu", controls, 2, 0, GUEST_UI_MENU, GUEST_WND_OTHER, INPUT_MENU);
+    /* Load and Options are modal on top of the main menu, not on a level: the pointer stays the game's. */
+    expect("Options over the main menu", options, 2, 0, GUEST_UI_MENU, GUEST_WND_OTHER, INPUT_MENU);
+    expect("Load over the main menu", load, 2, 0, GUEST_UI_MENU, GUEST_WND_OTHER, INPUT_MENU);
     expect("the level", level, 1, 0, GUEST_UI_GAMEPLAY, GUEST_WND_GAME, INPUT_GAMEPLAY_CAPTURED);
     expect("the level paused (the game's options in front)", paused, 2, 0, GUEST_UI_DIALOG, GUEST_WND_INGAME_OPTIONS, INPUT_DIALOG);
     expect("the quit question over the options", quit, 3, 0, GUEST_UI_DIALOG, GUEST_WND_QUIT, INPUT_DIALOG);

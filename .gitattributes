@@ -23,3 +23,7 @@ src/host/cpu_polygons.c whitespace=cr-at-eol
 src/host/engine_limits.c whitespace=cr-at-eol
 src/host/terrain_quality.c whitespace=cr-at-eol
 tests/test_setting_parity.py whitespace=cr-at-eol
+src/common/jpt_display.[ch] whitespace=cr-at-eol
+src/host/diagnostics.c whitespace=cr-at-eol
+tests/log_tests.c whitespace=cr-at-eol
+tests/presentation_tests.c whitespace=cr-at-eol

@@ -13,6 +13,7 @@
 #include "frame_metrics.h"
 #include "frame_pacing.h"
 #include "host.h"
+#include "jpt_display.h"
 #include "jpt_gpu.h"
 #include "jpt_video_subtitles.h"
 #include "perf_sections.h"
@@ -36,7 +37,7 @@ typedef struct {
     unsigned generation;
     HWND window;
     UINT width, height;
-    HWND failed_window;
+    jpt_present_failure_t failure;
     int frames;
     uint32_t* table;
     DDPIXELFORMAT table_format;
@@ -169,6 +170,7 @@ static void release_latency_object(void) {
 void d3d11_present_release(void) {
     int had_swapchain = s_p.swapchain != NULL;
     d3d11rt_stop();
+    jpt_present_succeeded(&s_p.failure);
     release_latency_object();
     release_text_layer();
     video_hd_release();
@@ -362,11 +364,13 @@ static int create_staging(UINT width, UINT height) {
     return 1;
 }
 
-/* A change of window or size rebuilds what depends on it; a failure is reported once and that
- * window gets no more attempts rather than one every frame. */
+/* A change of window or size rebuilds what depends on it; a failure is retried with a backoff rather than giving that
+ * window no more attempts, so one transient DXGI failure does not leave it black for the rest of the run. */
 static int ensure_resources(HWND window, UINT width, UINT height) {
-    if (s_p.failed_window == window) return 0;
+    unsigned long long id = (unsigned long long)(uintptr_t)window;
     if (s_p.swapchain && s_p.window == window && s_p.width == width && s_p.height == height) return 1;
+    if (!jpt_present_retry_due(&s_p.failure, id, (int)width, (int)height, present_device_generation(), GetTickCount64()))
+        return 0;
     d3d11rt_acquire(JPT_RQ_BARRIER_RESIZE);
     if (s_p.swapchain && s_p.window == window) {
         HRESULT hr;
@@ -379,6 +383,7 @@ static int ensure_resources(HWND window, UINT width, UINT height) {
         } else {
             s_p.width = width;
             s_p.height = height;
+            jpt_present_succeeded(&s_p.failure);
             host_log("d3d11", "swap chain resized to %ux%u", width, height);
             return 1;
         }
@@ -390,12 +395,16 @@ static int ensure_resources(HWND window, UINT width, UINT height) {
         s_p.swapchain = NULL;
     }
     if ((!s_p.device && !create_device()) || !create_swapchain(window, width, height)) {
+        unsigned attempts;
         d3d11_present_release();
-        s_p.failed_window = window;
-        host_log("d3d11", "presentation is off for window 0x%08X: the game keeps running, but nothing reaches the screen",
-                 (uint32_t)(uintptr_t)window);
+        jpt_present_failed(&s_p.failure, id, (int)width, (int)height, present_device_generation(), GetTickCount64());
+        attempts = s_p.failure.attempts;
+        if (attempts <= 3)
+            host_log("d3d11", "presentation on window 0x%08X could not start (attempt %u): trying again in %u ms; the "
+                     "game keeps running", (uint32_t)(uintptr_t)window, attempts, jpt_present_retry_delay_ms(attempts));
         return 0;
     }
+    jpt_present_succeeded(&s_p.failure);
     s_p.window = window;
     s_p.width = width;
     s_p.height = height;

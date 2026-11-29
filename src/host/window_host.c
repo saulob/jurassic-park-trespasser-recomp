@@ -261,8 +261,8 @@ static void initial_placement(int content_w, int content_h, DWORD style, DWORD e
         client.width = s.cfg.window_w;
         client.height = s.cfg.window_h;
     } else {
-        client.width = MulDiv(content_w, (int)dpi, BASE_DPI);
-        client.height = MulDiv(content_h, (int)dpi, BASE_DPI);
+        jpt_size_t content = { content_w, content_h };
+        client = jpt_client_size_for_dpi(content, dpi);
     }
     memset(&mi, 0, sizeof mi);
     mi.cbSize = sizeof mi;
@@ -804,7 +804,10 @@ static void constrain_sizing(HWND window, WPARAM edge, RECT* r) {
                   &frame_w, &frame_h);
     max_w = (mi.rcWork.right - mi.rcWork.left) - frame_w;
     max_h = (mi.rcWork.bottom - mi.rcWork.top) - frame_h;
-    min_w = MulDiv(MIN_CONTENT_WIDTH, (int)dpi, BASE_DPI);
+    {
+        jpt_size_t smallest = { MIN_CONTENT_WIDTH, MIN_CONTENT_WIDTH * 3 / 4 };
+        min_w = jpt_client_size_for_dpi(smallest, dpi).width;
+    }
     cw = (r->right - r->left) - frame_w;
     ch = (r->bottom - r->top) - frame_h;
     if (edge == WMSZ_TOP || edge == WMSZ_BOTTOM) cw = round_div(ch * active_w(), active_h());
@@ -835,7 +838,8 @@ static void cover_limits(HWND window, MINMAXINFO* info) {
 static void limit_minimum(HWND window, MINMAXINFO* info) {
     UINT dpi = window_dpi(window);
     int frame_w, frame_h;
-    long min_w = MulDiv(MIN_CONTENT_WIDTH, (int)dpi, BASE_DPI);
+    jpt_size_t smallest = { MIN_CONTENT_WIDTH, MIN_CONTENT_WIDTH * 3 / 4 };
+    long min_w = jpt_client_size_for_dpi(smallest, dpi).width;
     long min_h = active_w() > 0 ? round_div(min_w * active_h(), active_w()) : round_div(min_w * 3, 4);
     frame_extents((DWORD)GetWindowLongPtrA(window, GWL_STYLE), (DWORD)GetWindowLongPtrA(window, GWL_EXSTYLE), dpi,
                   &frame_w, &frame_h);
@@ -969,6 +973,9 @@ static int route_mouse(UINT msg, LPARAM* lparam) {
         s.last_move_valid = 1;
     }
     if (is_press(msg) && !PtInRect(&s.view, client)) return 0;
+    /* A menu is drawn on the 640x480 canvas inside the picture; a click beside it must not be clamped onto a control
+     * at the canvas edge. */
+    if (is_press(msg) && ui_canvas_active() && !jpt_ui_canvas_accepts_press(&s.pres, client.x, client.y)) return 0;
     if (is_press(msg)) gamepad_note_mouse_button();
     *lparam = pack_point(input_cursor_virtual(s.state) ? s.cursor : client_to_display(client));
     return 1;

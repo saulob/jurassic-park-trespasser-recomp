@@ -4550,6 +4550,12 @@ static void d3d11_be_frontend_release(void) {
     SAFE_RELEASE(R.fe.pointer_tex);
     R.fe.tex_w = R.fe.tex_h = R.fe.pointer_tex_size = 0;
     R.fe.pending = 0;
+    /* The layer and its pointer belong to the caller, which frees them right after this call: a present that is not
+     * held must not upload from them again. */
+    R.fe.pixels = NULL;
+    R.fe.w = R.fe.h = 0;
+    R.fe.pointer = NULL;
+    R.fe.pointer_size = 0;
 }
 
 static int frontend_texture(ID3D11Texture2D** tex, ID3D11ShaderResourceView** srv, int w, int h) {

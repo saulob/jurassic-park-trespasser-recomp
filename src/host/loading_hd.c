@@ -16,6 +16,7 @@
 #include "frontend_assets.h"
 #include "frontend_hd.h"
 #include "jpt_custom_level.h"
+#include "jpt_display.h"
 #include "jpt_fs.h"
 #include "jpt_l10n.h"
 #include "jpt_level_gate.h"
@@ -112,8 +113,8 @@ static int read_art(uint32_t loader, ld_scene_t* s) {
     if (!raster || !read32(raster + RASTER_W, &w) || !read32(raster + RASTER_H, &h) || !read32(raster + RASTER_BPP, &bpp) ||
         !read32(raster + RASTER_PITCH, &pitch) || !read32(raster + RASTER_BITS, &bits))
         return 0;
-    if (bpp != 16 || !bits || w < ART_W || h < ART_H || w > 16384 || h > 16384 || pitch < w ||
-        !guest_readable(bits, (pitch * (h - 1) + w) * 2u))
+    if (!bits || w < ART_W || h < ART_H || !jpt_raster_565_valid(w, h, bpp, pitch, 16384) ||
+        !guest_readable(bits, (pitch * (h - 1u) + w) * 2u))
         return 0;
     s->art565 = (const uint16_t*)ADDR(bits) + (size_t)((int)h / 2 - ART_H / 2) * pitch + ((int)w / 2 - ART_W / 2);
     s->art_w = ART_W;
@@ -414,6 +415,7 @@ int loading_hd_screen(int* w, int* h) {
 static void release(void) {
     int threads;
     fe_painter_t* painter = L.layer || L.art.pixels ? frontend_hd_painter(&threads) : NULL;
+    fe_host_layer_release();
     if (painter) fe_painter_trim(painter);
     save_preview_free(&L.art);
     free(L.layer);
@@ -423,7 +425,6 @@ static void release(void) {
     L.art_tried = 0;
     L.painted_logged = 0;
     L.art_slot[0] = L.art_path[0] = 0;
-    fe_host_layer_release();
 }
 
 static void loader_draw(void) {

@@ -306,6 +306,58 @@ int jpt_presentation_to_guest(const jpt_presentation_t* p, int client_x, int cli
     return x >= 0 && y >= 0 && x < p->guest.width && y < p->guest.height;
 }
 
+int jpt_ui_canvas_accepts_press(const jpt_presentation_t* p, int client_x, int client_y) {
+    jpt_ui_canvas_t canvas;
+    int x, y;
+    if (!p || !jpt_presentation_to_guest(p, client_x, client_y, &x, &y)) return 0;
+    canvas = jpt_ui_canvas(p->guest.width, p->guest.height);
+    return x >= canvas.rect.left && x < canvas.rect.right && y >= canvas.rect.top && y < canvas.rect.bottom;
+}
+
+jpt_size_t jpt_client_size_for_dpi(jpt_size_t content, unsigned dpi) {
+    jpt_size_t out = { 0, 0 };
+    long long w = content.width, h = content.height, at = dpi ? (long long)dpi : 96;
+    if (w <= 0 || h <= 0) return out;
+    out.width = (int)((w * at + 48) / 96);
+    out.height = (int)((h * at + 48) / 96);
+    return out;
+}
+
+int jpt_raster_565_valid(uint32_t width, uint32_t height, uint32_t bpp, uint32_t pitch, uint32_t most_side) {
+    if (bpp != 16u || !width || !height) return 0;
+    if (width > most_side || height > most_side || pitch < width || pitch > most_side) return 0;
+    /* Both factors are at most 16384, so (pitch * (height - 1) + width) * 2 stays below 2^32. */
+    return 1;
+}
+
+unsigned jpt_present_retry_delay_ms(unsigned attempts) {
+    unsigned shift = attempts > 5u ? 4u : attempts ? attempts - 1u : 0u;
+    unsigned long long delay = (unsigned long long)JPT_PRESENT_RETRY_MIN_MS << shift;
+    return delay > JPT_PRESENT_RETRY_MAX_MS ? JPT_PRESENT_RETRY_MAX_MS : (unsigned)delay;
+}
+
+int jpt_present_retry_due(const jpt_present_failure_t* f, unsigned long long window, int width, int height,
+                          unsigned generation, unsigned long long now_ms) {
+    if (!f || !f->window) return 1;
+    if (f->window != window || f->width != width || f->height != height || f->generation != generation) return 1;
+    return now_ms - f->last_ms >= (unsigned long long)jpt_present_retry_delay_ms(f->attempts);
+}
+
+void jpt_present_failed(jpt_present_failure_t* f, unsigned long long window, int width, int height, unsigned generation,
+                        unsigned long long now_ms) {
+    if (!f) return;
+    f->window = window;
+    f->width = width;
+    f->height = height;
+    f->generation = generation;
+    f->attempts = f->attempts < 32u ? f->attempts + 1u : f->attempts;
+    f->last_ms = now_ms;
+}
+
+void jpt_present_succeeded(jpt_present_failure_t* f) {
+    if (f) memset(f, 0, sizeof *f);
+}
+
 jpt_size_t jpt_fit_window(jpt_size_t client, int frame_w, int frame_h, int work_w, int work_h) {
     long long fit_w = (long long)work_w - frame_w, fit_h = (long long)work_h - frame_h;
     if (client.width <= 0 || client.height <= 0 || fit_w <= 0 || fit_h <= 0) return client;

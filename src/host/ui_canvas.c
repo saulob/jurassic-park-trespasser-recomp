@@ -214,7 +214,7 @@ int ui_frozen_picture(const uint16_t** bits, int* w, int* h, long* pitch) {
         !guest_read32(still + RASTER_HEIGHT, &sh) || !guest_read32(still + 0x10u, &bpp) ||
         !guest_read32(still + RASTER_PITCH, &sp) || !guest_read32(still + RASTER_BITS, &sb))
         return 0;
-    if (bpp != PIXEL_BITS || !sb || !sw || !sh || sw > 16384 || sh > 16384 || sp < sw ||
+    if (!sb || !jpt_raster_565_valid(sw, sh, bpp, sp, 16384) ||
         !guest_readable(sb, (sp * (sh - 1) + sw) * 2u))
         return 0;
     *bits = (const uint16_t*)(uintptr_t)sb;

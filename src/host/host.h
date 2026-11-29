@@ -114,6 +114,9 @@ double guest_profile_sample_ms(void);
 void selfmod_report(double frames, double frame_ms);
 
 void diagnostics_install(unsigned watchdog_seconds);
+/* Installs the fault handler and the crash dump before the launcher runs (host faults only until the game's ranges are
+ * known), so a failure in the launcher, its renderer or the handoff is logged with a dump like one in the game. */
+void diagnostics_install_startup(void);
 /* Reports the machine state and ends the run with HOST_EXIT_SHUTDOWN_TIMEOUT. */
 void diagnostics_shutdown_timeout(const char* detail);
 /* After the exit code is logged: other DLLs' first-chance exceptions while unloading are theirs. */

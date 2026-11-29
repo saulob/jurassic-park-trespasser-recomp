@@ -335,5 +335,17 @@ class LinuxStartupAndEncoding(unittest.TestCase):
         self.assertIn("jpt_cp_to_utf8", text_c)
 
 
+class LinuxSuiteRegistration(unittest.TestCase):
+    def test_every_built_suite_is_run_by_the_gate(self):
+        built = set(re.findall(r"^\s*jpt_linux_test\(\s*([A-Za-z0-9_]+)", raw("cmake/JptLinux.cmake"), re.M))
+        self.assertTrue(built, "cmake/JptLinux.cmake defines no test targets")
+        config = json.loads(raw("tests/linux_suites.json"))
+        listed = set(config["portable"]) | set(config["linux_specific"])
+        self.assertEqual(sorted(built - listed), [],
+                         "these suites are built but never run: add them to tests/linux_suites.json")
+        self.assertEqual(sorted(listed - built), [],
+                         "these suites are listed but no target builds them")
+
+
 if __name__ == "__main__":
     unittest.main()

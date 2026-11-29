@@ -17,6 +17,7 @@
 #include "frontend_hd.h"
 #include "frontend_plaque.h"
 #include "gamepad.h"
+#include "jpt_display.h"
 #include "jpt_tr.h"
 #include "l10n.h"
 #include "save_preview.h"
@@ -236,8 +237,8 @@ static int read_image(uint32_t raster, const uint16_t** bits, int* w, int* h, in
     if (!raster || !read32(raster + RASTER_W, &rw) || !read32(raster + RASTER_H, &rh) || !read32(raster + RASTER_BPP, &bpp) ||
         !read32(raster + RASTER_PITCH, &rp) || !read32(raster + RASTER_BITS, &rb))
         return 0;
-    if (bpp != 16 || !rb || rw == 0 || rh == 0 || rw > 4096 || rh > 4096 || rp < rw ||
-        !guest_readable(rb, (rp * (rh - 1) + rw) * 2u))
+    if (!rb || !jpt_raster_565_valid(rw, rh, bpp, rp, 4096) ||
+        !guest_readable(rb, (rp * (rh - 1u) + rw) * 2u))
         return 0;
     *bits = (const uint16_t*)ADDR(rb);
     *w = (int)rw;
@@ -1167,6 +1168,8 @@ static void update_pointer(const fe_scene_t* s) {
 }
 
 static void release_all(void) {
+    /* The presenter must forget the layer before it is freed. */
+    fe_host_layer_release();
     release_labels();
     release_level_picture();
     free(F.layer);
@@ -1175,7 +1178,6 @@ static void release_all(void) {
     F.have_previous = 0;
     fe_painter_trim(F.painter);
     release_pictures();
-    fe_host_layer_release();
 }
 
 int frontend_hd_frame(int screen_w, int screen_h) {

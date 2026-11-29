@@ -5,6 +5,7 @@
     "vpath_tests",
     "sync_tests",
     "port_tests",
+    "presentation_tests",
     "reg_store_tests",
     "audio_portable_tests",
     "audio_pacer_tests",

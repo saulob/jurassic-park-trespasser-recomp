@@ -416,7 +416,12 @@ public:
             outcome = Frame();
             host_.EndFrame(LauncherTheme().bg);
         }
-        if (outcome == Outcome::kPlay) StartHandoff();
+        if (outcome == Outcome::kPlay) {
+            // Logged before the launcher's renderer and window are torn down: a crash in the handoff still leaves a
+            // log that names the game as started.
+            Log("starting the game: the launcher closes now");
+            StartHandoff();
+        }
         if (install_.running()) {
             install_.Cancel();
             install_.Finish();

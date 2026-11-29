@@ -1,6 +1,7 @@
 /* Fault, dead-end and watchdog reports. The fault report follows sp00nznet/themovies host.c (MIT). */
 #include "guest_abi.h"
 #include "guest_va.h"
+#include "active_profile.h"
 #include "crash_dump.h"
 #include "engine_mode.h"
 #include "host.h"
@@ -19,6 +20,9 @@ static uint32_t s_guest_lo, s_guest_hi;
 static DWORD s_watchdog_seconds;
 static LONG s_foreign_faults;
 static volatile LONG s_process_ending;
+/* The handler is installed before the launcher; until the game's ranges are known it reports host faults only. */
+static int s_handler_installed;
+static volatile LONG s_startup_only;
 
 static void report_begin(void) { s_report_len = 0; }
 
@@ -50,6 +54,32 @@ static void report_machine_state(void) {
 }
 
 static void report_emit(void) { host_log_raw(s_report, (unsigned)s_report_len); }
+
+static int in_range(uint32_t va, uint32_t lo, uint32_t hi);
+
+static void report_fault(const EXCEPTION_RECORD* r, uint32_t pc, DWORD thread) {
+    report_begin();
+    if (s_startup_only) {
+        report_add("\n=== fault 0x%08lX at 0x%08X in the program before the game started (the launcher or the handoff) ===\n",
+                   r->ExceptionCode, pc);
+        if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2)
+            report_add("  %s of 0x%08X%s\n", r->ExceptionInformation[0] == 0 ? "read" : "write",
+                       (uint32_t)r->ExceptionInformation[1], (uint32_t)r->ExceptionInformation[1] < 0x10000 ? " (null/low)" : "");
+        report_add("  thread %lu; the game had not been mapped yet\n", thread);
+        return;
+    }
+    report_add("\n=== fault 0x%08lX at 0x%08X (%s), thread %lu ===\n", r->ExceptionCode, pc,
+               in_range(pc, s_guest_lo, s_guest_hi) ? "guest image, native code" : "lifted code", thread);
+    if (r->ExceptionCode == EXCEPTION_STACK_OVERFLOW) report_add("  host stack overflow\n");
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2) {
+        ULONG_PTR op = r->ExceptionInformation[0];
+        uint32_t at = (uint32_t)r->ExceptionInformation[1];
+        report_add("  %s of 0x%08X%s\n", op == 0 ? "read" : op == 1 ? "write" : "execute", at,
+                   native32_in_guest(at) ? " (inside the guest image)" : at < 0x10000 ? " (null/low)" : "");
+        if (engine_heaps_guard(at)) report_add("  GUARD_PAGE_HIT: past an engine heap that was not asked for the room, a bug of the port\n");
+    }
+    report_machine_state();
+}
 
 static void stop(int code) {
     window_host_release_cursor();
@@ -212,6 +242,18 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep) {
     EXCEPTION_RECORD* r = ep->ExceptionRecord;
     uint32_t pc = (uint32_t)(uintptr_t)r->ExceptionAddress;
     if ((r->ExceptionCode & 0xF0000000u) != 0xC0000000u) return EXCEPTION_CONTINUE_SEARCH;
+    if (s_startup_only) {
+        /* The launcher's C++ and SDL code may handle a first-chance fault itself: log it and leave it to them. A
+         * fatal one reaches on_unhandled, which reports it with a dump. */
+        if (in_range(pc, s_host_lo, s_host_hi) && !s_process_ending &&
+            InterlockedIncrement(&s_foreign_faults) <= FOREIGN_FAULT_LOG_LIMIT) {
+            char line[256];
+            int n = _snprintf(line, sizeof line, "[fault] first-chance 0x%08lX at 0x%08X in the launcher (the game has "
+                              "not started); left to its own handler\n", r->ExceptionCode, pc);
+            host_log_raw(line, n > 0 ? (unsigned)n : (unsigned)sizeof line);
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     if (!in_range(pc, s_host_lo, s_host_hi) && !in_range(pc, s_guest_lo, s_guest_hi)) {
         if (!s_process_ending && InterlockedIncrement(&s_foreign_faults) <= FOREIGN_FAULT_LOG_LIMIT) {
             char line[256];
@@ -223,19 +265,7 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     if (InterlockedExchange(&reporting, 1)) stop(HOST_EXIT_FAULT);
-    report_begin();
-    report_add("\n=== fault 0x%08lX at 0x%08X (%s), thread %lu ===\n", r->ExceptionCode, pc,
-               in_range(pc, s_guest_lo, s_guest_hi) ? "guest image, native code" : "lifted code",
-               GetCurrentThreadId());
-    if (r->ExceptionCode == EXCEPTION_STACK_OVERFLOW) report_add("  host stack overflow\n");
-    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2) {
-        ULONG_PTR op = r->ExceptionInformation[0];
-        uint32_t at = (uint32_t)r->ExceptionInformation[1];
-        report_add("  %s of 0x%08X%s\n", op == 0 ? "read" : op == 1 ? "write" : "execute", at,
-                   native32_in_guest(at) ? " (inside the guest image)" : at < 0x10000 ? " (null/low)" : "");
-        if (engine_heaps_guard(at)) report_add("  GUARD_PAGE_HIT: past an engine heap that was not asked for the room, a bug of the port\n");
-    }
-    report_machine_state();
+    report_fault(r, pc, GetCurrentThreadId());
     report_emit();
     jpt_crash_dump_write(ep, GetCurrentThreadId());
     stop(HOST_EXIT_FAULT);
@@ -245,9 +275,13 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep) {
 static LONG WINAPI on_unhandled(EXCEPTION_POINTERS* ep) {
     EXCEPTION_RECORD* r = ep->ExceptionRecord;
     report_begin();
-    report_add("\n=== unhandled exception 0x%08lX at 0x%p, thread %lu ===\n", r->ExceptionCode,
-               r->ExceptionAddress, GetCurrentThreadId());
-    report_machine_state();
+    if (s_startup_only) {
+        report_fault(r, (uint32_t)(uintptr_t)r->ExceptionAddress, GetCurrentThreadId());
+    } else {
+        report_add("\n=== unhandled exception 0x%08lX at 0x%p, thread %lu ===\n", r->ExceptionCode,
+                   r->ExceptionAddress, GetCurrentThreadId());
+        report_machine_state();
+    }
     report_emit();
     jpt_crash_dump_write(ep, GetCurrentThreadId());
     stop(HOST_EXIT_FAULT);
@@ -283,9 +317,32 @@ void diagnostics_install(unsigned watchdog_seconds) {
     s_host_hi = s_host_lo + nt->OptionalHeader.SizeOfImage;
     s_guest_lo = JPT_GUEST_IMAGE_BASE;
     s_guest_hi = lift_selfmod_end;
+    if (s_handler_installed) {
+        s_startup_only = 0;
+        s_foreign_faults = 0;
+    } else {
+        jpt_crash_dump_install();
+        AddVectoredExceptionHandler(0, on_exception);
+        SetUnhandledExceptionFilter(on_unhandled);
+        s_handler_installed = 1;
+    }
+    s_watchdog_seconds = watchdog_seconds;
+    if (watchdog_seconds) CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
+}
+
+/* Before the launcher: a crash in the launcher, its renderer or the handoff is then reported in the run's log and
+ * leaves a dump next to it, like one in the game. Only host faults are handled until the game's ranges are known. */
+void diagnostics_install_startup(void) {
+    HMODULE self = GetModuleHandleA(NULL);
+    IMAGE_NT_HEADERS32* nt = (IMAGE_NT_HEADERS32*)((char*)self + ((IMAGE_DOS_HEADER*)self)->e_lfanew);
+    s_host_lo = (uint32_t)(uintptr_t)self;
+    s_host_hi = s_host_lo + nt->OptionalHeader.SizeOfImage;
+    s_guest_lo = JPT_GUEST_IMAGE_BASE;
+    s_guest_hi = JPT_GUEST_IMAGE_BASE + jpt_guest_reservation_size();
+    s_startup_only = 1;
+    if (s_handler_installed) return;
     jpt_crash_dump_install();
     AddVectoredExceptionHandler(0, on_exception);
     SetUnhandledExceptionFilter(on_unhandled);
-    s_watchdog_seconds = watchdog_seconds;
-    if (watchdog_seconds) CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
+    s_handler_installed = 1;
 }
