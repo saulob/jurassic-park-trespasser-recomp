@@ -9,7 +9,7 @@ Statuses: **PASS** is proved by suites that exist and passed in the run. **WINDO
 (justified)** name a platform-specific implementation and say why. **MISSING (blocked)** is a gap with a reason; no global
 feature may have one.
 
-204 features. 152 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
+203 features. 151 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
 
 | Feature | Scope | Windows | Linux | Windows evidence | Linux evidence | Justification |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -87,7 +87,6 @@ feature may have one.
 | `water-refraction` | global | PASS | PASS | `ce_gpu_tests`, `water_tests` | `linux_d3d_tests` | - |
 | `enhanced-sky` | global | PASS | PASS | `ce_gpu_tests`, `ce_tests` | `linux_d3d_tests` | - |
 | `ambient-occlusion` | global | PASS | PASS | `ao_tests`, `ao_fog_tests` | `linux_d3d_tests` | - |
-| `lighting` | global | PASS | PASS | `lighting_tests`, `ce_gpu_tests`, `hotkey_tests` | `linux_d3d_tests` | - |
 | `texture-filtering` | windows | PASS | WINDOWS ONLY (justified) | `launcher_tests`, `host_tests` | - | a Direct3D 11 / DXGI effect: Windows only |
 | `anti-aliasing` | windows | PASS | WINDOWS ONLY (justified) | `launcher_tests`, `test_setting_parity.py` | - | a Direct3D 11 / DXGI effect: Windows only |
 | `gpu-selection` | windows | PASS | WINDOWS ONLY (justified) | `launcher_tests` | - | a Direct3D 11 / DXGI effect: Windows only |

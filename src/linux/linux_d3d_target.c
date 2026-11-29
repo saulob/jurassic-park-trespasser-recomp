@@ -943,14 +943,6 @@ uint32_t lx_target_draw(lx_device_t* dev, uint32_t type, uint32_t fvf, uint32_t 
     } else if (s_water_on && dev->texture[0] >= 0 && st.alpha_blend && st.src_blend == BLEND_SRCALPHA && st.dst_blend == BLEND_INVSRCALPHA) {
         st.water_mode = (uint32_t)water_draw(gpu, dev->texture[0], vp, rt_w, rt_h);
     }
-    /* Alpha-tested vegetation keeps its silhouette through the multisample resolve. Water, particles and the sky are
-     * excluded by the effect flags; a colour-keyed texture keeps its hard cutout. Multisampling is applied only when the
-     * target is multisampled. */
-    if (!st.lit && !st.sky_mode && !st.water_mode && st.has_texture && st.alpha_test && !st.alpha_blend &&
-        (st.alpha_func == 5 || st.alpha_func == 7) && st.alpha_ref > 0 && (!gpu->multisampled || gpu->multisampled())) {
-        const texture_t* tex = &s_textures[dev->texture[0]];
-        if (d3dt_format_has_alpha(tex->format) && !(st.colorkey_enable && tex->keyed)) st.alpha_to_coverage = 1;
-    }
     out = (jpt_render_vertex_t*)grow(&s_vertex_buf, (size_t)count * sizeof *out);
     if (!out) return skipped(LX_DDERR_OUTOFMEMORY);
     for (uint32_t i = 0; i < count; i++, in += stride) {

@@ -89,7 +89,8 @@ jpt_level_reason_t jpt_session_reason(int save_file, int from_main_menu) {
 }
 
 void jpt_session_level_begin(jpt_level_reason_t reason, const char* scene, jpt_level_source_t source) {
-    if (!S.levels) S.generation++;
+    /* Every load but a scene-only Restart builds a new world; a full Restart purged it already. */
+    if (reason != JPT_REASON_RESTART) S.generation++;
     S.levels++;
     S.loading = 1;
     S.source = source;

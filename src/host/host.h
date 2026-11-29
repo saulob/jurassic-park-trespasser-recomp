@@ -234,6 +234,8 @@ int d3dr_texture_polygon(void* surface_iface, const gpu_texture_polygon_t* p);
 void d3dr_texture_polygon_reset(void);
 /* After a level load: creates the GPU polygon buffers on the current device. */
 void d3dr_texture_polygon_warm(void);
+/* The world a level load built replaced the previous one: its generation differs. */
+void d3dr_level_loaded(unsigned generation);
 /* The guest function behind the current raster Lock. */
 uint32_t d3dr_lock_caller(void);
 /* cpu_polygons.c: the software polygons drawn into the Direct3D frame (meshes Direct3D cannot take). */
@@ -278,6 +280,8 @@ void ui_canvas_install(void);
 void menu_audio_install(void);
 /* engine_limits.c */
 void engine_limits_install(int hardware);
+/* A new world: every partition address may now name another object. */
+void engine_limits_level_loaded(void);
 void engine_limits_log(int hardware, const char* filter, unsigned msaa, int vsync);
 void engine_limits_summary(unsigned long long hardware_draw_calls);
 /* texture_streaming.c: the game's per-frame Direct3D texture upload window. */

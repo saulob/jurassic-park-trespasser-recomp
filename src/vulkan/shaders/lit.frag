@@ -30,7 +30,6 @@ layout(location = 0) out vec4 out_color;
 const uint F_TEX_ALPHA = 2u;
 const uint F_KEY_TEST = 4u;
 const uint F_ALPHA_TEST = 8u;
-const uint F_ALPHA_TO_COVERAGE_FLAG = 2048u;
 const uint F_FOG = 16u;
 
 #ifdef JPT_BINDLESS
@@ -443,10 +442,6 @@ vec4 sample_world(uint layer, vec2 uv, vec2 gx, vec2 gy) {
 }
 #endif
 
-float alpha_coverage(float a) {
-    return clamp((a - pc.fog_color.a) / max(1.0 - pc.fog_color.a, 1.0 / 255.0), 0.0, 1.0);
-}
-
 bool alpha_pass(float a) {
     float r = pc.fog_color.a;
     uint fn = pc.draw_u.z;
@@ -481,8 +476,7 @@ vec4 lit_color() {
     if (in_material.y > 0.0 && value >= 1.0) over = (value - 1.0) * in_full.rgb;
     c.rgb = mix(over, mix(in_dark.rgb, in_full.rgb, shown), t.rgb);
     c.a = ((tf & F_TEX_ALPHA) != 0u) ? t.a : in_dark.a;
-    if (((flags & F_ALPHA_TEST) != 0u) && ((flags & F_ALPHA_TO_COVERAGE_FLAG) == 0u) && !alpha_pass(c.a)) discard;
-    if ((flags & F_ALPHA_TO_COVERAGE_FLAG) != 0u) c.a = alpha_coverage(c.a);
+    if (((flags & F_ALPHA_TEST) != 0u) && !alpha_pass(c.a)) discard;
     if ((flags & F_FOG) != 0u) c.rgb = mix(pc.fog_color.rgb, c.rgb, clamp(in_full.a, 0.0, 1.0));
     return clamp(c, 0.0, 1.0);
 }

@@ -41,7 +41,6 @@
 #include "jpt_config.h"
 #include "jpt_display.h"
 #include "jpt_monitors.h"
-#include "jpt_post.h"
 #include "jpt_tr.h"
 #include "recomp_trace.h"
 
@@ -1139,7 +1138,7 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
     if (action != KEY_HOST_MINIMAP && action != KEY_HOST_CHEATS && action != KEY_HOST_OBJECTIVES &&
         action != KEY_HOST_CONTROLS && action != KEY_HOST_FULLSCREEN &&
         action != KEY_HOST_CLOSE && action != KEY_HOST_SHOW_OBJECTIVE && action != KEY_HOST_FRAME_COUNTER &&
-        action != KEY_HOST_LIGHTING && debug_menu_key(msg, wparam, lparam)) {
+        debug_menu_key(msg, wparam, lparam)) {
         if (msg == WM_KEYDOWN && !repeat) log_key(msg, wparam, lparam, "host menu");
         return 0;
     }
@@ -1168,20 +1167,6 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
         return 0;
     case KEY_HOST_FRAME_COUNTER:
         window_host_toggle_frame_counter();
-        return 0;
-    case KEY_HOST_LIGHTING:
-        if (!host_perf_logging() || g.ui != GUEST_UI_GAMEPLAY) {
-            log_key(msg, wparam, lparam, "lighting comparison outside gameplay: consumed");
-            return 0;
-        }
-        if (GetKeyState(VK_SHIFT) < 0) {
-            const int mode = jpt_post_cycle();
-            debug_menu_notice(jpt_tr(jpt_post_mode_name(mode)));
-            host_log("post", "Shift+F12: %s for this session", jpt_post_mode_name(mode));
-        } else {
-            debug_menu_notice(jpt_tr(jpt_lighting_toggle() ? "Lighting: Enhanced" : "Lighting: Original"));
-            host_log("lighting", "F12: %s for this session", jpt_lighting_enhanced() ? "Enhanced" : "Original");
-        }
         return 0;
     case KEY_HOST_CHEATS:
         overlay_request(OV_CHEATS, "F10");

@@ -1,0 +1,54 @@
+runtime: fix Windows clang-cl warnings in image_loader.c and native32.c
+
+- Use fopen_s under _MSC_VER in image_loader.c while preserving fopen("rb") on other toolchains.
+- Remove apostrophes from MSVC inline assembly comments in native32.c to avoid -Winvalid-pp-token.
+
+Applied by tools/fetch_pcrecomp.py on top of the commit in config/target.json (series order).
+
+diff --git a/runtime/recomp32/image_loader.c b/runtime/recomp32/image_loader.c
+--- a/runtime/recomp32/image_loader.c
++++ b/runtime/recomp32/image_loader.c
+@@ -23,7 +23,12 @@ typedef struct {
+ #pragma pack(pop)
+ 
+ uint32_t recomp_load_image(const char* path, uint32_t image_base) {
+-    FILE* f = fopen(path, "rb");
++    FILE* f = NULL;
++#ifdef _MSC_VER
++    if (fopen_s(&f, path, "rb") != 0) f = NULL;
++#else
++    f = fopen(path, "rb");
++#endif
+     if (!f) { fprintf(stderr, "[loader] cannot open %s\n", path); return 0; }
+     fseek(f, 0, SEEK_END);
+     long sz = ftell(f);
+diff --git a/runtime/native32/native32.c b/runtime/native32/native32.c
+--- a/runtime/native32/native32.c
++++ b/runtime/native32/native32.c
+@@ -705,7 +705,7 @@ void native32_call_va(uint32_t va) {
+         movq mm5, qword ptr [eax + 40]
+         movq mm6, qword ptr [eax + 48]
+         movq mm7, qword ptr [eax + 56]
+-        mov  esp, [edi + 20]         ; the guest's stack
++        mov  esp, [edi + 20]         ; the guest stack
+         call gen_enter
+         push eax
+         mov  eax, fs:[0x14]
+@@ -728,7 +728,7 @@ void native32_call_va(uint32_t va) {
+         movq qword ptr [ecx + 40], mm5
+         movq qword ptr [ecx + 48], mm6
+         movq qword ptr [ecx + 56], mm7
+-        emms                         ; the host's x87 is usable again
++        emms                         ; host x87 is usable again
+         mov  esp, fs:[0x14]
+         pop  dword ptr fs:[0x14]
+         add  esp, 4
+@@ -1080,7 +1080,7 @@ static __declspec(naked) void lin_tramp(void) {
+         call lin_run             ; -> bytes the callee popped
+         add  esp, 4
+         add  esp, eax            ; the block moved up by that much
+-        popad                    ; the lifted body's registers
++        popad                    ; lifted body registers
+         popfd                    ; and flags
+         ret
+     }

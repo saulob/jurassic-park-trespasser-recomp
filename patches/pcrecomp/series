@@ -2,3 +2,4 @@
 0001-native32-x87-ring-names-site-cache.patch
 0002-native32-runtime-dispatch-table.patch
 0003-native32-hold-range.patch
+0004-clang-cl-warnings.patch

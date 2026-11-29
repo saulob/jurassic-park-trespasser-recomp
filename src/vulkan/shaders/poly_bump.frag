@@ -48,11 +48,6 @@ vec4 poly_color(uint pixel) {
 void main() {
     uint at = p.tex.x + poly_index() * 2u;
     uint texel = texel_byte(at) | (texel_byte(at + 1u) << 8);
-    uint angle = (texel - p.bump.y) & 0x3FFu;
-    uint intensity = table_byte(p.bump.x + angle);
-    vec4 c = poly_color(bump_clut_entry(p.bump.z + intensity * 64u + (texel >> 10)));
-    float sheen = 0.0;
-    if (p.bump.w != 0u)
-        sheen = pow(max(cos(float(angle) * 0.0061359232), 0.0), 12.0) * (clamp(float(intensity) / 63.0, 0.0, 1.0)) * 0.06;
-    out_color = vec4(clamp(c.rgb + sheen, 0.0, 1.0), c.a);
+    uint intensity = table_byte(p.bump.x + ((texel - p.bump.y) & 0x3FFu));
+    out_color = poly_color(bump_clut_entry(p.bump.z + intensity * 64u + (texel >> 10)));
 }

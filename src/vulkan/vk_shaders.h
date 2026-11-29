@@ -51,13 +51,7 @@ typedef enum {
     JPT_VK_SH_WATER_BL_FRAG = 32,
     JPT_VK_SH_SKY_BL_FRAG = 33,
     JPT_VK_SH_LIT_BL_FRAG = 34,
-    JPT_VK_SH_PRESENT_LIGHT_FRAG = 35,
-    JPT_VK_SH_PRESENT_LIGHT_MSAA_FRAG = 36,
-    JPT_VK_SH_SMAA_EDGE_FRAG = 37,
-    JPT_VK_SH_SMAA_WEIGHTS_FRAG = 38,
-    JPT_VK_SH_SMAA_BLEND_FRAG = 39,
-    JPT_VK_SH_CAS_FRAG = 40,
-    JPT_VK_SH_COUNT = 41
+    JPT_VK_SH_COUNT = 35
 } jpt_vk_shader_id_t;
 
 const char* jpt_vk_shader_bundle_sha256(void);

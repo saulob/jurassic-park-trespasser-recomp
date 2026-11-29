@@ -15,7 +15,6 @@
 #include "jpt_renderer.h"
 #include "jpt_texhw.h"
 #include "renderer_backend.h"
-#include "scene_light.h"
 #include "target_sync.h"
 #include "texture_gpu_policy.h"
 #include "resource_workers.h"
@@ -2955,15 +2954,9 @@ static HRESULT vk_win_draw_untimed(d3d_device_t* dev, int type, DWORD fvf, const
         }
     }
 
-    st.alpha_to_coverage = jpt_vk_renderer_active_msaa(V.vk) > 1 && st.alpha_test && !st.alpha_blend && !st.sky_mode &&
-                           !st.water_mode && st.has_texture && dev->texture &&
-                           d3dt_format_has_alpha(pixelformat_to_d3dt(&dev->texture->format)) &&
-                           !(st.colorkey_enable && dev->texture->has_src_key) &&
-                           (st.alpha_func == 5 || st.alpha_func == 7) && d3dt_alpha_ref(st.alpha_ref) > 0;
     if (!indices && st.has_texture && dev->texture->override_id && st.texture_id == override_for(dev->texture) && (st.lit = jpt_lit_draw(count)) != NULL &&
         (st.normal_id = override_picture(st.lit->normal, JPT_TEXHW_NORMAL, 1)) == 0)
         st.lit = NULL;
-    if (st.lit) st.alpha_to_coverage = 0;
 
     if ((size_t)count > V.vtx_cap) {
         jpt_render_vertex_t* grown = (jpt_render_vertex_t*)realloc(V.vtx_buf, (size_t)count * sizeof *grown);
@@ -3424,17 +3417,6 @@ static int vk_win_flip_untimed(dd_surface_t* front, int vsync) {
 
     jpt_vk_renderer_set_ao_params(V.vk, plan.draw_ao ? V.ao_level : JPT_AO_OFF, vkp_view_tan_half_height(),
                                   plan.draw_ao);
-    {
-        const scene_light_t* sun = scene_light_current();
-        jpt_lighting_params_t lp;
-        jpt_lighting_params_init(&lp, 1.0f, 1.0f);
-        if (sun->valid) {
-            memcpy(lp.light, sun->view, sizeof lp.light);
-            lp.strength = sun->intensity;
-            lp.ambient = sun->ambient;
-        }
-        jpt_vk_renderer_set_lighting(V.vk, jpt_lighting_enhanced() && sun->valid, &lp);
-    }
 
     jpt_vk_renderer_clear_layer(V.vk, JPT_LAYER_VIDEO_SUBTITLES);
     submit_frontend_and_ui_layers(&plan);
@@ -3884,7 +3866,6 @@ static int vk_win_texture_polygon(void* surface_iface, const gpu_texture_polygon
     c.bump[0] = V.poly.bump_table_offset;
     c.bump[1] = p->light_theta;
     c.bump[2] = V.poly.bump_clut_offset;
-    c.bump[3] = jpt_lighting_enhanced() ? 1u : 0u;
     if (!jpt_vk_renderer_poly_draw(V.vk, p->kind == GPU_POLYGON_BUMP, &c, p->count)) {
         V.poly.failed_draws++;
         return 0;

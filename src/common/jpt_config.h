@@ -10,7 +10,6 @@
 #include "jpt_gamepad.h"
 #include "jpt_gpu.h"
 #include "jpt_l10n.h"
-#include "jpt_lighting.h"
 #include "jpt_renderer.h"
 
 #ifdef __cplusplus
@@ -36,9 +35,7 @@ extern "C" {
 #define JPT_KEY_RENDER_RESOLUTION "render_resolution"
 #define JPT_KEY_ASPECT_RATIO "aspect_ratio"
 #define JPT_KEY_TEXTURE_FILTER "texture_filter"
-/* Off, SMAA, or a multisample level: 1/0, "smaa", 2, 4, 8. */
 #define JPT_KEY_MSAA "msaa"
-#define JPT_KEY_SHARPENING "sharpening"
 #define JPT_KEY_VSYNC "vsync"
 /* jpt_perf_policy.h: what the renderer turns on for performance. */
 #define JPT_KEY_PERFORMANCE_OPTIMIZATIONS "performance_optimizations"
@@ -77,8 +74,6 @@ extern "C" {
 /* The original game's distance fog and terrain shadows, in every renderer. */
 #define JPT_KEY_FOG_ENABLED "fog_enabled"
 #define JPT_KEY_SHADOWS_ENABLED "shadows_enabled"
-/* jpt_lighting.h: the original lighting or the enhanced directional lighting and contact shadows. */
-#define JPT_KEY_LIGHTING "lighting"
 #define JPT_KEY_MINIMAP "minimap"
 #define JPT_KEY_COMPASS "compass"
 #define JPT_KEY_WAYPOINTS "waypoints"
@@ -170,8 +165,6 @@ typedef struct {
     int aspect;               /* jpt_aspects index */
     int texture_filter;
     unsigned msaa;            /* 1, 2, 4 or 8 */
-    int smaa;                 /* the antialiasing choice is SMAA instead of MSAA */
-    int sharpening;           /* FidelityFX CAS after antialiasing */
     int vsync;
     int performance_optimizations;
     /* command-line overrides of the performance policy; -1 when not given */
@@ -190,7 +183,6 @@ typedef struct {
     int enhanced_sky;
     int fog_enabled;
     int shadows_enabled;
-    int lighting;             /* JPT_LIGHTING_* */
     int minimap;
     int compass;
     int waypoints;
@@ -216,7 +208,7 @@ typedef struct {
 enum { JPT_WORLD_DETAIL_STANDARD, JPT_WORLD_DETAIL_HIGH, JPT_WORLD_DETAIL_MAXIMUM, JPT_WORLD_DETAIL_COUNT };
 extern const char* const jpt_world_detail_keys[JPT_WORLD_DETAIL_COUNT];
 
-#define JPT_SETTING_COUNT (39 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
+#define JPT_SETTING_COUNT (37 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
 extern const jpt_setting_t jpt_settings[JPT_SETTING_COUNT];
 
 void jpt_config_defaults(jpt_config_t* c);

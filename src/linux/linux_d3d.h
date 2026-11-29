@@ -42,8 +42,6 @@ typedef struct {
                    int opaque);
     /* Changes when the renderer, its textures and its target were lost. */
     unsigned (*generation)(void);
-    /* Whether the scene target is multisampled (alpha to coverage has no effect without it). */
-    int (*multisampled)(void);
 } lx_gpu_ops_t;
 
 void lx_d3d_set_gpu(const lx_gpu_ops_t* ops);

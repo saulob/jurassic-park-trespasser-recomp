@@ -7,7 +7,6 @@
 #include "guest_abi.h"
 #include "jpt_lit.h"
 #include "jpt_texhw.h"
-#include "scene_light.h"
 
 #define POLYGON_COUNT 0x00u
 #define POLYGON_VERTICES 0x04u
@@ -45,10 +44,23 @@
 #define MATERIAL_FLAGS 0x0Cu
 #define MATERIAL_EMISSIVE 0x14u
 #define MATERIAL_REFRACTS 0xFFFF0000u
+#define VIEW_CORNERS GVA(0x007328E0) /* directions: top left, top right, bottom left, bottom right */
+#define CORNER_BYTES 12u
 #define GAMMA GVA(0x006D1680)
 #define GAMMA_EXPONENT 0x808u
 #define GAMMA_SCALE 0x80Cu
 #define GAMMA_HALF (0.999f * 0.5f)
+#define ACTIVE_LIGHTS GVA(0x00740718)
+#define NODE_VALUE 0x08u
+#define LIGHTS_WALKED_MAX 256u
+#define INSTANCE_RENDER 0x28u
+#define RENDER_LIGHT 0x08u
+#define LIGHT_PRESENCE 0x08u
+#define LIGHT_INTENSITY 0x10u
+#define PRESENCE_TURN 0x0Cu
+#define VT_DIRECTIONAL GVA(0x0064EBA8)
+#define VT_AMBIENT GVA(0x0064EB60)
+#define LIGHT_LENGTH 0.999f
 #define CORNERS_MAX 64u
 #define LIT_POLYGONS 8192u /* a power of two, and the next too */
 #define LIT_POINTS 32768u
@@ -114,8 +126,42 @@ static int lit_memory(void) {
     return L.polygons && L.points && L.vertices;
 }
 
+static int read_lights(jpt_lit_lights_t* out) {
+    const uint32_t head = MEM32(ACTIVE_LIGHTS);
+    uint32_t node, instance, render, light, presence, vtable;
+    memset(out, 0, sizeof *out);
+    if (!head || !guest_read32(head, &node)) return 0;
+    for (unsigned n = 0; node != head && n < LIGHTS_WALKED_MAX; n++) {
+        if (!node || !guest_readable(node, NODE_VALUE + WORD) || !(instance = MEM32(node + NODE_VALUE)) || !guest_read32(instance + INSTANCE_RENDER, &render) || !render) return 0;
+        if (!guest_read32(render + RENDER_LIGHT, &light) || !light || !guest_readable(light, LIGHT_INTENSITY + WORD)) return 0;
+        vtable = MEM32(light);
+        if (vtable == VT_AMBIENT) out->ambient += rdf(light + LIGHT_INTENSITY) * (1.0f - out->ambient);
+        presence = MEM32(light + LIGHT_PRESENCE);
+        if (vtable == VT_DIRECTIONAL && out->count < JPT_LIT_LIGHTS_MAX && presence && guest_readable(presence, PRESENCE_TURN + (uint32_t)sizeof(float[4]))) {
+            const float* turn = (const float*)ADDR(presence + PRESENCE_TURN);
+            const float c = turn[0], x = turn[1], y = turn[2], z = turn[3];
+            float* towards = out->light[out->count].towards;
+            towards[0] = -2.0f * (x * z + c * y) * LIGHT_LENGTH;
+            towards[1] = -2.0f * (y * z - c * x) * LIGHT_LENGTH;
+            towards[2] = -2.0f * (c * c - 0.5f + z * z) * LIGHT_LENGTH;
+            out->light[out->count++].strength = rdf(light + LIGHT_INTENSITY);
+        }
+        node = MEM32(node);
+    }
+    return node == head;
+}
+
 static int read_view(void) {
-    return scene_light_engine_view(L.right, L.up, L.forward);
+    float corner[4][3], length[3] = { 0 };
+    for (uint32_t c = 0; c < 4; c++)
+        for (uint32_t i = 0; i < 3; i++) corner[c][i] = rdf(VIEW_CORNERS + CORNER_BYTES * c + 4u * i);
+    for (int i = 0; i < 3; i++) {
+        L.forward[i] = (corner[0][i] + corner[3][i]) * 0.5f;
+        L.right[i] = (corner[1][i] - corner[0][i]) * 0.5f;
+        L.up[i] = (corner[0][i] - corner[2][i]) * 0.5f;
+        length[0] += L.forward[i] * L.forward[i], length[1] += L.right[i] * L.right[i], length[2] += L.up[i] * L.up[i];
+    }
+    return length[0] > 0.0f && length[1] > 0.0f && length[2] > 0.0f;
 }
 
 static void lit_frame(void) {
@@ -123,8 +169,7 @@ static void lit_frame(void) {
     if (L.count) memset(L.polygons, 0, LIT_POLYGONS * sizeof *L.polygons);
     if (L.point_count) memset(L.points, 0, LIT_POINTS * sizeof *L.points);
     L.count = L.vertex_count = L.point_count = 0;
-    L.usable = jpt_texhw_normals() && lit_memory() && read_view() && scene_light_engine_lights(&lights) &&
-               jpt_lit_combine(&lights, &L.bump);
+    L.usable = jpt_texhw_normals() && lit_memory() && read_view() && read_lights(&lights) && jpt_lit_combine(&lights, &L.bump);
     if (L.usable && !L.logged++)
         host_log("custom-level", "texhw: normal maps in use; light of strength %.2f towards %.2f, %.2f, %.2f, ambient %.2f, of %d light(s)", L.bump.strength, L.bump.towards[0], L.bump.towards[1],
                  L.bump.towards[2], L.bump.ambient, lights.count);

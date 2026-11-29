@@ -9,7 +9,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "jpt_lighting.h"
 #include "jpt_render_queue.h"
 #include "jpt_render_seam.h"
 #include "jpt_video_pass.h"
@@ -230,7 +229,6 @@ void jpt_vk_renderer_set_water_params(jpt_vk_renderer_t* r, float strength, floa
 void jpt_vk_renderer_set_sky_params(jpt_vk_renderer_t* r, float cam_u, float cam_v, float plane_h, float fog_lo,
                                     float fog_hi);
 void jpt_vk_renderer_set_ao_params(jpt_vk_renderer_t* r, int level, float tan_half_h, int gameplay);
-void jpt_vk_renderer_set_lighting(jpt_vk_renderer_t* r, int enabled, const jpt_lighting_params_t* params);
 
 jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render_state_t* state, jpt_render_prim_t prim,
                                           const jpt_render_vertex_t* verts, uint32_t vert_count,

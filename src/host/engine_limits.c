@@ -94,6 +94,16 @@ int engine_limits_original(void) { return s_keep_original; }
 
 int engine_limits_modern(void) { return s_modern; }
 
+/* The next world may reuse every partition and CLUT address: no cache or impostor answer survives it. */
+void engine_limits_level_loaded(void) {
+    memset(s_kept_3d, 0, sizeof s_kept_3d);
+    memset(s_impostors, 0, sizeof s_impostors);
+    memset(s_hidden, 0, sizeof s_hidden);
+    memset(s_software, 0, sizeof s_software);
+    s_software_count = 0;
+    memset(&s_cache_stats, 0, sizeof s_cache_stats);
+}
+
 static float read_float(uint32_t va) { return *(volatile float*)ADDR(va); }
 
 static int write_float(uint32_t va, float value) {

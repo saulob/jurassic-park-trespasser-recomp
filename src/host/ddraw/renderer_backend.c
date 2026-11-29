@@ -5,8 +5,6 @@
 #include <string.h>
 
 #include "frame_metrics.h"
-#include "jpt_lighting.h"
-#include "scene_light.h"
 #include "vk_context.h"
 
 static jpt_win_renderer_state_t g_be;
@@ -317,7 +315,6 @@ int d3dr_surface_fill(dd_surface_t* s, const RECT* r, DWORD color) {
     return current_ops()->surface_fill ? current_ops()->surface_fill(s, r, color) : 0;
 }
 int d3dr_flip(dd_surface_t* front, int vsync) {
-    if (jpt_lighting_enhanced()) scene_light_refresh();
     return current_ops()->flip ? current_ops()->flip(front, vsync) : 0;
 }
 void d3dr_frame_presented(double present_ms) {
@@ -377,6 +374,9 @@ void d3dr_texture_polygon_reset(void) {
 }
 void d3dr_texture_polygon_warm(void) {
     if (current_ops()->texture_polygon_warm) current_ops()->texture_polygon_warm();
+}
+void d3dr_level_loaded(unsigned generation) {
+    if (current_ops()->level_loaded) current_ops()->level_loaded(generation);
 }
 uint32_t d3dr_lock_caller(void) {
     return current_ops()->lock_caller ? current_ops()->lock_caller() : 0;

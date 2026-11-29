@@ -432,7 +432,6 @@ void jpt_vk_pipeline_key_from_state(const jpt_render_state_t* st, jpt_render_pri
     out->stencil_mode = (uint8_t)(st->stencil_mark & 0x3u);
     out->sample_count = (uint8_t)(sample_count ? sample_count : 1u);
     out->renderpass_kind = (uint8_t)rp_kind;
-    out->reserved[1] = (uint8_t)(st->alpha_to_coverage ? 1u : 0u);
 }
 
 int jpt_vk_pipeline_key_equal(const jpt_vk_pipeline_key_t* a, const jpt_vk_pipeline_key_t* b) {

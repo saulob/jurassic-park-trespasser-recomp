@@ -1605,8 +1605,7 @@
     "LIGHT_INTENSITY"
    ],
    "files": [
-    "texhw_guest.c",
-    "scene_light.c"
+    "texhw_guest.c"
    ],
    "set": "LightList"
   },
@@ -1616,8 +1615,7 @@
     "PRESENCE_TURN"
    ],
    "files": [
-    "texhw_guest.c",
-    "scene_light.c"
+    "texhw_guest.c"
    ],
    "set": "LightDirection"
   },

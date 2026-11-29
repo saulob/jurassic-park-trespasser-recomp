@@ -22,9 +22,9 @@
 #include "guest_ui_model.h"
 #include "jpt_blob_cache.h"
 #include "jpt_config.h"
-#include "jpt_post.h"
 #include "jpt_fs.h"
 #include "jpt_lit.h"
+#include "jpt_level_session.h"
 #include "jpt_texhw.h"
 #include "resource_workers.h"
 #include "texhw_fixture.h"
@@ -350,21 +350,6 @@ static void scene_room_no_fog(unsigned visible) {
 }
 
 /* The room half near and clear, half behind the fog. */
-static void scene_diagonal(unsigned unused) {
-    vertex_t v[3] = { { 0, 0, 0.5f, 1.0f, 0xFF0000FFu, 0xFF000000u, 0, 0 },
-                     { W, 0, 0.5f, 1.0f, 0xFF0000FFu, 0xFF000000u, 0, 0 },
-                     { 0, H, 0.5f, 1.0f, 0xFF0000FFu, 0xFF000000u, 0, 0 } };
-    (void)unused;
-    ops->draw(&G.dev, D3DT_PT_TRIANGLELIST, FVF, v, 3, NULL, 0);
-}
-
-static void scene_post(unsigned unused) {
-    scene_diagonal(unused);
-    set(D3DRENDERSTATE_ALPHATESTENABLE, 1);
-    G.dev.texture = &G.leaf;
-    quad(60, 40, 260, 200, 3.0f, 3.0f, 0xFFFFFFFFu, 255, 255);
-}
-
 static void scene_halves(unsigned unused) {
     (void)unused;
     quad(0, 0, W / 2, WALL_BOTTOM, WALL_Z, WALL_Z, DARK, 255, 255);
@@ -908,7 +893,7 @@ static const struct {
     unsigned parameter;
     int level;
 } k_thread_scenes[THREAD_SCENES] = {
-    { scene_room, 255, JPT_AO_OFF },          { scene_diagonal, 0, JPT_AO_MEDIUM },
+    { scene_room, 255, JPT_AO_OFF },          { scene_halves, 0, JPT_AO_MEDIUM },
     { scene_leaves, 255 | LEAVES_BLEND | LEAVES_OVER_ROOM, JPT_AO_HIGH },
     { scene_pane, 180, JPT_AO_OFF },          { scene_repainted, 0, JPT_AO_OFF },
     { scene_read_midway, 200, JPT_AO_OFF },
@@ -1059,6 +1044,163 @@ static void test_textures_beside_workers(void) {
     use_filter(D3DR_FILTER_POINT);
 }
 
+/* ---- level transitions: world ownership of the texture cache ---- */
+
+static dd_surface_t s_world;
+static uint16_t s_world_texels[16 * 16];
+
+static uint32_t texel_bgra(uint16_t c) {
+    const unsigned r = (((c >> 11) & 31) << 3) | ((c >> 11) & 3);
+    const unsigned g = (((c >> 5) & 63) << 2) | (((c >> 5) & 63) >> 4);
+    const unsigned b = ((c & 31) << 3) | ((c & 31) >> 2);
+    return r << 16 | g << 8 | b;
+}
+
+static void world_make(uint16_t colour) {
+    memset(&s_world, 0, sizeof s_world);
+    for (int i = 0; i < 16 * 16; i++) s_world_texels[i] = colour;
+    s_world.width = s_world.height = 16;
+    s_world.caps = DDSCAPS_TEXTURE;
+    s_world.format.dwFlags = DDPF_RGB;
+    s_world.format.dwRGBBitCount = 16;
+    s_world.format.dwRBitMask = 0xF800;
+    s_world.format.dwGBitMask = 0x07E0;
+    s_world.format.dwBBitMask = 0x001F;
+    s_world.pitch = 16 * 2;
+    s_world.bits = (BYTE*)s_world_texels;
+    s_world.device = &G.dd;
+}
+
+static void scene_world(unsigned unused) {
+    (void)unused;
+    set(D3DRENDERSTATE_FOGENABLE, 0);
+    set(D3DRENDERSTATE_ALPHATESTENABLE, 0);
+    set(D3DRENDERSTATE_ALPHABLENDENABLE, 0);
+    G.dev.texture = &s_world;
+    quad(0, 0, W, H, 4.0f, 4.0f, 0xFFFFFFFFu, 0, 0);
+    G.dev.texture = NULL;
+}
+
+static int world_draw(uint16_t colour) {
+    if (!render(0, JPT_AO_OFF, scene_world, 0)) return 0;
+    return near_colour(texel_bgra(colour));
+}
+
+static void world_session_start(void) {
+    jpt_session_info_t info;
+    memset(&info, 0, sizeof info);
+    info.kind = JPT_SESSION_CAMPAIGN;
+    info.build = "en-116";
+    info.renderer = "d3d11";
+    jpt_session_begin(&info);
+}
+
+static unsigned world_level(const char* scene) {
+    jpt_session_level_begin(jpt_session_reason(0, 0), scene, JPT_SOURCE_RETAIL);
+    jpt_session_level_end(1, 0);
+    if (ops->level_loaded) ops->level_loaded(jpt_session_world_generation());
+    return jpt_session_world_generation();
+}
+
+static unsigned world_saved_level(const char* scene) {
+    jpt_session_level_begin(JPT_REASON_LOAD_SAVE, scene, JPT_SOURCE_RETAIL);
+    jpt_session_level_end(1, 0);
+    if (ops->level_loaded) ops->level_loaded(jpt_session_world_generation());
+    return jpt_session_world_generation();
+}
+
+static void test_level_transitions(void) {
+    unsigned parked, reused, rejected_world, rejected_device;
+    unsigned world, reused_before, rejected_before;
+    static const uint16_t be = 0x7C00u, it = 0x03E0u, third = 0x001Fu;
+
+    world_session_start();
+    world = world_level("be.scn");
+    CHECK(world == 1, "the first level opens world 1");
+    world_make(be);
+    CHECK(world_draw(be), "BE's texture draws (%06X)", texel_bgra(be));
+
+    /* BE -> IT: the texture parked by the old world must not be adopted by the new one. */
+    ops->surface_freed(&s_world);
+    d3d11_be_test_texture_cache(&parked, &reused, &rejected_world, &rejected_device);
+    CHECK(parked >= 1, "BE's texture was parked (%u)", parked);
+    CHECK(world_saved_level("it.scn") == world + 1, "Quick Load opens a new world");
+    d3d11_be_test_texture_cache(&parked, &reused, &rejected_world, &rejected_device);
+    world = jpt_session_world_generation();
+    CHECK(rejected_world >= 1, "BE's cached texture was rejected for IT (%u)", rejected_world);
+    world_make(it);
+    CHECK(world_draw(it), "IT's texture draws (%06X)", texel_bgra(it));
+
+    /* IT -> BE through Level Select. */
+    ops->surface_freed(&s_world);
+    CHECK(world_level("be.scn") == world + 1, "Level Select opens another world");
+    world = jpt_session_world_generation();
+    world_make(be);
+    CHECK(world_draw(be), "BE's texture draws again (%06X)", texel_bgra(be));
+
+    /* Reloading the same level keeps the world: the cached texture is still valid and reused. */
+    ops->surface_freed(&s_world);
+    d3d11_be_test_texture_cache(&parked, &reused_before, NULL, NULL);
+    CHECK(jpt_session_restart_begin("be.scn", JPT_SOURCE_RETAIL) == JPT_RESTART_SCENE_RELOAD,
+          "the campaign's restart reloads the scene");
+    jpt_session_level_begin(JPT_REASON_RESTART, "be.scn", JPT_SOURCE_RETAIL);
+    jpt_session_level_end(1, 0);
+    jpt_session_restart_end(1);
+    if (ops->level_loaded) ops->level_loaded(jpt_session_world_generation());
+    CHECK(jpt_session_world_generation() == world, "a scene reload keeps the world");
+    CHECK(world_draw(be), "the reloaded level draws its texture (%06X)", texel_bgra(be));
+    d3d11_be_test_texture_cache(&parked, &reused, NULL, NULL);
+    CHECK(reused > reused_before, "a cached texture is reused inside one world (%u -> %u)", reused_before, reused);
+
+    /* Device recreation: the cached texture belongs to the old device and must be rejected. */
+    ops->surface_freed(&s_world);
+    d3d11_be_test_texture_cache(&parked, NULL, NULL, &rejected_before);
+    ops->device_lost();
+    release_device();
+    CHECK(make_device(), "a rebuilt Direct3D 11 device");
+    d3d11_be_test_texture_cache(&parked, NULL, NULL, &rejected_device);
+    CHECK(rejected_device > rejected_before, "the old device's cached textures were rejected (%u -> %u)",
+          rejected_before, rejected_device);
+    CHECK(world_draw(be), "the picture survives device recreation (%06X)", texel_bgra(be));
+
+    /* Focus loss while the level loads: the game drops and rebuilds its own device around the same world. */
+    ops->surface_freed(&s_world);
+    world = world_level("it.scn");
+    close_game();
+    CHECK(open_game(), "a game device rebuilt during the load");
+    world_make(it);
+    CHECK(world_draw(it), "the picture survives the deferred focus deactivation (%06X)", texel_bgra(it));
+
+    /* 8x MSAA at the same resolution. */
+    close_game();
+    configure(W, H, 8);
+    {
+        UINT quality = 0;
+        if (S_OK == ID3D11Device_CheckMultisampleQualityLevels(P.dev, DXGI_FORMAT_B8G8R8A8_UNORM, 8, &quality) && quality) {
+            CHECK(open_game(), "an 8x target for the transition");
+            ops->surface_freed(&s_world);
+            world = world_level("be.scn");
+            world_make(third);
+            CHECK(world_draw(third), "a level transition draws on 8x MSAA (%06X)", texel_bgra(third));
+            close_game();
+        } else {
+            printf("WARP has no 8x MSAA: the 8x transition case is skipped\n");
+        }
+    }
+    configure(W, H, 1);
+    CHECK(open_game(), "the 1x target for the remaining transition checks");
+
+    /* The same transitions with the render thread recording the frame. */
+    use_threading(1, 2);
+    ops->surface_freed(&s_world);
+    world = world_level("it.scn");
+    world_make(it);
+    CHECK(world_draw(it), "a transition draws through the render thread (%06X)", texel_bgra(it));
+    use_threading(0, 2);
+    CHECK(world_draw(it), "the picture is unchanged with threading off (%06X)", texel_bgra(it));
+    jpt_session_end();
+}
+
 static int file_exists(const char* path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
 
 static void flip_byte(const char* path, long at) {
@@ -1126,29 +1268,6 @@ static void test_shader_cache(void) {
     CHECK(jpt_fs_remove_dir(dir), "the test folder is left empty and removed");
 }
 
-/* The production present path: original, SMAA, CAS and both, from the comparison hotkey's state machine. */
-static void test_post_processing(void) {
-    configure(W, H, 1);
-    ops->configure_ao(JPT_AO_OFF);
-    jpt_post_configure(0, 0);
-    jpt_post_clear_override();
-    CHECK(render(0, JPT_AO_OFF, scene_post, 0), "the unprocessed picture");
-    CHECK(jpt_post_cycle() == JPT_POST_ORIGINAL && render(1, JPT_AO_OFF, scene_post, 0) &&
-              anywhere() == 0,
-          "Original keeps the picture bit for bit");
-    CHECK(jpt_post_cycle() == JPT_POST_SMAA && render(1, JPT_AO_OFF, scene_post, 0) &&
-              anywhere() > 0,
-          "SMAA changes the scene through the real present path (%d)", anywhere());
-    CHECK(jpt_post_cycle() == JPT_POST_CAS && render(1, JPT_AO_OFF, scene_post, 0) &&
-              anywhere() > 0,
-          "CAS changes the scene through the real present path (%d)", anywhere());
-    CHECK(jpt_post_cycle() == JPT_POST_SMAA_CAS && render(1, JPT_AO_OFF, scene_post, 0) &&
-              anywhere() > 0,
-          "SMAA + CAS changes the scene through the real present path (%d)", anywhere());
-    jpt_post_configure(0, 0);
-    jpt_post_clear_override();
-}
-
 int main(void) {
     g_stub_frames_allowed = 1;
     g_stub_ui = GUEST_UI_GAMEPLAY;
@@ -1173,8 +1292,8 @@ int main(void) {
     test_never_darkened();
     test_off_and_toggles();
     test_gamma();
-    test_post_processing();
     test_msaa();
+    test_level_transitions();
     test_resize_and_device();
     test_override();
     test_sky_layers();

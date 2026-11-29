@@ -103,11 +103,7 @@ constexpr char kFieldOfViewHelp[] =
     "original view. Wider aspect ratios add view to the sides (Hor+) without stretching; menus, HUD, subtitles and "
     "videos stay the same.";
 constexpr char kAntiAliasingHelp[] =
-    "SMAA smooths the 3D world's edges without extra samples. MSAA uses the multisample levels this graphics card "
-    "supports and also improves alpha-tested vegetation. Only one method is used at a time.";
-constexpr char kSharpeningHelp[] =
-    "FidelityFX Contrast Adaptive Sharpening after anti-aliasing. It brings back some texture definition lost to "
-    "filtering, with less ringing and noise than a uniform sharpen. It cannot restore detail the textures do not have.";
+    "Multisample anti-aliasing of the 3D world. Only the levels this graphics card supports are listed.";
 constexpr char kTextureFilteringHelp[] =
     "How the 3D world's textures are drawn. Original uses the game's own filtering. Nearest (Unfiltered) keeps them "
     "sharp and pixelated, without smoothing. Bilinear smooths every texture. Anisotropic keeps the ground and walls "
@@ -168,14 +164,6 @@ constexpr char kFogHelp[] =
 constexpr char kShadowsHelp[] =
     "The original game's shadows of objects and dinosaurs on the ground, in every renderer. Off draws the ground without "
     "them. Ambient occlusion is a separate setting.";
-constexpr char kLightingHelp[] =
-    "Enhanced (the default) lights the 3D world per pixel from the engine's sun: smoother transitions between lit and "
-    "shaded surfaces, more depth on terrain, rocks, trees and dinosaurs, and soft contact shadows where objects meet the "
-    "ground. Original restores the game's own pre-lit surfaces. Direct3D 11 and Vulkan; the software renderer stays "
-    "original.";
-constexpr char kLightingSoftwareHelp[] =
-    "The Software renderer keeps the original lighting. Enhanced lighting applies to the Direct3D 11 and Vulkan "
-    "renderers.";
 constexpr char kActiveAiHelp[] =
     "Controls how many AI creatures can be active at once. Original uses the retail limit of 3; Enhanced uses 6, as "
     "supported by Trespasser CE. Applies the next time the game starts.";
@@ -1192,24 +1180,10 @@ private:
         ui.Combo("Render resolution", kRenderResolutionHelp, JPT_KEY_RENDER_RESOLUTION, "native", resolutions);
         FieldOfViewRow(ui);
         AntiAliasingRow(ui);
-        {
-            const bool available = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
-            ImGui::BeginDisabled(!available);
-            ui.Toggle("Sharpening", available ? kSharpeningHelp : kDirect3DOnlyHelp, JPT_KEY_SHARPENING, false,
-                      "Off", "On");
-            ImGui::EndDisabled();
-        }
         ui.Combo("Ambient occlusion", kAmbientOcclusionHelp, JPT_KEY_AMBIENT_OCCLUSION, "medium",
                  {{"off", "Off"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"ultra", "Ultra"}});
         ui.Toggle("Fog", kFogHelp, JPT_KEY_FOG_ENABLED, true, "Off", "On");
         ui.Toggle("Shadows", kShadowsHelp, JPT_KEY_SHADOWS_ENABLED, true, "Off", "On");
-        {
-            const bool available = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
-            ImGui::BeginDisabled(!available);
-            ui.Combo("Lighting", available ? kLightingHelp : kLightingSoftwareHelp, JPT_KEY_LIGHTING, "enhanced",
-                     {{"original", "Original"}, {"enhanced", "Enhanced"}});
-            ImGui::EndDisabled();
-        }
         {
             const bool available = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
             ImGui::BeginDisabled(!available);
@@ -1293,7 +1267,7 @@ private:
     void AntiAliasingRow(trg::Ui& ui) {
         const std::string current = settings_.Get(JPT_KEY_MSAA);
         const SampleLevels levels = AntiAliasingLevels(cards_, settings_.Get(JPT_KEY_GRAPHICS_CARD), current);
-        std::vector<trg::Option> options{{"0", "Off"}, {"smaa", "SMAA"}};
+        std::vector<trg::Option> options{{"0", "Off"}};
         for (const unsigned samples : levels.levels) {
             options.push_back({std::to_string(samples), std::to_string(samples) + "x MSAA"});
         }

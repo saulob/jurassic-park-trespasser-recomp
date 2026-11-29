@@ -287,11 +287,9 @@ Add-Exes $s @(
 
 $s = 'Graphics'
 Add-Exes $s @(
-    , @('lighting_tests', 'Lighting Enhanced (default) and Original: keys, saved Original, missing-key default, Reset to Default, the developer override, view-space reconstruction, normals, relief and contact shadows', 50)
     , @('ao_tests', 'ambient occlusion levels, configuration and the ASSAO pass on a WARP device', 150)
-    , @('post_process_tests', 'SMAA 1x and FidelityFX CAS with the production shaders and lookup tables on WARP: comparison images, UI exclusion, real multisample alpha to coverage, filtering and mipmap rules, configuration and comparison hotkeys', 200)
-    , @('ao_fog_tests', 'ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device: levels, vegetation, sky, translucency, gamma, MSAA, resize, device recreation, threaded rendering against the guest thread pixel for pixel', 150)
-    , @('ce_gpu_tests', 'water refraction, enhanced sky and enhanced lighting shaders on a WARP device', 50)
+    , @('ao_fog_tests', 'ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device: levels, vegetation, sky, translucency, gamma, MSAA, resize, device recreation, level transitions (BE to IT and back, same-level reload, 8x, focus loss, threading) and threaded rendering against the guest thread pixel for pixel', 300)
+    , @('ce_gpu_tests', 'water refraction and enhanced sky shaders on a WARP device', 50)
     , @('video_tests', 'HD video presentation and GPU passes on a WARP device', 300)
     , @('video_focus_tests', 'video focus and pause policy', 20)
     , @('water_tests', 'host water, occlusion, polygon and bump kernels against the lifted functions, byte for byte', 0, @{ QuickArguments = @('--quick') })
@@ -354,7 +352,7 @@ $s = 'Restart lifecycle'
 Add-Exes $s @(, @('level_actions_tests', 'the actions of ATX and Trespasser CE over a fake guest (speed, hint, controls, reload, map, teleport, particles, saves, session end) and the real Restart Level override over a fake engine: the game''s own restart keeps the world, a custom session purges and loads the level whole (new player, objects, triggers, AI, actions, world generation), after transitions and twice; the campaign''s restart unchanged', 600))
 
 $s = 'Session logging'
-Add-Exes $s @(, @('level_session_tests', 'the [session], [level] and [restart] lines: campaign and custom sessions, reasons new_game/initial/transition/restart/load_save, package or retail source, world generations, failed loads and restarts, no line without a lifecycle event', 40))
+Add-Exes $s @(, @('level_session_tests', 'the [session], [level] and [restart] lines: campaign and custom sessions, reasons new_game/initial/transition/restart/load_save, package or retail source, a world generation per level load and one kept by a scene reload, failed loads and restarts, no line without a lifecycle event', 45))
 
 $s = 'Script VM'
 Add-Exes $s @(, @('script_vm_tests', 'the interpreter of Trespasser CE scripts (Squirrel): loading and calls, compile and runtime errors with level, script, file, callback and line, a script stopped until the level ends, the instruction budget (loops, recursion, callbacks, try and catch cannot keep a script running) and the memory budget of the VM, instances, methods and their arguments, nvram values and their limits, only the math, string and blob libraries (no I/O, system, threads, debug hooks or error handler), print() and its cap, no log line forged by a script', 1900))
@@ -436,7 +434,7 @@ Add-Suite $s 'check' 'working tree unchanged' 'no tracked, staged or untracked f
 
 # Memory class for the scheduler. Heavy: a GPU, WARP or Vulkan device, large images, compilers in WSL or nested gates. Checks run
 # inside this process and are light; everything else is normal.
-$heavySuites = 'host_tests', 'frontend_tests', 'debug_menu_tests', 'launcher_tests', 'ao_tests', 'ao_fog_tests', 'post_process_tests', 'ce_gpu_tests',
+$heavySuites = 'host_tests', 'frontend_tests', 'debug_menu_tests', 'launcher_tests', 'ao_tests', 'ao_fog_tests', 'ce_gpu_tests',
     'video_tests', 'video_vulkan_tests', 'script_draw_tests', 'vulkan_policy_tests', 'vulkan_render_tests', 'vulkan_runtime_tests',
     'renderer_benchmark_d3d11_tests', 'renderer_benchmark_vulkan_tests', 'linux audio probe', 'tests\gate_tests.ps1'
 foreach ($suite in $suites) {

@@ -10,14 +10,6 @@ void host_log(const char* tag, const char* fmt, ...) {
     (void)tag;
     (void)fmt;
 }
-void host_log_perf(const char* tag, const char* fmt, ...) {
-    (void)tag;
-    (void)fmt;
-}
-ptrdiff_t g_mem_base;
-int guest_read32(uint32_t va, uint32_t* out) { (void)va; if (out) *out = 0; return 0; }
-int guest_readable(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; return 0; }
-int guest_writable(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; return 0; }
 HWND window_host_surface(HWND window) { return window; }
 int window_host_frames_allowed(void) { return 0; }
 void window_host_frame_commit(unsigned generation) { (void)generation; }

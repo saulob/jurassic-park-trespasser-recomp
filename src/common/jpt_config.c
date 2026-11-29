@@ -65,7 +65,6 @@ const jpt_setting_t jpt_settings[JPT_SETTING_COUNT] = {
     { JPT_KEY_ASPECT_RATIO, "16:9" },
     { JPT_KEY_TEXTURE_FILTER, "anisotropic16" },
     { JPT_KEY_MSAA, "4" },
-    { JPT_KEY_SHARPENING, "0" },
     { JPT_KEY_VSYNC, "1" },
     { JPT_KEY_PERFORMANCE_OPTIMIZATIONS, "0" },
     { JPT_KEY_FPS_LIMIT, "unlimited" },
@@ -84,7 +83,6 @@ const jpt_setting_t jpt_settings[JPT_SETTING_COUNT] = {
     { JPT_KEY_ENHANCED_SKY, "1" },
     { JPT_KEY_FOG_ENABLED, "1" },
     { JPT_KEY_SHADOWS_ENABLED, "1" },
-    { JPT_KEY_LIGHTING, "enhanced" },
     { JPT_KEY_MINIMAP, "1" },
     { JPT_KEY_COMPASS, "1" },
     { JPT_KEY_WAYPOINTS, "1" },
@@ -198,7 +196,6 @@ static int apply(jpt_config_t* c, const char* key, const char* value) {
         }
     if (!strcmp(key, JPT_KEY_SHOW_LAUNCHER)) return jpt_parse_bool(value, &c->show_launcher);
     if (!strcmp(key, JPT_KEY_VSYNC)) return jpt_parse_bool(value, &c->vsync);
-    if (!strcmp(key, JPT_KEY_SHARPENING)) return jpt_parse_bool(value, &c->sharpening);
     if (!strcmp(key, JPT_KEY_PERFORMANCE_OPTIMIZATIONS)) return jpt_parse_bool(value, &c->performance_optimizations);
     if (!strcmp(key, JPT_KEY_THREADED_RENDERING)) return jpt_parse_bool(value, &c->force_threaded);
     if (!strcmp(key, JPT_KEY_LOW_LATENCY)) return jpt_parse_bool(value, &c->force_low_latency);
@@ -223,8 +220,6 @@ static int apply(jpt_config_t* c, const char* key, const char* value) {
     if (!strcmp(key, JPT_KEY_ENHANCED_SKY)) return jpt_parse_bool(value, &c->enhanced_sky);
     if (!strcmp(key, JPT_KEY_FOG_ENABLED)) return jpt_parse_bool(value, &c->fog_enabled);
     if (!strcmp(key, JPT_KEY_SHADOWS_ENABLED)) return jpt_parse_bool(value, &c->shadows_enabled);
-    if (!strcmp(key, JPT_KEY_LIGHTING))
-        return (n = parse_choice(value, jpt_lighting_keys, JPT_LIGHTING_COUNT)) >= 0 ? (c->lighting = n, 1) : 0;
     if (!strcmp(key, JPT_KEY_MINIMAP)) return jpt_parse_bool(value, &c->minimap);
     if (!strcmp(key, JPT_KEY_COMPASS)) return jpt_parse_bool(value, &c->compass);
     if (!strcmp(key, JPT_KEY_WAYPOINTS)) return jpt_parse_bool(value, &c->waypoints);
@@ -282,16 +277,9 @@ static int apply(jpt_config_t* c, const char* key, const char* value) {
         return 1;
     }
     if (!strcmp(key, JPT_KEY_MSAA)) {
-        long v;
-        if (!_stricmp(value, "smaa")) {
-            c->msaa = 1;
-            c->smaa = 1;
-            return 1;
-        }
-        v = strtol(value, &end, 10);
+        long v = strtol(value, &end, 10);
         if (*end || (v != 0 && v != 1 && v != 2 && v != 4 && v != 8)) return 0;
         c->msaa = v ? (unsigned)v : 1;
-        c->smaa = 0;
         return 1;
     }
     if (!strcmp(key, JPT_KEY_WINDOW_SIZE)) {

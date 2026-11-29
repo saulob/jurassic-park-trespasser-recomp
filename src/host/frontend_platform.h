@@ -64,6 +64,7 @@ int fe_host_display_built(void);
 #ifdef _WIN32
 #include "gamepad.h"
 #include "host.h"
+#include "jpt_level_session.h"
 
 static inline void fe_host_layer(const uint32_t* pixels, int w, int h, const fe_rect_t* dirty) {
     RECT box;
@@ -116,6 +117,8 @@ static inline void fe_host_level_load_begin(void) {
 static inline void fe_host_level_loaded(void) {
     d3dr_texture_polygon_reset();
     d3dr_texture_polygon_warm();
+    engine_limits_level_loaded();
+    d3dr_level_loaded(jpt_session_world_generation());
 }
 static inline void fe_host_level_load_done(void) { window_host_level_load_done(); }
 static inline int fe_host_exe_dir(char* out, size_t cap) {

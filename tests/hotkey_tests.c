@@ -47,13 +47,10 @@ static void test_the_table(void) {
         CHECK(key_policy(UP, e->vk, 0, 0, 0) == KEY_DROP, "%s: its key-up is dropped too", e->what);
     }
     CHECK(key_policy(DOWN, VK_F12, 0, 0, 0) == KEY_DROP && key_policy(UP, VK_F12, 0, 0, 0) == KEY_DROP, "F12, the game's controls window, is not passed on");
-    key_policy_set_dev_keys(1);
-    CHECK(key_policy(DOWN, VK_F12, 0, 0, 0) == KEY_HOST_LIGHTING, "under --perf-log F12 switches the lighting comparison");
-    CHECK(key_policy(DOWN, VK_F12, 1, 0, 0) == KEY_DROP && key_policy(UP, VK_F12, 0, 0, 0) == KEY_DROP,
-          "its repeat and key-up are dropped");
-    CHECK(key_policy(DOWN, VK_F12, 0, 0, 1) == KEY_DROP, "Alt+F12 is not the comparison");
-    key_policy_set_dev_keys(0);
-    CHECK(key_policy(DOWN, VK_F12, 0, 0, 0) == KEY_DROP, "and without --perf-log F12 is dropped as before");
+    for (unsigned i = 0; i < 8; i++) {
+        CHECK(key_policy(DOWN, '1' + i, 0, 1, 0) == KEY_TO_GAME, "Ctrl+%u passes through to the game", i + 1);
+        CHECK(key_policy(DOWN, '1' + i, 0, 0, 0) == KEY_TO_GAME, "digit %u passes through to the game", i + 1);
+    }
 }
 
 static void test_modifiers(void) {
@@ -81,6 +78,9 @@ static void test_quick_keys(void) {
     CHECK(key_policy(DOWN, VK_F7, 0, 0, 0) == KEY_HOST_QUICK_SAVE && key_policy(DOWN, VK_F8, 0, 0, 0) == KEY_HOST_QUICK_LOAD, "F7 is Quick Save and F8 Quick Load");
     CHECK(key_policy(DOWN, VK_F7, 1, 0, 0) == KEY_DROP && key_policy(UP, VK_F7, 0, 0, 0) == KEY_DROP, "a held Quick Save key does not save again, and its key-up is dropped");
     CHECK(key_policy(SYSDOWN, VK_F8, 0, 0, 0) == KEY_DROP, "a Quick key with Alt is not a quick action");
+    CHECK(key_policy(DOWN, VK_F7, 0, 1, 0) == KEY_DROP && key_policy(UP, VK_F7, 0, 1, 0) == KEY_DROP &&
+              key_policy(DOWN, VK_F8, 0, 1, 0) == KEY_DROP && key_policy(UP, VK_F8, 0, 1, 0) == KEY_DROP,
+          "Ctrl+F7 and Ctrl+F8 are never quick save or quick load");
     key_policy_set_quick_keys('Q', 'L');
     CHECK(key_policy(DOWN, 'Q', 0, 0, 0) == KEY_HOST_QUICK_SAVE && key_policy(DOWN, 'L', 0, 0, 0) == KEY_HOST_QUICK_LOAD, "the keys of trespasser.ini replace them");
     CHECK(key_policy(DOWN, VK_F7, 0, 0, 0) == KEY_TO_GAME, "and F7 is the game's again");

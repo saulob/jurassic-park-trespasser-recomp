@@ -113,20 +113,19 @@ int input_should_clip(input_state_t state, int pointer_in_view, int button_held)
 }
 
 static unsigned s_quick_save_vk = 0x76, s_quick_load_vk = 0x77;
-static int s_dev_keys;
 
 void key_policy_set_quick_keys(unsigned save_vk, unsigned load_vk) {
     s_quick_save_vk = save_vk;
     s_quick_load_vk = load_vk != save_vk ? load_vk : 0;
 }
 
-void key_policy_set_dev_keys(int on) { s_dev_keys = on != 0; }
-
 key_action_t key_policy(unsigned msg, unsigned vk, int repeat, int ctrl, int alt) {
     int down = msg == MSG_KEYDOWN || msg == MSG_SYSKEYDOWN;
     if (msg != MSG_KEYDOWN && msg != MSG_KEYUP && msg != MSG_SYSKEYDOWN && msg != MSG_SYSKEYUP) return KEY_TO_GAME;
-    if (vk && vk == s_quick_save_vk) return msg == MSG_KEYDOWN && !repeat ? KEY_HOST_QUICK_SAVE : KEY_DROP;
-    if (vk && vk == s_quick_load_vk) return msg == MSG_KEYDOWN && !repeat ? KEY_HOST_QUICK_LOAD : KEY_DROP;
+    if (vk && vk == s_quick_save_vk)
+        return !ctrl && !alt && msg == MSG_KEYDOWN && !repeat ? KEY_HOST_QUICK_SAVE : KEY_DROP;
+    if (vk && vk == s_quick_load_vk)
+        return !ctrl && !alt && msg == MSG_KEYDOWN && !repeat ? KEY_HOST_QUICK_LOAD : KEY_DROP;
     switch (vk) {
     case VK_F11_:
         if (ctrl) return KEY_DROP;
@@ -141,7 +140,7 @@ key_action_t key_policy(unsigned msg, unsigned vk, int repeat, int ctrl, int alt
     case VK_F2_: return down && !repeat ? KEY_HOST_CONTROLS : KEY_DROP;
     case VK_F3_: return down && !repeat ? KEY_HOST_OBJECTIVES : KEY_DROP;
     case VK_F9_: return down && !repeat ? KEY_HOST_SNAPSHOT : KEY_DROP; /* physics snapshot */
-    case VK_F12_: return s_dev_keys && !alt && down && !repeat ? KEY_HOST_LIGHTING : KEY_DROP;
+    case VK_F12_: return KEY_DROP;
     case VK_ESC:
     case VK_F1_:
         /* Each opens a modal window of the game on key-down; auto-repeat would open it again. */

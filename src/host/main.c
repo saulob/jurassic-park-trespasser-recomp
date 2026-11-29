@@ -26,7 +26,6 @@
 #include "resource_workers.h"
 #include "jpt_frame_pacer.h"
 #include "jpt_perf_policy.h"
-#include "jpt_post.h"
 #include "jpt_display.h"
 #include "vk_context.h"
 #include "vk_shaders.h"
@@ -193,7 +192,6 @@ static void usage(void) {
            "                  [--window-size auto|WxH] [--presentation letterbox|stretch] [--show-fps on|off]\n"
            "                  [--skip-intro on|off] [--ambient-occlusion off|low|medium|high|ultra]\n"
            "                  [--performance-optimizations on|off] [--world-detail standard|high|maximum]\n"
-           "                  [--lighting original|enhanced]\n"
            "                  [--threaded-rendering on|off] [--frame-queue 1|2] [--low-latency on|off]\n"
            "                  [--fps-limit unlimited|30|60|90|120|144|165|240|monitor]\n"
            "                  [--shader-cache on|off] [--bindless-textures on|off]\n"
@@ -262,7 +260,6 @@ static int parse_options(int argc, char** argv, options_t* o) {
         { "--fps-limit", JPT_KEY_FPS_LIMIT },
         { "--performance-optimizations", JPT_KEY_PERFORMANCE_OPTIMIZATIONS },
         { "--world-detail", JPT_KEY_WORLD_DETAIL },
-        { "--lighting", JPT_KEY_LIGHTING },
         { "--shader-cache", JPT_KEY_SHADER_CACHE },
         { "--bindless-textures", JPT_KEY_BINDLESS_TEXTURES },
     };
@@ -346,7 +343,6 @@ static int parse_options(int argc, char** argv, options_t* o) {
             o->lifted_water = 1;
         } else if (!strcmp(argv[i], "--perf-log")) {
             host_perf_logging_enable();
-            key_policy_set_dev_keys(1);
             fm_set_detail(1);
         } else if (!strcmp(argv[i], "--watchdog") && i + 1 < argc) {
             o->watchdog_seconds = strtoul(argv[++i], NULL, 0);
@@ -495,24 +491,17 @@ static void log_settings(const jpt_config_t* c, jpt_size_t box, int monitor_w, i
     const jpt_size_t target = jpt_render_target(box, hardware.width, hardware.height);
     const jpt_size_t menus = jpt_render_target(box, 640, 480);
     const char* preset = c->render_preset >= 0 ? jpt_render_presets[c->render_preset].label : "custom";
-    char save[16], load[16], policy_line[512], aa[32];
+    char save[16], load[16], policy_line[512];
     jpt_perf_request_t request;
     jpt_perf_policy_t policy;
     perf_policy_for(c, &request, &policy);
     jpt_perf_policy_describe(&request, &policy, policy_line, sizeof policy_line);
-    if (c->smaa) _snprintf(aa, sizeof aa - 1, "SMAA");
-    else _snprintf(aa, sizeof aa - 1, "%ux MSAA", c->msaa);
-    aa[sizeof aa - 1] = 0;
-    host_log("settings", "renderer %s, texture filter %s%s, anti-aliasing %s, sharpening %s, VSync %s, Ambient Occlusion %s",
+    host_log("settings", "renderer %s, texture filter %s%s, MSAA %ux, VSync %s, Ambient Occlusion %s",
              jpt_renderer_key((jpt_renderer_t)c->renderer), jpt_filter_keys[c->texture_filter],
              c->renderer == JPT_RENDERER_SOFTWARE ? " (not used: the software renderer samples textures itself)" : "",
-             aa, c->sharpening ? "CAS" : "off", c->vsync ? "on" : "off", jpt_ao_names[c->ambient_occlusion]);
-    host_log("settings", "%s; frame rate limit %s; World Detail %s; Lighting %s%s", policy_line,
-             jpt_fps_limit_keys[c->fps_limit], jpt_world_detail_keys[c->world_detail],
-             jpt_lighting_names[c->lighting],
-             c->renderer == JPT_RENDERER_SOFTWARE && c->lighting != JPT_LIGHTING_ORIGINAL
-                 ? " (not used: the software renderer keeps the original lighting)"
-                 : "");
+             c->msaa, c->vsync ? "on" : "off", jpt_ao_names[c->ambient_occlusion]);
+    host_log("settings", "%s; frame rate limit %s; World Detail %s", policy_line, jpt_fps_limit_keys[c->fps_limit],
+             jpt_world_detail_keys[c->world_detail]);
     if (box.width > 0) {
         const char* hw_name = (c->renderer == JPT_RENDERER_VULKAN)  ? "Vulkan"
                               : (c->renderer == JPT_RENDERER_D3D11) ? "D3D11"
@@ -805,7 +794,6 @@ static int host_main(int argc, char** argv) {
     }
     milestones_init();
     ddraw_trace_init();
-    jpt_post_configure(cfg.smaa, cfg.sharpening);
     if (!ddraw_compat_init(!opt.system_ddraw)) return HOST_EXIT_SETUP;
     renderer_filter(&cfg, opt.dev_filter, &filter, &anisotropy);
     {
@@ -829,7 +817,7 @@ static int host_main(int argc, char** argv) {
         rcfg.box_h = (unsigned)box.height;
         rcfg.filter = filter;
         rcfg.anisotropy = anisotropy;
-        rcfg.msaa = cfg.smaa ? 1u : cfg.msaa;
+        rcfg.msaa = cfg.msaa;
         rcfg.vsync = cfg.vsync;
         rcfg.stretch = cfg.stretch;
         rcfg.aspect = cfg.aspect;

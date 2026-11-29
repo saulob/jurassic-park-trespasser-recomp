@@ -164,9 +164,12 @@ static void test_campaign_session(void) {
     load("C:\\Game\\data\\be.scn", JPT_SOURCE_RETAIL, 0, 1, 1);
     CHECK(has("[level] begin reason=new_game scene=be.scn source=retail session=campaign") && has("[level] ready scene=be.scn source=retail world_generation=1"));
     load("C:\\Game\\data\\jr.scn", JPT_SOURCE_RETAIL, 0, 0, 1);
-    CHECK(has("[level] begin reason=transition scene=jr.scn source=retail session=campaign"));
+    CHECK(has("[level] begin reason=transition scene=jr.scn source=retail session=campaign") &&
+          has("[level] ready scene=jr.scn source=retail world_generation=2"));
     load("C:\\Saves\\SAVEGAME.003", JPT_SOURCE_RETAIL, 1, 0, 1);
-    CHECK(has("[level] begin reason=load_save scene=SAVEGAME.003 source=retail session=campaign"));
+    CHECK(has("[level] begin reason=load_save scene=SAVEGAME.003 source=retail session=campaign") &&
+          has("[level] ready scene=SAVEGAME.003 source=retail world_generation=3"));
+    CHECK(jpt_session_world_generation() == 3 && jpt_session_levels() == 3);
 
     /* The campaign's Restart is the game's own: no purge asked for, the world kept. */
     g_count = 0;
@@ -176,12 +179,14 @@ static void test_campaign_session(void) {
     jpt_session_restart_end(1);
     CHECK(has("[restart] requested scene=jr.scn session=campaign mode=scene_reload source=retail"));
     CHECK(has("[level] begin reason=restart scene=jr.scn source=retail session=campaign"));
-    CHECK(has("[restart] result=ready old_world_generation=1 new_world_generation=1"));
+    CHECK(has("[restart] result=ready old_world_generation=3 new_world_generation=3") &&
+          jpt_session_world_generation() == 3);
 
     /* New Game from the main menu is a new game again, not a transition. */
     g_count = 0;
     load("be.scn", JPT_SOURCE_RETAIL, 0, 1, 1);
-    CHECK(has("[level] begin reason=new_game scene=be.scn source=retail session=campaign"));
+    CHECK(has("[level] begin reason=new_game scene=be.scn source=retail session=campaign") &&
+          has("[level] ready scene=be.scn source=retail world_generation=4"));
     jpt_session_end();
 }
 

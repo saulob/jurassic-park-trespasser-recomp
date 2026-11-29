@@ -5,8 +5,6 @@
 #include "host_policy.h"
 #include "level_actions.h"
 #include "custom_level_guide.h"
-#include "jpt_lighting.h"
-#include "scene_light.h"
 #include "scene_options.h"
 
 void guest_features_configure(const jpt_config_t* cfg) {
@@ -19,7 +17,6 @@ void guest_features_configure(const jpt_config_t* cfg) {
     widescreen_set_fov(cfg->fov);
     skip_intro_configure(cfg->skip_intro);
     scene_options_configure(cfg->fog_enabled, cfg->shadows_enabled);
-    jpt_lighting_configure(cfg->lighting);
     script_engine_configure(cfg->script_user_vk);
 }
 
@@ -49,5 +46,4 @@ void guest_features_step(void) {
     level_actions_step();
     widescreen_apply_fov();
     scene_options_step();
-    if (jpt_lighting_enhanced()) scene_light_refresh();
 }

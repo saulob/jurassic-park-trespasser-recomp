@@ -87,6 +87,8 @@ typedef struct {
     int (*texture_polygon)(void* surface_iface, const gpu_texture_polygon_t* p);
     void (*texture_polygon_reset)(void);
     void (*texture_polygon_warm)(void);
+    /* A new world was built: generation differs from the previous level's. */
+    void (*level_loaded)(unsigned generation);
     uint32_t (*lock_caller)(void);
 
     int (*present_adapter)(dd_adapter_t* out);
@@ -137,6 +139,9 @@ const char* renderer_backend_hal_description(void);
 
 /* Returns 0 (and asserts in debug) if D3D11 init is attempted while Vulkan is selected. */
 int renderer_backend_guard_d3d11(const char* caller);
+
+/* Headless tests: the Direct3D 11 texture cache's world and device ownership counters. */
+void d3d11_be_test_texture_cache(unsigned* parked, unsigned* reused, unsigned* rejected_world, unsigned* rejected_device);
 
 void present_on_resize(uint32_t w, uint32_t h);
 void present_set_fullscreen(int on);

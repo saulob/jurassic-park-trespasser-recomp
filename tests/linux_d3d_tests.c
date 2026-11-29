@@ -5,7 +5,6 @@
 
 #include "ce_effects.h"
 #include "jpt_lit.h"
-#include "jpt_lighting.h"
 #include "jpt_texhw.h"
 #include "linux_d3d.h"
 #include "linux_ddraw.h"
@@ -44,9 +43,8 @@ enum { TX_RELEASE = 2, TX_LOAD = 5 };
 enum { DD_QI = 0, DD_RELEASE = 2, DD_CREATESURFACE = 6, DD_GETCAPS = 11, DD_SETCOOP = 20, DD_SETMODE = 21 };
 enum { S_QI = 0, S_RELEASE = 2, S_ADDATTACHED = 3, S_BLT = 5, S_DELATTACHED = 8, S_FLIP = 11, S_GETATTACHED = 12, S_GETDC = 17, S_LOCK = 25,
        S_RELEASEDC = 26, S_SETCOLORKEY = 29, S_UNLOCK = 32 };
-enum { RS_ZENABLE = 7, RS_ZWRITE = 14, RS_ALPHATESTENABLE = 15, RS_SRCBLEND = 19, RS_DESTBLEND = 20, RS_ALPHAREF = 24,
-       RS_ALPHAFUNC = 25, RS_ALPHABLEND = 27, RS_FOGENABLE = 28, RS_SPECULAR = 29, RS_FOGCOLOR = 34, RS_FOGTABLEMODE = 35,
-       RS_ZBIAS = 47 };
+enum { RS_ZENABLE = 7, RS_ZWRITE = 14, RS_SRCBLEND = 19, RS_DESTBLEND = 20, RS_ALPHABLEND = 27, RS_FOGENABLE = 28, RS_SPECULAR = 29,
+       RS_FOGCOLOR = 34, RS_FOGTABLEMODE = 35, RS_ZBIAS = 47 };
 
 /* ---- the recorder ---- */
 
@@ -64,7 +62,7 @@ static struct {
     jpt_render_rect_t overlay, dirty;
     uint32_t overlay_texel, desc_w, desc_levels, desc_key;
     const uint8_t* unused;
-    int ao_level, ao_gameplay, has_waves, alive[MAX_TEX], multisampled;
+    int ao_level, ao_gameplay, has_waves, alive[MAX_TEX];
     uint32_t texel0[MAX_TEX];
     uint16_t scene;
 } G;
@@ -149,11 +147,9 @@ static int g_overlay(const uint32_t* bgra, size_t pitch, const jpt_render_rect_t
     return 1;
 }
 static unsigned g_generation(void) { return G.generation; }
-static int g_multisampled(void) { return G.multisampled; }
 
 static const lx_gpu_ops_t k_ops = { "Recorder", g_available, g_begin, g_size, g_mips, g_create, g_update, g_alive, g_destroy, g_scissor, g_draw,
-                                    g_clear, g_select, g_water, g_sky, g_ao, g_read, g_read_last, g_overlay, g_generation,
-                                    g_multisampled };
+                                    g_clear, g_select, g_water, g_sky, g_ao, g_read, g_read_last, g_overlay, g_generation };
 
 /* ---- helpers ---- */
 
@@ -467,39 +463,7 @@ static void test_scene_and_draws(void) {
     G.open_ok = 1;
 }
 
-/* ---- D. alpha to coverage ---- */
-
-static void test_alpha_to_coverage(void) {
-    uint32_t sys = texture(TEXTURE_SYSTEM, 16, 16), face = texture_face(sys);
-    com(s_dev, DV_SETTEXTURE, 3, 0u, face);
-    state(RS_ALPHABLEND, 0);
-    state(RS_ALPHATESTENABLE, 1);
-    state(RS_ALPHAFUNC, 5);
-    state(RS_ALPHAREF, 128);
-    G.multisampled = 1;
-    draw();
-    CHECK(G.state.alpha_to_coverage == 1, "an alpha-tested 16-bit texture keeps its edge through the multisample resolve");
-    G.multisampled = 0;
-    draw();
-    CHECK(G.state.alpha_to_coverage == 0, "coverage is not asked for without a multisampled target");
-    G.multisampled = 1;
-    blend(1);
-    draw();
-    CHECK(G.state.alpha_to_coverage == 0, "blended foliage keeps alpha blending instead");
-    blend(0);
-    state(RS_ALPHAREF, 0);
-    draw();
-    CHECK(G.state.alpha_to_coverage == 0, "a zero alpha reference disables the test and the coverage");
-    state(RS_ALPHATESTENABLE, 0);
-    state(RS_ALPHAFUNC, 8);
-    state(RS_ALPHAREF, 128);
-    G.multisampled = 0;
-    com(s_dev, DV_SETTEXTURE, 3, 0u, 0u);
-    com(face, S_RELEASE, 1);
-    com(sys, S_RELEASE, 1);
-}
-
-/* ---- E. textures ---- */
+/* ---- D. textures ---- */
 
 static void frame(void) {
     com(s_dev, DV_END, 1);
@@ -618,7 +582,7 @@ static void test_many_textures(void) {
     CHECK(lx_ddraw_surface_count() == before, "all released");
 }
 
-/* ---- F. water and sky ---- */
+/* ---- E. water and sky ---- */
 
 static void water_texture(uint32_t surface, float a) {
     uint32_t pitch, va = lock(surface, &pitch);
@@ -711,7 +675,7 @@ static void test_sky(void) {
     lx_d3d_configure_effects(1, 1, 2);
 }
 
-/* ---- G. the picture the CPU and the GPU share ---- */
+/* ---- F. the picture the CPU and the GPU share ---- */
 
 static int s_shown = 1;
 static int scene_shown(void) { return s_shown; }
@@ -812,17 +776,6 @@ static void test_hybrid(void) {
     CHECK(G.opaque_overlays == 1, "the first draw after it starts from that picture");
 }
 
-/* The same Lighting setting the launcher writes, read by the Linux host's Vulkan path. */
-static void test_lighting_setting(void) {
-    jpt_lighting_configure(JPT_LIGHTING_ENHANCED);
-    CHECK(jpt_lighting_enhanced(), "Lighting starts Enhanced on Linux too");
-    CHECK(jpt_lighting_toggle() == JPT_LIGHTING_ORIGINAL && !jpt_lighting_enhanced(), "the developer comparison reaches Original");
-    CHECK(jpt_lighting_toggle() == JPT_LIGHTING_ENHANCED, "and back");
-    jpt_lighting_configure(JPT_LIGHTING_ORIGINAL);
-    CHECK(!jpt_lighting_enhanced(), "a saved Original is kept");
-    jpt_lighting_configure(JPT_LIGHTING_ENHANCED);
-}
-
 static void test_cleanup(void) {
     lx_d3d_stats_t st;
     com(s_dev, DV_END, 1);
@@ -854,13 +807,11 @@ int main(void) {
     test_software();
     test_device();
     test_scene_and_draws();
-    test_alpha_to_coverage();
     s_at = g_scratch + 0x20000;
     test_textures();
     test_override();
     s_at = g_scratch + 0x40000;
     test_many_textures();
-    test_lighting_setting();
     s_at = g_scratch + 0x20000;
     test_water();
     test_sky();

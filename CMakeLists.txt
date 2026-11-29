@@ -172,7 +172,6 @@ set(HOST_SOURCES
   src/host/guest_ui_actions.c
   src/host/guest_features.c
   src/host/scene_options.c
-  src/host/scene_light.c
   src/host/terrain_shadows.c
   src/host/skip_intro.c
   src/host/host_input.c
@@ -243,7 +242,6 @@ set(HOST_SOURCES
   src/host/ddraw/vk_win_account.c
   src/host/ddraw/vk_win_policy.c
   src/host/ddraw/d3d11_present.c
-  src/host/ddraw/d3d11_post.c
   src/host/ddraw/d3d11_renderer.c
   src/host/ddraw/d3d11_render_thread.c
   src/host/ddraw/d3d11_shaders.c
@@ -265,10 +263,10 @@ set(PCRECOMP_SOURCES
 )
 
 # Settings file, display arithmetic, monitors and user data: shared by the host, the launcher and the tests.
-add_library(jpt_common STATIC src/common/jpt_post.c src/common/jpt_smaa_data.c src/common/jpt_hash.c src/common/jpt_game_version.c src/common/jpt_lift_meta.c src/common/jpt_string_table.c src/common/jpt_restored_audio.c src/common/jpt_cheats.c src/common/jpt_config.c src/common/jpt_display.c src/common/jpt_gamepad.c src/common/jpt_gpu.c src/common/jpt_renderer.c src/common/jpt_present_policy.c
+add_library(jpt_common STATIC src/common/jpt_hash.c src/common/jpt_game_version.c src/common/jpt_lift_meta.c src/common/jpt_string_table.c src/common/jpt_restored_audio.c src/common/jpt_cheats.c src/common/jpt_config.c src/common/jpt_display.c src/common/jpt_gamepad.c src/common/jpt_gpu.c src/common/jpt_renderer.c src/common/jpt_present_policy.c
   src/common/jpt_render_queue.c src/common/jpt_worker_pool.c src/common/jpt_blob_cache.c src/common/jpt_frame_pacer.c src/common/jpt_perf_policy.c src/common/jpt_prompt_text.c src/common/jpt_monitors.c src/common/jpt_user_data.c src/common/jpt_port.c src/common/jpt_l10n.c src/common/jpt_tr.c src/common/jpt_fs_win.c
-  src/common/jpt_custom_level.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_lighting.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_video_subtitles.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c)
-target_include_directories(jpt_common PUBLIC src/common ${CMAKE_SOURCE_DIR}/third_party/smaa)
+  src/common/jpt_custom_level.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_video_subtitles.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c)
+target_include_directories(jpt_common PUBLIC src/common)
 target_link_libraries(jpt_common PUBLIC d3d11 dxgi dxguid)
 target_compile_options(jpt_common PRIVATE /W4)
 target_compile_definitions(jpt_common PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -742,23 +740,6 @@ target_compile_options(host_tests PRIVATE /W3)
 target_compile_definitions(host_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The log's performance policy: statistics only with --perf-log, state and failure lines always (headless, scratch file):
 #   ninja -C <build dir> log_tests && log_tests.exe
-# The Lighting setting and the shared lighting maths: keys, defaults, persistence, the developer override, view-space
-# reconstruction, normals, relief and contact shadows (headless): ninja -C <build dir> lighting_tests && lighting_tests.exe
-add_executable(lighting_tests EXCLUDE_FROM_ALL tests/lighting_tests.c)
-target_include_directories(lighting_tests PRIVATE src/common src/host)
-target_compile_options(lighting_tests PRIVATE /W3)
-target_compile_definitions(lighting_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
-target_link_libraries(lighting_tests PRIVATE jpt_common d3d11 dxguid)
-# SMAA 1x, FidelityFX CAS, alpha to coverage and the filtering/mipmap rules on WARP (headless, comparison images):
-#   ninja -C <build dir> post_process_tests && post_process_tests.exe [--dump <dir>]
-add_executable(post_process_tests EXCLUDE_FROM_ALL tests/post_process_tests.cpp src/host/ddraw/d3d11_post.c
-  src/host/ddraw/d3d11_shaders.c src/host/ddraw/d3d_translate.c)
-target_include_directories(post_process_tests PRIVATE src/host src/host/ddraw src/common)
-target_compile_options(post_process_tests PRIVATE /W3 /utf-8)
-target_compile_definitions(post_process_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
-target_link_libraries(post_process_tests PRIVATE jpt_common d3d11 d3dcompiler dxguid)
-# The log's performance policy: statistics only with --perf-log, state and failure lines always (headless, scratch file):
-#   ninja -C <build dir> log_tests && log_tests.exe
 add_executable(log_tests EXCLUDE_FROM_ALL tests/log_tests.c src/host/log.c)
 target_include_directories(log_tests PRIVATE src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
 target_link_libraries(log_tests PRIVATE jpt_common)
@@ -1004,11 +985,10 @@ target_compile_options(active_ai_tests PRIVATE /W3)
 target_compile_definitions(active_ai_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 # ps_water and ps_sky drawn offscreen on a WARP device, and the MSAA scene copy (headless, no window):
 #   ninja -C <build dir> ce_gpu_tests && ce_gpu_tests.exe
-add_executable(ce_gpu_tests EXCLUDE_FROM_ALL tests/ce_gpu_tests.c src/host/ddraw/d3d11_shaders.c src/host/ce_effects.c
-  src/common/jpt_lighting.c)
-target_include_directories(ce_gpu_tests PRIVATE src/host src/host/ddraw src/common)
+add_executable(ce_gpu_tests EXCLUDE_FROM_ALL tests/ce_gpu_tests.c src/host/ddraw/d3d11_shaders.c src/host/ce_effects.c)
+target_include_directories(ce_gpu_tests PRIVATE src/host src/host/ddraw)
 target_compile_options(ce_gpu_tests PRIVATE /W3)
-target_compile_definitions(ce_gpu_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+target_compile_definitions(ce_gpu_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(ce_gpu_tests PRIVATE d3d11 dxguid)
 # Field of view and mouse sensitivity: settings, the camera's arithmetic per aspect ratio, the mouse's counts and where
 # each value is written (headless):
@@ -1063,9 +1043,9 @@ target_link_libraries(ao_tests PRIVATE assao jpt_common d3d11 dxguid)
 # Ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device, into an offscreen back buffer
 # (headless): ninja -C <build dir> ao_fog_tests && ao_fog_tests.exe
 add_executable(ao_fog_tests EXCLUDE_FROM_ALL tests/ao_fog_tests.c tests/renderer_benchmark_d3d11_stubs.c src/host/ddraw/sky_draw.c src/host/frame_metrics.c src/host/resource_workers.c
-  src/host/ddraw/d3d11_renderer.c src/host/ddraw/d3d11_post.c src/host/ddraw/d3d11_render_thread.c src/host/ddraw/d3d11_shaders.c
+  src/host/ddraw/d3d11_renderer.c src/host/ddraw/d3d11_render_thread.c src/host/ddraw/d3d11_shaders.c
   src/host/ddraw/assao_host.cpp src/host/ddraw/assao_shader.cpp ${JPT_ASSAO_SHADER_SOURCE} src/host/ao_policy.c src/host/ce_effects.c
-  src/host/scene_light.c src/host/texture_gpu_policy.c src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c
+  src/host/texture_gpu_policy.c src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c
   src/host/ddraw/page_guard.c src/host/ddraw/page_arena.c src/host/text_layer.c src/host/host_policy.c src/host/ddraw/dd_common.c)
 target_include_directories(ao_fog_tests PRIVATE src/host src/host/ddraw src/common src/vulkan third_party/vulkan launcher tests
   ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
@@ -1210,23 +1190,22 @@ target_compile_definitions(video_vulkan_tests PRIVATE _CRT_SECURE_NO_WARNINGS "J
 add_executable(renderer_benchmark_vulkan_tests EXCLUDE_FROM_ALL tests/renderer_benchmark.c tests/renderer_benchmark_vk_stubs.c
   src/host/ddraw/page_guard.c src/host/frame_metrics.c src/host/resource_workers.c src/host/frame_pacing.c src/host/perf_sections.c
   src/host/ddraw/vk_win_renderer.c src/host/ddraw/vk_win_account.c src/host/texture_gpu_policy.c
-  src/host/scene_light.c src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c src/host/ce_effects.c src/host/ao_policy.c
-  src/host/text_layer.c)
+  src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c src/host/ce_effects.c src/host/ao_policy.c src/host/text_layer.c)
 target_include_directories(renderer_benchmark_vulkan_tests PRIVATE src/host src/host/ddraw src/common src/vulkan tests
   ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
-target_link_libraries(renderer_benchmark_vulkan_tests PRIVATE jpt_vulkan jpt_common jpt_profile user32 gdi32)
+target_link_libraries(renderer_benchmark_vulkan_tests PRIVATE jpt_vulkan jpt_common user32 gdi32)
 target_compile_options(renderer_benchmark_vulkan_tests PRIVATE /W3)
 target_compile_definitions(renderer_benchmark_vulkan_tests PRIVATE _CRT_SECURE_NO_WARNINGS BENCH_VULKAN)
 
 add_executable(renderer_benchmark_d3d11_tests EXCLUDE_FROM_ALL tests/renderer_benchmark.c tests/renderer_benchmark_d3d11_stubs.c
   src/host/frame_metrics.c src/host/resource_workers.c src/host/frame_pacing.c src/host/ddraw/d3d11_present.c src/host/ddraw/d3d11_renderer.c
-  src/host/ddraw/d3d11_post.c src/host/ddraw/d3d11_render_thread.c src/host/ddraw/d3d11_shaders.c
+  src/host/ddraw/d3d11_render_thread.c src/host/ddraw/d3d11_shaders.c
   src/host/ddraw/assao_host.cpp src/host/ddraw/assao_shader.cpp ${JPT_ASSAO_SHADER_SOURCE} src/host/ao_policy.c src/host/ce_effects.c
-  src/host/scene_light.c src/host/texture_gpu_policy.c src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c
+  src/host/texture_gpu_policy.c src/host/ddraw/d3d_translate.c src/host/ddraw/target_sync.c
   src/host/ddraw/page_guard.c src/host/ddraw/page_arena.c src/host/text_layer.c src/host/host_policy.c src/host/ddraw/dd_common.c)
 target_include_directories(renderer_benchmark_d3d11_tests PRIVATE src/host src/host/ddraw src/common src/vulkan third_party/vulkan launcher tests
   ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
-target_link_libraries(renderer_benchmark_d3d11_tests PRIVATE assao jpt_common jpt_profile user32 gdi32 d3d11 dxgi d3dcompiler dxguid)
+target_link_libraries(renderer_benchmark_d3d11_tests PRIVATE assao jpt_common user32 gdi32 d3d11 dxgi d3dcompiler dxguid)
 target_compile_options(renderer_benchmark_d3d11_tests PRIVATE /W3)
 target_compile_definitions(renderer_benchmark_d3d11_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 

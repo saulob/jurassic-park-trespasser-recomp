@@ -2687,7 +2687,7 @@ static void TestFogAndShadowsRows() {
     const size_t shadows =
         launcher.find("ui.Toggle(\"Shadows\", kShadowsHelp, JPT_KEY_SHADOWS_ENABLED, true, \"Off\", \"On\")", fog);
     const size_t ao = launcher.find("JPT_KEY_AMBIENT_OCCLUSION", page);
-    const size_t gate = launcher.find("Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER))", shadows);
+    const size_t gate = launcher.find("Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER))", page);
     CHECK(page != std::string::npos && ao < fog && fog < shadows && shadows < gate && gate != std::string::npos);
     CHECK(HasRow("Fog") && HasRow("Shadows"));
     CHECK(HasRow("The original game's distance fog over objects, terrain and water, in every renderer. Off draws them without "
