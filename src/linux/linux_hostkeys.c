@@ -7,6 +7,8 @@
 #include "debug_menu.h"
 #include "guest_features.h"
 #include "host_input.h"
+#include "jpt_lighting.h"
+#include "jpt_tr.h"
 #include "linux_features.h"
 #include "linux_guest_ui.h"
 #include "linux_log.h"
@@ -34,7 +36,8 @@ static void no_renderer(const char* what) {
 
 static int menu_keys_apply(key_action_t action) {
     return action != KEY_HOST_MINIMAP && action != KEY_HOST_CHEATS && action != KEY_HOST_OBJECTIVES && action != KEY_HOST_CONTROLS &&
-           action != KEY_HOST_FULLSCREEN && action != KEY_HOST_CLOSE && action != KEY_HOST_SHOW_OBJECTIVE && action != KEY_HOST_FRAME_COUNTER;
+           action != KEY_HOST_FULLSCREEN && action != KEY_HOST_CLOSE && action != KEY_HOST_SHOW_OBJECTIVE &&
+           action != KEY_HOST_FRAME_COUNTER && action != KEY_HOST_LIGHTING;
 }
 
 int lx_hostkeys_filter(unsigned msg, unsigned vk, int repeat, int shift, int ctrl, int alt) {
@@ -53,6 +56,10 @@ int lx_hostkeys_filter(unsigned msg, unsigned vk, int repeat, int shift, int ctr
         s_counts.frame_counter++;
         lx_overlay_toggle_frame_counter();
         lx_log("fps", "F6: frame counter %s", lx_overlay_frame_counter_mode());
+        return 1;
+    case KEY_HOST_LIGHTING:
+        lx_log("lighting", "F12: %s for this session", jpt_lighting_toggle() ? "Enhanced" : "Original");
+        debug_menu_notice(jpt_tr(jpt_lighting_enhanced() ? "Lighting: Enhanced" : "Lighting: Original"));
         return 1;
     case KEY_HOST_QUICK_SAVE:
         s_counts.quick_save++;

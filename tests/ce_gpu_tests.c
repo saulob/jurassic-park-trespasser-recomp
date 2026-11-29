@@ -18,6 +18,9 @@
 
 #include "ce_effects.h"
 #include "d3d11_shaders.h"
+#include "jpt_lighting.h"
+
+#include <direct.h>
 
 static int s_failures, s_checks;
 
@@ -475,6 +478,244 @@ static void ao_tests(ID3DBlob* vs_code, ID3D11VertexShader* vs, ID3D11PixelShade
     ID3D11Texture2D_Release(target);
 }
 
+typedef struct {
+    float rect[4], uv[4], color[4];
+    float depth, pad[3];
+} pass_cb_t;
+
+typedef struct {
+    float dir[4], view[4], misc[4], size[4], pad[4];
+} light_cb_t;
+
+/* The production present shaders over a synthetic depth buffer: no window, WARP. */
+static void draw_present_light(ID3D11RenderTargetView* rtv, ID3D11VertexShader* vs, ID3D11PixelShader* ps,
+                               ID3D11ShaderResourceView* scene, ID3D11ShaderResourceView* lut,
+                               ID3D11ShaderResourceView* depth, int msaa, const light_cb_t* lc, UINT size,
+                               ID3D11SamplerState* sampler) {
+    pass_cb_t pc;
+    ID3D11Buffer *cb[2];
+    ID3D11ShaderResourceView* views[2] = { scene, lut };
+    ID3D11ShaderResourceView* depth_views[2] = { NULL, NULL };
+    ID3D11ShaderResourceView* none[2] = { NULL, NULL };
+    D3D11_VIEWPORT vp = { 0, 0, (float)size, (float)size, 0, 1 };
+    memset(&pc, 0, sizeof pc);
+    pc.rect[0] = -1.0f, pc.rect[1] = 1.0f, pc.rect[2] = 1.0f, pc.rect[3] = -1.0f;
+    pc.uv[2] = pc.uv[3] = 1.0f;
+    cb[0] = constants(&pc, sizeof pc);
+    cb[1] = constants(lc, sizeof *lc);
+    depth_views[msaa ? 1 : 0] = depth;
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
+    ID3D11DeviceContext_OMSetBlendState(ctx, NULL, NULL, 0xFFFFFFFF);
+    ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+    ID3D11DeviceContext_IASetInputLayout(ctx, NULL);
+    ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(ctx, 2, 1, &cb[0]);
+    ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(ctx, 2, 1, &cb[0]);
+    ID3D11DeviceContext_PSSetConstantBuffers(ctx, 5, 1, &cb[1]);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 2, views);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 25, 2, depth_views);
+    ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &sampler);
+    ID3D11DeviceContext_Draw(ctx, 4, 0);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 25, 2, none);
+    ID3D11Buffer_Release(cb[0]);
+    ID3D11Buffer_Release(cb[1]);
+}
+
+static float depth_scene_z(int x, int y) { return 6.0f + 0.12f * (float)(y - SIZE / 2); }
+
+static float depth_value(int x, int y) { return JPT_LIGHTING_DEPTH_SCALE / depth_scene_z(x, y); }
+
+static void make_depth(float* out) {
+    for (int y = 0; y < SIZE; y++)
+        for (int x = 0; x < SIZE; x++) out[y * SIZE + x] = depth_value(x, y);
+}
+
+static float float_pixel(ID3D11Texture2D* t, UINT x, UINT y) {
+    ID3D11Texture2D* staging;
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE m;
+    float v = -1.0f;
+    ID3D11Texture2D_GetDesc(t, &d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(ID3D11Device_CreateTexture2D(dev, &d, NULL, &staging))) return v;
+    ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource*)staging, (ID3D11Resource*)t);
+    if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource*)staging, 0, D3D11_MAP_READ, 0, &m))) {
+        v = *(const float*)((const BYTE*)m.pData + y * m.RowPitch + x * 4);
+        ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource*)staging, 0);
+    }
+    ID3D11Texture2D_Release(staging);
+    return v;
+}
+
+static void write_ppm(const char* name, const uint32_t* bgra) {
+    char dir[512], path[640];
+    FILE* f;
+    snprintf(dir, sizeof dir, "%s/build/lighting-compare", JPT_SOURCE_DIR);
+    _mkdir(dir);
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    f = fopen(path, "wb");
+    if (!f) return;
+    fprintf(f, "P6\n%d %d\n255\n", SIZE, SIZE);
+    for (int i = 0; i < SIZE * SIZE; i++) {
+        unsigned char rgb[3] = { (unsigned char)channel(bgra[i], 16), (unsigned char)channel(bgra[i], 8),
+                                 (unsigned char)channel(bgra[i], 0) };
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    printf("lighting comparison: %s\n", path);
+}
+
+static void lighting_gpu_tests(void) {
+    ID3DBlob* vs_code = build("vs_quad", "vs_4_0");
+    ID3DBlob* present_code = build("ps_present", "ps_4_0");
+    ID3DBlob* light_code = build("ps_present_light", "ps_4_0");
+    ID3D11VertexShader* vs = NULL;
+    ID3D11PixelShader *present = NULL, *light = NULL;
+    ID3D11Texture2D *depth_tex, *scene_tex, *lut_tex, *target;
+    ID3D11ShaderResourceView *depth_srv, *scene_srv, *lut_srv;
+    ID3D11RenderTargetView* rtv = NULL;
+    ID3D11SamplerState* sampler = NULL;
+    D3D11_SAMPLER_DESC sd;
+    static float depth[SIZE * SIZE];
+    static uint32_t scene[SIZE * SIZE], lut_pixels[256], out[SIZE * SIZE], original[SIZE * SIZE];
+    uint32_t diffuse = 0x80808080u;
+    light_cb_t lc;
+    float pos[3], dx[3], dy[3], normal[3], expected, d0, d1;
+    int x = 20, y = 32;
+    CHECK(vs_code && present_code && light_code, "present and present_light compile");
+    if (!vs_code || !present_code || !light_code) return;
+    ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vs_code), ID3D10Blob_GetBufferSize(vs_code), NULL, &vs);
+    ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(present_code), ID3D10Blob_GetBufferSize(present_code),
+                                   NULL, &present);
+    CHECK(SUCCEEDED(ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(light_code),
+                                                   ID3D10Blob_GetBufferSize(light_code), NULL, &light)),
+          "the lighting pixel shader is created");
+    for (int i = 0; i < SIZE * SIZE; i++) scene[i] = diffuse;
+    for (int i = 0; i < 256; i++) lut_pixels[i] = 0xFF000000u | (uint32_t)i << 16 | (uint32_t)i << 8 | (uint32_t)i;
+    make_depth(depth);
+    depth_tex = texture(SIZE, SIZE, DXGI_FORMAT_R32_FLOAT, 1, D3D11_BIND_SHADER_RESOURCE, depth, SIZE * 4);
+    scene_tex = texture(SIZE, SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_BIND_SHADER_RESOURCE, scene, SIZE * 4);
+    lut_tex = texture(256, 1, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_BIND_SHADER_RESOURCE, lut_pixels, 256 * 4);
+    target = texture(SIZE, SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_BIND_RENDER_TARGET, NULL, 0);
+    depth_srv = view(depth_tex);
+    scene_srv = view(scene_tex);
+    lut_srv = view(lut_tex);
+    ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource*)target, NULL, &rtv);
+    memset(&sd, 0, sizeof sd);
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = 0.0f;
+    ID3D11Device_CreateSamplerState(dev, &sd, &sampler);
+    CHECK(vs && present && light && depth_srv && scene_srv && lut_srv && rtv && sampler,
+          "the lighting test resources exist");
+    CHECK(float_pixel(depth_tex, 20, 32) > 0.001f, "the depth texture holds the scene depth (%.4f)",
+          float_pixel(depth_tex, 20, 32));
+
+    memset(&lc, 0, sizeof lc);
+    lc.view[0] = lc.view[1] = 0.75f;
+    lc.view[2] = 0.2f;
+    lc.view[3] = 0.0f; /* no contact shadows in the relief test */
+    lc.misc[0] = JPT_LIGHTING_DEPTH_SCALE;
+    lc.misc[1] = 0.13f;
+    lc.misc[2] = 0.0f;
+    lc.misc[3] = JPT_LIGHTING_DEPTH_FLOOR;
+    lc.size[0] = lc.size[1] = (float)SIZE;
+    lc.size[2] = JPT_LIGHTING_FAR;
+    lc.size[3] = JPT_LIGHTING_CONTACT_DISTANCE;
+    lc.dir[0] = 0.6f, lc.dir[1] = 0.0f, lc.dir[2] = -0.8f, lc.dir[3] = 0.8f;
+    draw_present_light(rtv, vs, present, scene_srv, lut_srv, depth_srv, 0, &lc, SIZE, sampler);
+    read_all(target, original);
+    draw_present_light(rtv, vs, light, scene_srv, lut_srv, depth_srv, 0, &lc, SIZE, sampler);
+    read_all(target, out);
+    d0 = depth_value(x, y);
+    jpt_lighting_view_position(((float)x + 0.5f) / SIZE, ((float)y + 0.5f) / SIZE, d0, lc.view[0], lc.view[1], pos);
+    d1 = depth_value(x + 1, y);
+    jpt_lighting_view_position(((float)x + 1.5f) / SIZE, ((float)y + 0.5f) / SIZE, d1, lc.view[0], lc.view[1], dx);
+    d1 = depth_value(x, y + 1);
+    jpt_lighting_view_position(((float)x + 0.5f) / SIZE, ((float)y + 1.5f) / SIZE, d1, lc.view[0], lc.view[1], dy);
+    for (int i = 0; i < 3; i++) dx[i] -= pos[i], dy[i] -= pos[i];
+    jpt_lighting_normal(pos, dx, dy, normal);
+    expected = jpt_lighting_relief_gain(normal[0] * lc.dir[0] + normal[1] * lc.dir[1] + normal[2] * lc.dir[2],
+                                        lc.misc[1] * lc.dir[3]);
+    CHECK(abs(channel(out[y * SIZE + x], 16) - (int)lroundf(128.0f * expected)) <= 6,
+          "the shader's relief matches the shared maths: %d vs %.3f", channel(out[y * SIZE + x], 16), expected);
+    CHECK(channel(out[y * SIZE + x], 16) != channel(original[y * SIZE + x], 16), "Original and Enhanced differ");
+    write_ppm("original.ppm", original);
+    write_ppm("enhanced.ppm", out);
+
+    /* The whole frame is background: Enhanced is the original picture. */
+    memset(depth, 0, sizeof depth);
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource*)depth_tex, 0, NULL, depth, SIZE * 4, 0);
+    draw_present_light(rtv, vs, light, scene_srv, lut_srv, depth_srv, 0, &lc, SIZE, sampler);
+    read_all(target, out);
+    for (int i = 0; i < SIZE * SIZE; i++)
+        CHECK(channel(out[i], 16) == channel(original[i], 16), "the background keeps the original picture");
+    make_depth(depth);
+    ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource*)depth_tex, 0, NULL, depth, SIZE * 4, 0);
+
+    /* Contact shadows: a blocker between a floor pixel and a sun behind the camera darkens it. */
+    {
+        const int rx = 20, ry = 40;
+        float q[3], t, u, v;
+        int bx, by;
+        lc.view[3] = 0.34f;
+        lc.misc[1] = 0.0f;
+        lc.dir[0] = 0.0f, lc.dir[1] = 0.35f, lc.dir[2] = -0.94f, lc.dir[3] = 1.0f;
+        jpt_lighting_view_position(((float)rx + 0.5f) / SIZE, ((float)ry + 0.5f) / SIZE, depth_value(rx, ry), 0.75f, 0.75f,
+                                   pos);
+        t = 2.0f * (0.45f + 0.06f * sqrtf(pos[0] * pos[0] + pos[1] * pos[1] + pos[2] * pos[2]));
+        for (int k = 0; k < 3; k++) q[k] = pos[k] + lc.dir[k] * t;
+        u = jpt_lighting_screen_u(q[0], q[2], 0.75f);
+        v = jpt_lighting_screen_v(q[1], q[2], 0.75f);
+        bx = (int)(u * SIZE), by = (int)(v * SIZE);
+        CHECK(bx > 2 && bx < SIZE - 3 && by > 2 && by < SIZE - 3, "the blocker lands in the picture: %d, %d", bx, by);
+        if (bx > 2 && bx < SIZE - 3 && by > 2 && by < SIZE - 3)
+            for (int dy2 = -1; dy2 <= 1; dy2++)
+                for (int dx2 = -1; dx2 <= 1; dx2++)
+                    depth[(by + dy2) * SIZE + bx + dx2] = JPT_LIGHTING_DEPTH_SCALE / (q[2] - 0.35f);
+        ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource*)depth_tex, 0, NULL, depth, SIZE * 4, 0);
+        draw_present_light(rtv, vs, light, scene_srv, lut_srv, depth_srv, 0, &lc, SIZE, sampler);
+        read_all(target, out);
+        {
+            int shadowed = channel(out[ry * SIZE + rx], 16);
+            lc.view[3] = 0.0f;
+            draw_present_light(rtv, vs, light, scene_srv, lut_srv, depth_srv, 0, &lc, SIZE, sampler);
+            read_all(target, original);
+            CHECK(shadowed < channel(original[ry * SIZE + rx], 16), "the blocker darkens the receiver: %d < %d", shadowed,
+                  channel(original[ry * SIZE + rx], 16));
+            lc.view[3] = 0.34f;
+            lc.misc[1] = 0.0f;
+            draw_present_light(rtv, vs, light, scene_srv, lut_srv, depth_srv, 0, &lc, SIZE, sampler);
+            read_all(target, out);
+            write_ppm("shadows.ppm", out);
+            lc.misc[1] = 0.13f;
+            draw_present_light(rtv, vs, light, scene_srv, lut_srv, depth_srv, 0, &lc, SIZE, sampler);
+            read_all(target, out);
+            write_ppm("combined.ppm", out);
+        }
+    }
+
+    ID3D11ShaderResourceView_Release(lut_srv);
+    ID3D11ShaderResourceView_Release(scene_srv);
+    ID3D11ShaderResourceView_Release(depth_srv);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(depth_tex);
+    ID3D11Texture2D_Release(scene_tex);
+    ID3D11Texture2D_Release(lut_tex);
+    ID3D11Texture2D_Release(target);
+    ID3D11SamplerState_Release(sampler);
+    ID3D11PixelShader_Release(present);
+    ID3D11PixelShader_Release(light);
+    ID3D11VertexShader_Release(vs);
+    ID3D10Blob_Release(vs_code);
+    ID3D10Blob_Release(present_code);
+    ID3D10Blob_Release(light_code);
+}
+
 int main(void) {
     HMODULE dll = LoadLibraryA("d3dcompiler_47.dll");
     D3D_FEATURE_LEVEL level;
@@ -597,6 +838,7 @@ int main(void) {
         ID3D11PixelShader* const plain[3] = { fixed, water, sky };
         ao_tests(vs_code, vs, plain, linear);
     }
+    lighting_gpu_tests();
     /* The copy the water samples, from a multisampled scene: resolved, never read back by the game's path. */
     for (UINT samples = 1; samples <= 8; samples *= 2) {
         UINT quality = 0;

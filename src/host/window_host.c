@@ -81,6 +81,7 @@
 /* CUIWnd::DoModal's loop reads the pointer into its manager here before taking its messages, every frame. */
 #define UI_LOOP GVA(0x00417840)
 #define WM_HOST_PAD_MOUSE (WM_APP + 0x47)
+#define WM_HOST_ACTIVATION (WM_APP + 0x48)
 /* Gamepad keys are posted with a scan code no keyboard sends, so they never count as keyboard use. */
 #define PAD_SCAN_CODE 0xFEu
 #define PAD_KEY_DOWN ((LPARAM)(1u | (PAD_SCAN_CODE << 16)))
@@ -491,10 +492,22 @@ static void release_everything(void) {
 void window_host_input_changed(void) { update_input("host menu"); }
 
 void window_host_level_load_done(void) {
+    const char* what;
+    if (!s.game || !activation_after_load(&s.activation)) return;
+    what = s.activation.wanted ? "display restore" : "deactivation";
+    if (PostMessageA(s.game, WM_HOST_ACTIVATION, 0, 0))
+        host_log("focus", "deferred %s posted to the game's message loop", what);
+    else
+        host_log("focus", "deferred %s could not be posted (error %lu): the next activation brings the game up to date",
+                 what, GetLastError());
+}
+
+static LRESULT deliver_activation(HWND window) {
     int active;
-    if (!s.game || !activation_after_load(&s.activation, &active)) return;
-    host_log("focus", "deferred %s delivered after the level load", active ? "display restore" : "deactivation");
-    CallWindowProcA(s.game_proc, s.game, WM_ACTIVATEAPP, active, 0);
+    if (shutdown_host_driving(&s.shutdown) || !activation_delivery(&s.activation, loading_hd_level_loading(), &active))
+        return 0;
+    host_log("focus", "deferred %s delivered by the game's message loop", active ? "display restore" : "deactivation");
+    return CallWindowProcA(s.game_proc, window, WM_ACTIVATEAPP, active, 0);
 }
 
 void window_host_release_cursor(void) { release_everything(); }
@@ -1125,7 +1138,7 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
     if (action != KEY_HOST_MINIMAP && action != KEY_HOST_CHEATS && action != KEY_HOST_OBJECTIVES &&
         action != KEY_HOST_CONTROLS && action != KEY_HOST_FULLSCREEN &&
         action != KEY_HOST_CLOSE && action != KEY_HOST_SHOW_OBJECTIVE && action != KEY_HOST_FRAME_COUNTER &&
-        debug_menu_key(msg, wparam, lparam)) {
+        action != KEY_HOST_LIGHTING && debug_menu_key(msg, wparam, lparam)) {
         if (msg == WM_KEYDOWN && !repeat) log_key(msg, wparam, lparam, "host menu");
         return 0;
     }
@@ -1154,6 +1167,14 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
         return 0;
     case KEY_HOST_FRAME_COUNTER:
         window_host_toggle_frame_counter();
+        return 0;
+    case KEY_HOST_LIGHTING:
+        if (!host_perf_logging() || g.ui != GUEST_UI_GAMEPLAY) {
+            log_key(msg, wparam, lparam, "lighting comparison outside gameplay: consumed");
+            return 0;
+        }
+        debug_menu_notice(jpt_tr(jpt_lighting_toggle() ? "Lighting: Enhanced" : "Lighting: Original"));
+        host_log("lighting", "F12: %s for this session", jpt_lighting_enhanced() ? "Enhanced" : "Original");
         return 0;
     case KEY_HOST_CHEATS:
         overlay_request(OV_CHEATS, "F10");
@@ -1212,6 +1233,8 @@ static LRESULT CALLBACK host_proc(HWND window, UINT msg, WPARAM wparam, LPARAM l
     switch (msg) {
     case WM_HOST_PAD_MOUSE:
         return shutdown_host_driving(&s.shutdown) ? 0 : pad_mouse(window, wparam);
+    case WM_HOST_ACTIVATION:
+        return deliver_activation(window);
     case WM_KEYDOWN:
     case WM_KEYUP:
     case WM_SYSKEYDOWN:

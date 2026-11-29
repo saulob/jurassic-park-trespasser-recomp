@@ -380,11 +380,13 @@
     "QUALITY_DISTANCE_SCALE",
     "QUALITY_PIXEL_TOL_ADJ",
     "ROOT_QUALITY",
-    "QUALITY_SHADOWS"
+    "QUALITY_SHADOWS",
+    "QUALITY_DETAIL_REDUCTION"
    ],
    "files": [
     "terrain_quality.c",
-    "scene_options.c"
+    "scene_options.c",
+    "ce_gameplay.c"
    ],
    "set": "QualityTable"
   },
@@ -394,7 +396,8 @@
    ],
    "files": [
     "terrain_quality.c",
-    "scene_options.c"
+    "scene_options.c",
+    "ce_gameplay.c"
    ],
    "set": "QualityTable",
    "kind": "size"
@@ -1602,7 +1605,8 @@
     "LIGHT_INTENSITY"
    ],
    "files": [
-    "texhw_guest.c"
+    "texhw_guest.c",
+    "scene_light.c"
    ],
    "set": "LightList"
   },
@@ -1612,7 +1616,8 @@
     "PRESENCE_TURN"
    ],
    "files": [
-    "texhw_guest.c"
+    "texhw_guest.c",
+    "scene_light.c"
    ],
    "set": "LightDirection"
   },

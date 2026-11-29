@@ -50,6 +50,8 @@ SHADERS = [
     ("UI_FRAG", "ui.frag", "frag"),
     ("LIT_VERT", "lit.vert", "vert"),
     ("LIT_FRAG", "lit.frag", "frag"),
+    ("PRESENT_LIGHT_FRAG", "present_light.frag", "frag"),
+    ("PRESENT_LIGHT_MSAA_FRAG", "present_light_msaa.frag", "frag"),
 ]
 
 # The same sources built again with a define: (enum, source, stage, define). Their modules need the device features the

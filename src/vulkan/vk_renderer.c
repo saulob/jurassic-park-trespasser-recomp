@@ -9,6 +9,7 @@
 #include <SDL3/SDL_timer.h>
 
 #include "jpt_config.h"
+#include "jpt_lighting.h"
 #include "jpt_render_queue.h"
 #include "jpt_blob_cache.h"
 #include "jpt_worker_pool.h"
@@ -423,6 +424,8 @@ struct jpt_vk_renderer_s {
     VkPipeline ao_generate_pipe;
     VkPipeline ao_blur_pipe;
     VkPipeline ao_apply_pipe;
+    VkPipeline present_light_pipe;
+    VkPipeline present_light_msaa_pipe;
     VkPipeline overlay_blend_pipe;
     VkPipeline overlay_opaque_pipe;
 
@@ -494,6 +497,9 @@ struct jpt_vk_renderer_s {
     int ao_level;
     float ao_tan_half_h;
     int ao_gameplay;
+    int depth_readable;
+    int lighting_enabled;
+    jpt_lighting_params_t lighting;
     uint32_t debug_flags;
 
     jpt_vk_renderer_stats_t stats;
@@ -1319,6 +1325,26 @@ static void update_quad_ds_1(jpt_vk_renderer_t* r, VkDescriptorSet ds, VkImageVi
     r->ctx.vk.vkUpdateDescriptorSets(r->ctx.device, 1, &w, 0, NULL);
 }
 
+static void update_quad_ds_3(jpt_vk_renderer_t* r, VkDescriptorSet ds, VkImageView v0, VkSampler s0, VkImageView v1,
+                             VkSampler s1, VkImageView v2, VkSampler s2) {
+    VkDescriptorImageInfo ii[3] = {
+        { s0, v0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+        { s1, v1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+        { s2, v2, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+    };
+    VkWriteDescriptorSet w[3];
+    memset(w, 0, sizeof w);
+    for (uint32_t i = 0; i < 3; i++) {
+        w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[i].dstSet = ds;
+        w[i].dstBinding = i;
+        w[i].descriptorCount = 1;
+        w[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[i].pImageInfo = &ii[i];
+    }
+    r->ctx.vk.vkUpdateDescriptorSets(r->ctx.device, 3, w, 0, NULL);
+}
+
 static void update_quad_ds_2(jpt_vk_renderer_t* r, VkDescriptorSet ds, VkImageView v0, VkSampler s0, VkImageView v1,
                              VkSampler s1) {
     VkDescriptorImageInfo ii[2] = {
@@ -1471,8 +1497,8 @@ static int create_scene_targets(jpt_vk_renderer_t* r, uint32_t w, uint32_t h) {
     r->ctx.lifetime.framebuffers++;
 
     /* Update post/present descriptor sets */
-    update_quad_ds_2(r, r->present_ds, r->scene_resolved_view, r->linear_clamp_sampler, r->gamma_lut_view,
-                     r->nearest_clamp_sampler);
+    update_quad_ds_3(r, r->present_ds, r->scene_resolved_view, r->linear_clamp_sampler, r->gamma_lut_view,
+                     r->nearest_clamp_sampler, r->scene_depth_sample_view, r->nearest_clamp_sampler);
     update_quad_ds_1(r, r->ao_prep_ds, r->scene_depth_sample_view, r->nearest_clamp_sampler);
     update_quad_ds_1(r, r->ao_gen_ds, r->ao_lin_depth_view, r->nearest_clamp_sampler);
     update_quad_ds_2(r, r->ao_blur_h_ds, r->ao_raw_view, r->linear_clamp_sampler, r->ao_lin_depth_view,
@@ -2552,6 +2578,9 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
         !create_quad_pipeline(r, r->sc.present_pass, JPT_VK_SH_COPY_FRAG, 1, &r->copy_present_blend_pipe) ||
         !create_quad_pipeline(r, r->sc.present_pass, JPT_VK_SH_COPY_FRAG, 3, &r->copy_present_premul_pipe) ||
         !create_quad_pipeline(r, r->sc.present_pass, JPT_VK_SH_COPY_FRAG, 0, &r->copy_present_opaque_pipe) ||
+        !create_quad_pipeline(r, r->sc.present_pass, JPT_VK_SH_PRESENT_LIGHT_FRAG, 0, &r->present_light_pipe) ||
+        !create_quad_pipeline(r, r->sc.present_pass, JPT_VK_SH_PRESENT_LIGHT_MSAA_FRAG, 0,
+                              &r->present_light_msaa_pipe) ||
         !create_quad_pipeline(r, r->r32_rp,
                               r->active_msaa > 1 ? JPT_VK_SH_AO_PREPARE_MSAA_FRAG : JPT_VK_SH_AO_PREPARE_FRAG, 0,
                               &r->ao_prepare_pipe) ||
@@ -2639,6 +2668,8 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
     destroy_pipe(r, &r->copy_present_blend_pipe);
     destroy_pipe(r, &r->copy_present_premul_pipe);
     destroy_pipe(r, &r->copy_present_opaque_pipe);
+    destroy_pipe(r, &r->present_light_pipe);
+    destroy_pipe(r, &r->present_light_msaa_pipe);
     destroy_pipe(r, &r->ao_prepare_pipe);
     destroy_pipe(r, &r->ao_generate_pipe);
     destroy_pipe(r, &r->ao_blur_pipe);
@@ -3410,6 +3441,7 @@ int jpt_vk_renderer_begin_frame(jpt_vk_renderer_t* r) {
     r->scene_has_draws = 0;
     r->scene_has_depth_draws = 0;
     r->scene_behind_copied = 0;
+    r->depth_readable = 0;
     r->scene_resolved_ready = 0;
     r->ts_invalid_frame = 0;
     r->ts_segments = 0;
@@ -3584,6 +3616,12 @@ void jpt_vk_renderer_set_ao_params(jpt_vk_renderer_t* r, int level, float tan_ha
     r->ao_level = level;
     if (tan_half_h > 0.01f) r->ao_tan_half_h = tan_half_h;
     r->ao_gameplay = gameplay ? 1 : 0;
+}
+
+void jpt_vk_renderer_set_lighting(jpt_vk_renderer_t* r, int enabled, const jpt_lighting_params_t* params) {
+    if (!r) return;
+    r->lighting_enabled = enabled && params && jpt_lighting_params_valid(params) ? 1 : 0;
+    if (r->lighting_enabled) r->lighting = *params;
 }
 
 static void capture_scene_behind_for_water(jpt_vk_renderer_t* r) {
@@ -5021,8 +5059,17 @@ static void draw_quad(jpt_vk_renderer_t* r, VkPipeline pipe, VkDescriptorSet ds,
     vk->vkCmdDraw(r->cmd, 4, 1, 0, 0);
 }
 
-static void run_ao_pass(jpt_vk_renderer_t* r) {
+static void ensure_depth_readable(jpt_vk_renderer_t* r) {
     const jpt_vk_loader_t* vk = &r->ctx.vk;
+    VkImageAspectFlags aspect =
+        VK_IMAGE_ASPECT_DEPTH_BIT | (r->ctx.gpu.depth_has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+    if (r->depth_readable) return;
+    cmd_image_barrier(vk, r->cmd, r->scene_depth, aspect, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+    r->depth_readable = 1;
+}
+
+static void run_ao_pass(jpt_vk_renderer_t* r) {
     ao_preset_t preset;
     float tan_x = 0.0f, tan_y = 0.0f;
     ao_frame_t af;
@@ -5038,10 +5085,8 @@ static void run_ao_pass(jpt_vk_renderer_t* r) {
     if (!ao_frame_wanted(&af) || !ao_preset(r->ao_level, &preset)) return;
     if (!ao_view_tangents(r->ao_tan_half_h, r->rt_w, r->rt_h, &tan_x, &tan_y)) return;
 
-    VkImageAspectFlags depth_aspect =
-        VK_IMAGE_ASPECT_DEPTH_BIT | (r->ctx.gpu.depth_has_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
-    cmd_image_barrier(vk, r->cmd, r->scene_depth, depth_aspect, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+    ensure_depth_readable(r);
+    const jpt_vk_loader_t* vk = &r->ctx.vk;
 
     memset(&push, 0, sizeof push);
     push.pass_rect[0] = -1.0f;
@@ -6169,6 +6214,7 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
         upload_rgba_to_image(r, r->gamma_lut_img, &gl, 0, 0, 256, 1, 0, r->gamma_rgba, sizeof r->gamma_rgba);
         r->gamma_dirty = 0;
     }
+    if (r->lighting_enabled) ensure_depth_readable(r);
 
     /* Transition resolved scene for final presentation sampling */
     cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -6203,8 +6249,34 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
     jpt_vk_compute_geometry(r->cfg.guest_w, r->cfg.guest_h, r->rt_w, r->rt_h, r->present_extent.width,
                             r->present_extent.height, r->cfg.stretch, &r->geom);
 
-    draw_quad(r, r->present_pipe, r->present_ds, &push, (uint32_t)r->geom.present_rect.x,
-              (uint32_t)r->geom.present_rect.y, r->geom.present_rect.w, r->geom.present_rect.h);
+    {
+        VkPipeline present = r->present_pipe;
+        if (r->lighting_enabled && r->ao_gameplay && r->scene_has_depth_draws &&
+            r->scene_depth_sample_view != VK_NULL_HANDLE) {
+            jpt_lighting_params_t p = r->lighting;
+            float tan_x = 0.0f, tan_y = 0.0f;
+            if (ao_view_tangents(r->ao_tan_half_h, r->rt_w, r->rt_h, &tan_x, &tan_y)) {
+                present = r->active_msaa > 1 ? r->present_light_msaa_pipe : r->present_light_pipe;
+                push.pass_params[0] = JPT_LIGHTING_DEPTH_SCALE;
+                push.pass_params[1] = JPT_LIGHTING_DEPTH_FLOOR;
+                push.pass_params[2] = JPT_LIGHTING_FAR;
+                push.pass_params[3] = JPT_LIGHTING_CONTACT_DISTANCE;
+                push.pass_extra0[0] = p.light[0];
+                push.pass_extra0[1] = p.light[1];
+                push.pass_extra0[2] = p.light[2];
+                push.pass_extra0[3] = p.strength;
+                push.pass_extra1[0] = tan_x;
+                push.pass_extra1[1] = tan_y;
+                push.pass_extra1[2] = p.ambient;
+                push.pass_extra1[3] = p.contact;
+                push.pass_extra2[0] = (float)r->rt_w;
+                push.pass_extra2[1] = (float)r->rt_h;
+                push.pass_extra2[2] = p.relief;
+            }
+        }
+        draw_quad(r, present, r->present_ds, &push, (uint32_t)r->geom.present_rect.x,
+                  (uint32_t)r->geom.present_rect.y, r->geom.present_rect.w, r->geom.present_rect.h);
+    }
     if (r->video_active) record_video_final(r);
 
     for (size_t k = 0; k < sizeof k_layer_order / sizeof k_layer_order[0]; k++) {

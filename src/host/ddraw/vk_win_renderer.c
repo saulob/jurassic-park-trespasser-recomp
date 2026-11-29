@@ -15,6 +15,7 @@
 #include "jpt_renderer.h"
 #include "jpt_texhw.h"
 #include "renderer_backend.h"
+#include "scene_light.h"
 #include "target_sync.h"
 #include "texture_gpu_policy.h"
 #include "resource_workers.h"
@@ -3417,6 +3418,17 @@ static int vk_win_flip_untimed(dd_surface_t* front, int vsync) {
 
     jpt_vk_renderer_set_ao_params(V.vk, plan.draw_ao ? V.ao_level : JPT_AO_OFF, vkp_view_tan_half_height(),
                                   plan.draw_ao);
+    {
+        const scene_light_t* sun = scene_light_current();
+        jpt_lighting_params_t lp;
+        jpt_lighting_params_init(&lp, 1.0f, 1.0f);
+        if (sun->valid) {
+            memcpy(lp.light, sun->view, sizeof lp.light);
+            lp.strength = sun->intensity;
+            lp.ambient = sun->ambient;
+        }
+        jpt_vk_renderer_set_lighting(V.vk, jpt_lighting_enhanced() && sun->valid, &lp);
+    }
 
     jpt_vk_renderer_clear_layer(V.vk, JPT_LAYER_VIDEO_SUBTITLES);
     submit_frontend_and_ui_layers(&plan);
@@ -3866,6 +3878,7 @@ static int vk_win_texture_polygon(void* surface_iface, const gpu_texture_polygon
     c.bump[0] = V.poly.bump_table_offset;
     c.bump[1] = p->light_theta;
     c.bump[2] = V.poly.bump_clut_offset;
+    c.bump[3] = jpt_lighting_enhanced() ? 1u : 0u;
     if (!jpt_vk_renderer_poly_draw(V.vk, p->kind == GPU_POLYGON_BUMP, &c, p->count)) {
         V.poly.failed_draws++;
         return 0;

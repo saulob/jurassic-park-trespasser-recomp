@@ -99,6 +99,7 @@ static const struct {
     { "--world-detail", JPT_KEY_WORLD_DETAIL },
     { "--shader-cache", JPT_KEY_SHADER_CACHE },
     { "--bindless-textures", JPT_KEY_BINDLESS_TEXTURES },
+    { "--lighting", JPT_KEY_LIGHTING },
 };
 
 static void usage(void) {
@@ -123,7 +124,7 @@ static void usage(void) {
            "  --aspect-ratio, --msaa, --vsync, --display-mode, --monitor, --window-size, --presentation, --show-fps,\n"
            "  --performance-optimizations, --world-detail, --fps-limit,\n"
            "  --threaded-rendering, --frame-queue, --low-latency, --shader-cache, --bindless-textures (debugging),\n"
-           "  --skip-intro, --video-subtitles, --ambient-occlusion VALUE   override that setting for this run\n"
+           "  --skip-intro, --video-subtitles, --ambient-occlusion, --lighting VALUE   override that setting for this run\n"
            "  --build-info           print what this binary was built from (JSON), nothing else\n"
            "  --self-check           prove which features this binary holds (JSON); no window, no audio, no log, no guest code\n"
            "  --analyze-custom-level PACKAGE [--json]  print what the Custom Levels import makes of a ZIP, 7z, RAR or folder; nothing\n"

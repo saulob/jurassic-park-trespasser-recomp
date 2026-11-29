@@ -1513,6 +1513,7 @@ static void test_bump_math(void) {
             int written = bump_texel_rgb565(&c, texels[w.index], transparent, &ref);
             uint32_t shader = bump_shader_pixel(&span, x, &d, texels, &c, transparent);
             if (written ? shader != ref : shader != 0x10000u) pixel_differ++;
+
             bump_walk_step(&w, &d);
         }
     }
@@ -4554,6 +4555,7 @@ static void windows_activation(game_model_t* g, activation_defer_t* a, int loadi
     if (!defer || activation_message(a, loading, active)) game_activate(g, active);
 }
 
+/* Old delivery: WM_ACTIVATEAPP straight to the game when its load returns. */
 static void load_level(game_model_t* g, activation_defer_t* a, const int* changes, int count, int defer) {
     int active;
     g->pages_committed = 0;
@@ -4561,7 +4563,116 @@ static void load_level(game_model_t* g, activation_defer_t* a, const int* change
     for (int i = 0; i < count; i++) windows_activation(g, a, 1, changes[i], defer);
     g->surface_locked = 0;
     g->pages_committed = 1;
-    if (defer && activation_after_load(a, &active)) game_activate(g, active);
+    if (defer && activation_after_load(a) && activation_delivery(a, 0, &active)) game_activate(g, active);
+}
+
+/* The game's modal loop (0x00417840): pump, then step and draw only while active. A level load runs inside the step,
+ * whose draw follows unconditionally; drawing with the screen released is log 463's fault in sub_00555AB0. */
+typedef struct {
+    game_model_t g;
+    activation_defer_t a;
+    int game_active, posted, draws, draw_faults, synchronous;
+} loop_model_t;
+
+static void loop_activate(loop_model_t* m, int active) {
+    game_activate(&m->g, active);
+    m->game_active = active;
+}
+
+static void loop_windows(loop_model_t* m, int loading, int active) {
+    if (activation_message(&m->a, loading, active)) loop_activate(m, active);
+}
+
+static void loop_load_done(loop_model_t* m) {
+    int active;
+    if (!activation_after_load(&m->a)) return;
+    if (m->synchronous) {
+        if (activation_delivery(&m->a, 0, &active)) loop_activate(m, active);
+    } else {
+        m->posted++;
+    }
+}
+
+static void loop_pump(loop_model_t* m, int loading) {
+    int active;
+    for (; m->posted > 0; m->posted--)
+        if (activation_delivery(&m->a, loading, &active)) loop_activate(m, active);
+}
+
+static void loop_iteration(loop_model_t* m, const int* load_changes, int count) {
+    loop_pump(m, 0);
+    if (!m->game_active) return;
+    if (load_changes) {
+        m->g.pages_committed = 0;
+        for (int i = 0; i < count; i++) {
+            loop_windows(m, 1, load_changes[i]);
+            loop_pump(m, 1);
+        }
+        m->g.pages_committed = 1;
+        loop_load_done(m);
+    }
+    m->draws++;
+    if (!m->g.screen) m->draw_faults++;
+}
+
+static void loop_init(loop_model_t* m, int synchronous) {
+    memset(m, 0, sizeof *m);
+    m->g.screen = m->g.pages_committed = 1;
+    m->game_active = 1;
+    m->synchronous = synchronous;
+    activation_defer_init(&m->a);
+}
+
+static void test_activation_frame_loop(void) {
+    static const int away[] = { 0 };
+    static const int away_back[] = { 0, 1 };
+    static const int flicker[] = { 0, 1, 0, 1, 0 };
+    static const int back[] = { 1 };
+    loop_model_t m;
+
+    loop_init(&m, 1);
+    loop_iteration(&m, away, 1);
+    CHECK(m.draw_faults == 1); /* the delivery inside the frame step reproduces log 463 */
+
+    loop_init(&m, 0);
+    loop_iteration(&m, away, 1);
+    CHECK(m.draw_faults == 0 && m.draws == 1 && m.g.screen == 1 && m.posted == 1);
+    loop_iteration(&m, NULL, 0);
+    CHECK(m.draw_faults == 0 && m.draws == 1 && m.g.screen == 0 && !m.game_active); /* delivered by the pump: no draw */
+    loop_windows(&m, 0, 1);
+    loop_iteration(&m, NULL, 0);
+    CHECK(m.draw_faults == 0 && m.draws == 2 && m.g.screen == 1 && m.g.faults == 0); /* focus back: restored, drawn */
+
+    loop_init(&m, 0);
+    loop_iteration(&m, away_back, 2);
+    CHECK(m.posted == 0 && m.g.rebuilds == 0); /* away and back during the load: nothing posted */
+    loop_iteration(&m, flicker, 5);
+    CHECK(m.posted == 1 && m.draw_faults == 0);
+    loop_windows(&m, 0, 1); /* Windows reactivates before the posted delivery is pumped */
+    loop_iteration(&m, NULL, 0);
+    CHECK(m.g.screen == 1 && m.game_active && m.draw_faults == 0 && m.g.rebuilds == 0 && m.posted == 0);
+
+    loop_init(&m, 0);
+    loop_iteration(&m, away, 1);
+    m.g.pages_committed = 0;
+    loop_pump(&m, 1); /* a second load's own pump reaches the posted delivery: kept for after that load */
+    CHECK(m.a.deferred && !m.a.queued && m.g.screen == 1);
+    m.g.pages_committed = 1;
+    loop_load_done(&m);
+    loop_iteration(&m, NULL, 0);
+    CHECK(m.g.screen == 0 && m.draw_faults == 0 && m.draws == 1);
+
+    loop_init(&m, 0);
+    loop_iteration(&m, away, 1);
+    loop_iteration(&m, NULL, 0);
+    loop_windows(&m, 0, 1);
+    loop_iteration(&m, back, 1); /* a load while active, focus held: nothing deferred */
+    CHECK(m.posted == 0 && m.draw_faults == 0 && m.g.faults == 0 && m.draws == 2);
+    for (int i = 0; i < 60; i++) {
+        if (!m.game_active && i % 4 == 0) loop_windows(&m, 0, 1);
+        loop_iteration(&m, i % 3 ? NULL : (i % 2 ? away : away_back), i % 2 ? 1 : 2);
+    }
+    CHECK(m.draw_faults == 0 && m.g.faults == 0 && m.draws > 10 && m.g.rebuilds > 2);
 }
 
 static void test_activation_during_load(void) {
@@ -4600,15 +4711,19 @@ static void test_activation_during_load(void) {
     activation_defer_init(&a);
     CHECK(activation_message(&a, 0, 0) && a.game_active == 0); /* outside a load it goes through at once */
     CHECK(activation_message(&a, 0, 1) && a.game_active == 1);
-    CHECK(!activation_after_load(&a, &active) && active == -1); /* no load, nothing kept */
+    CHECK(!activation_after_load(&a) && !activation_delivery(&a, 0, &active) && active == -1); /* no load, nothing kept */
     CHECK(!activation_message(&a, 1, 0) && a.game_active == 1 && a.deferred);
     activation_delivered(&a, 1); /* the quit path reactivates the game itself */
-    CHECK(activation_after_load(&a, &active) && active == 0 && a.game_active == 0 && !a.deferred);
+    CHECK(activation_after_load(&a) && a.queued && !a.deferred && a.game_active == 1);
+    CHECK(!activation_after_load(&a)); /* posted once */
+    CHECK(activation_delivery(&a, 0, &active) && active == 0 && a.game_active == 0 && !a.queued);
+    CHECK(!activation_delivery(&a, 0, &active)); /* a duplicate posted message is ignored */
 }
 
 int main(void) {
     test_profile_activate();
     test_activation_during_load();
+    test_activation_frame_loop();
     test_window_title();
     test_hand_follow();
     test_hand_carrier_exact();

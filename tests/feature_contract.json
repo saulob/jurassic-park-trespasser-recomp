@@ -2560,6 +2560,47 @@
    }
   },
   {
+   "id": "lighting",
+   "name": "Lighting Enhanced (default) and Original: the engine's sun per pixel, directional relief, contact shadows, the F12 comparison and the saved setting",
+   "owner": "render",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "lighting_tests",
+      "file": "tests/lighting_tests.c",
+      "pattern": "JPT_KEY_LIGHTING"
+     },
+     {
+      "suite": "ce_gpu_tests",
+      "file": "tests/ce_gpu_tests.c",
+      "pattern": "ps_present_light"
+     },
+     {
+      "suite": "hotkey_tests",
+      "file": "tests/hotkey_tests.c",
+      "pattern": "KEY_HOST_LIGHTING"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "linux_d3d_tests",
+      "file": "tests/linux_d3d_tests.c",
+      "pattern": "test_lighting_setting"
+     }
+    ],
+    "runtime": [
+     "vulkan_backend"
+    ]
+   }
+  },
+  {
    "id": "texture-filtering",
    "name": "Texture filtering Original, Nearest (Unfiltered), Bilinear and Anisotropic 4x to 16x",
    "owner": "render",

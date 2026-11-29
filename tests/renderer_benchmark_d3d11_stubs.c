@@ -14,6 +14,10 @@
 #include "host_policy.h"
 
 uint32_t g_cur_func;
+ptrdiff_t g_mem_base;
+int guest_read32(uint32_t va, uint32_t* out) { (void)va; if (out) *out = 0; return 0; }
+int guest_readable(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; return 0; }
+int guest_writable(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; return 0; }
 uint32_t g_icall_trace[128];
 uint32_t g_icall_from[128];
 uint32_t g_icall_trace_idx;

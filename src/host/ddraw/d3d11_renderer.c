@@ -22,6 +22,8 @@
 #include "jpt_display.h"
 #include "jpt_present_policy.h"
 #include "jpt_lit.h"
+#include "jpt_lighting.h"
+#include "scene_light.h"
 #include "jpt_texhw.h"
 #include "loading_hd.h"
 #include "page_arena.h"
@@ -115,6 +117,10 @@ typedef struct {
     float depth, pad[3];
 } pass_constants_t;
 
+typedef struct {
+    float dir[4], view[4], misc[4], size[4], pad[4];
+} light_constants_t;
+
 typedef struct texture_pool texture_pool_t;
 
 /* A texture is a slice of a pool's array, or its own one-slice array (dynamic ones, and when no pool can take it). */
@@ -154,6 +160,9 @@ struct d3dr_target {
     ID3D11ShaderResourceView* stencil_srv;
     ID3D11Texture2D* packed;
     ID3D11RenderTargetView* packed_rtv;
+    ID3D11Texture2D* light_depth;
+    ID3D11ShaderResourceView* light_depth_srv;
+    ID3D11RenderTargetView* light_depth_rtv;
     ID3D11Texture2D* staging;
     ID3D11Texture2D* picture;
     ID3D11ShaderResourceView* picture_srv;
@@ -215,7 +224,7 @@ static struct {
     ID3D11VertexShader* vs_poly;
     ID3D11PixelShader* ps[D3D11_SHADER_COUNT];
     ID3D11InputLayout* layout;
-    ID3D11Buffer *vb, *ib, *cb_frame, *cb_draw, *cb_pass;
+    ID3D11Buffer *vb, *ib, *cb_frame, *cb_draw, *cb_pass, *cb_light;
     UINT vb_size, ib_size, vb_pos, ib_pos;
     unsigned vb_epoch, ib_epoch, bound_epoch;
     ID3D11BlendState* blend[2][14][14];
@@ -341,7 +350,7 @@ static struct {
     double qpc_ms;
     perf_window_t perf, total;
     struct { /* Session timings for the performance investigation */
-        perf_stat_t frame, present, assao_cpu, assao_gpu, water_cpu, poly_map, poly_fill;
+        perf_stat_t frame, present, assao_cpu, assao_gpu, light_cpu, water_cpu, poly_map, poly_fill;
         unsigned long long poly_reads, poly_reads_skipped, poly_w, poly_h, poly_pixels;
         double last_present, assao_gpu_last, prev_ms[PERF_COUNT], prev_selfmod, prev_sections[PS_COUNT], prev_water;
         unsigned long long skipped_by_caller[CPU_POLYGON_STORE_ONLY_CALLERS], prev_selfmod_entries, slow[3], stable_frames;
@@ -431,6 +440,12 @@ static struct {
         ID3D11BlendState* blend_opaque;
         d3dr_target_t* frame;
     } ao;
+    /* Enhanced lighting: the target presented this frame, and the engine's sun read on the guest thread. */
+    struct {
+        d3dr_target_t* scene;
+        jpt_lighting_params_t params;
+        unsigned long long frames;
+    } light;
 } R;
 
 enum { EFFECT_NONE, EFFECT_WATER, EFFECT_SKY, EFFECT_LIT };
@@ -856,6 +871,7 @@ static int create_static_objects(void) {
     R.cb_frame = make_buffer(16, D3D11_BIND_CONSTANT_BUFFER);
     R.cb_draw = make_buffer(sizeof(d3dt_draw_constants_t), D3D11_BIND_CONSTANT_BUFFER);
     R.cb_pass = make_buffer(sizeof(pass_constants_t), D3D11_BIND_CONSTANT_BUFFER);
+    R.cb_light = make_buffer(sizeof(light_constants_t), D3D11_BIND_CONSTANT_BUFFER);
     R.vb_pos = R.ib_pos = 0;
     R.blend_none = make_blend(0, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_ZERO,
                               D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE);
@@ -898,7 +914,7 @@ static int create_static_objects(void) {
         ID3D11Device_CreateShaderResourceView(R.dev, (ID3D11Resource*)R.gamma_tex, NULL, &R.gamma_srv);
     R.gamma_valid = 0;
     R.draw_cb_valid = R.frame_cb_valid = 0;
-    if (!R.vb || !R.ib || !R.cb_frame || !R.cb_draw || !R.cb_pass || !R.blend_none || !R.blend_overlay || !R.blend_nowrite ||
+    if (!R.vb || !R.ib || !R.cb_frame || !R.cb_draw || !R.cb_pass || !R.cb_light || !R.blend_none || !R.blend_overlay || !R.blend_nowrite ||
         !R.depth_write_always || !R.ao.cpu || !R.ao.blend_opaque || !R.raster_pass || !R.point_clamp || !R.linear_clamp ||
         !R.gamma_srv) {
         host_log("d3d11", "creating the renderer's buffers and states failed");
@@ -929,6 +945,7 @@ static void release_static_objects(void) {
     SAFE_RELEASE(R.cb_frame);
     SAFE_RELEASE(R.cb_draw);
     SAFE_RELEASE(R.cb_pass);
+    SAFE_RELEASE(R.cb_light);
     for (int a = 0; a < 2; a++)
         for (int b = 0; b < 14; b++)
             for (int c = 0; c < 14; c++) SAFE_RELEASE(R.blend[a][b][c]);
@@ -1425,6 +1442,9 @@ static void release_target_resources(d3dr_target_t* t) {
     SAFE_RELEASE(t->depth);
     SAFE_RELEASE(t->packed_rtv);
     SAFE_RELEASE(t->packed);
+    SAFE_RELEASE(t->light_depth_rtv);
+    SAFE_RELEASE(t->light_depth_srv);
+    SAFE_RELEASE(t->light_depth);
     SAFE_RELEASE(t->staging);
     SAFE_RELEASE(t->picture_srv);
     SAFE_RELEASE(t->raw_srv);
@@ -1555,17 +1575,25 @@ static int create_target_resources_with(d3dr_target_t* t, UINT samples) {
     create_depth(t, w, h, samples);
     t->packed = make_texture(t->legacy_w, t->legacy_h, DXGI_FORMAT_R16_UINT, 1, D3D11_USAGE_DEFAULT,
                              D3D11_BIND_RENDER_TARGET, 0, 1, 0);
+    if (R.ao.capable)
+        t->light_depth = make_texture(w, h, DXGI_FORMAT_R32_FLOAT, 1, D3D11_USAGE_DEFAULT,
+                                      D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
     t->staging = make_texture(t->legacy_w, t->legacy_h, DXGI_FORMAT_R16_UINT, 1, D3D11_USAGE_STAGING, 0,
                               D3D11_CPU_ACCESS_READ, 1, 0);
     t->picture = make_texture(t->legacy_w, t->legacy_h, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_USAGE_DEFAULT,
                               D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
-    if (!t->color || !t->single || !t->dsv || !t->packed || !t->staging || !t->picture) {
+    if (!t->color || !t->single || !t->dsv || !t->packed || !t->staging || !t->picture ||
+        (R.ao.capable && !t->light_depth)) {
         host_log("d3d11", "render target %ux%u (%ux MSAA) could not be created", w, h, samples);
         release_target_resources(t);
         return 0;
     }
     hr = ID3D11Device_CreateRenderTargetView(R.dev, (ID3D11Resource*)t->color, NULL, &t->rtv);
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateShaderResourceView(R.dev, (ID3D11Resource*)t->single, NULL, &t->single_srv);
+    if (SUCCEEDED(hr) && t->light_depth)
+        hr = ID3D11Device_CreateShaderResourceView(R.dev, (ID3D11Resource*)t->light_depth, NULL, &t->light_depth_srv);
+    if (SUCCEEDED(hr) && t->light_depth)
+        hr = ID3D11Device_CreateRenderTargetView(R.dev, (ID3D11Resource*)t->light_depth, NULL, &t->light_depth_rtv);
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateRenderTargetView(R.dev, (ID3D11Resource*)t->packed, NULL, &t->packed_rtv);
     if (SUCCEEDED(hr)) hr = ID3D11Device_CreateShaderResourceView(R.dev, (ID3D11Resource*)t->picture, NULL, &t->picture_srv);
     t->raw = make_texture(t->legacy_w, t->legacy_h, DXGI_FORMAT_R16_UINT, 1, D3D11_USAGE_DEFAULT,
@@ -4142,6 +4170,7 @@ static int d3d11_be_texture_polygon(void* surface_iface, const gpu_texture_polyg
     c.bump[0] = s_poly.bump_table_offset;
     c.bump[1] = p->light_theta;
     c.bump[2] = s_poly.bump_clut_offset;
+    c.bump[3] = jpt_lighting_enhanced() ? 1u : 0u;
     update_constants(s_poly.cb, &c, sizeof c);
     mark = R.ao.marking && t->stencil_srv;
     vp.TopLeftX = vp.TopLeftY = 0.0f;
@@ -4844,7 +4873,66 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &rtv, NULL);
     R.bound.valid = 0;
     set_pass(k_full_rect, k_full_uv, NULL, 0.0f);
-    draw_pass(R.ps[D3D11_SHADER_PS_PRESENT], srv, sampler, R.blend_none, NULL, width, height, NULL);
+    if (R.light.scene && R.light.scene->depth_srv && srv == R.light.scene->single_srv) {
+        const int64_t light_start = ticks();
+        light_constants_t lc;
+        ID3D11ShaderResourceView* depth[2] = { NULL, NULL };
+        const int msaa = R.light.scene->samples > 1;
+        memset(&lc, 0, sizeof lc);
+        memcpy(lc.dir, R.light.params.light, sizeof R.light.params.light);
+        lc.dir[3] = R.light.params.strength;
+        lc.view[0] = R.light.params.tan_half_x;
+        lc.view[1] = R.light.params.tan_half_y;
+        lc.view[2] = R.light.params.ambient;
+        lc.view[3] = R.light.params.contact;
+        lc.misc[0] = JPT_LIGHTING_DEPTH_SCALE;
+        lc.misc[1] = R.light.params.relief;
+        lc.misc[2] = (float)R.light.scene->samples;
+        lc.misc[3] = JPT_LIGHTING_DEPTH_FLOOR;
+        lc.size[0] = (float)R.light.scene->width;
+        lc.size[1] = (float)R.light.scene->height;
+        lc.size[2] = JPT_LIGHTING_FAR;
+        lc.size[3] = JPT_LIGHTING_CONTACT_DISTANCE;
+        update_constants(R.cb_light, &lc, sizeof lc);
+        /* The multisampled depth is copied to a single-sample texture first: a ps_4_0 shader cannot read a
+         * Texture2DMS of unknown sample count. */
+        {
+            D3D11_VIEWPORT vp = { 0, 0, (float)R.light.scene->width, (float)R.light.scene->height, 0.0f, 1.0f };
+            ID3D11ShaderResourceView* src[4] = { NULL, NULL, NULL, NULL };
+            ID3D11ShaderResourceView* none[4] = { NULL, NULL, NULL, NULL };
+            src[msaa ? (R.light.scene->samples >= 8 ? 3 : R.light.scene->samples >= 4 ? 2 : 1) : 0] =
+                R.light.scene->depth_srv;
+            ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &R.light.scene->light_depth_rtv, NULL);
+            ID3D11DeviceContext_RSSetViewports(RCTX, 1, &vp);
+            ID3D11DeviceContext_IASetInputLayout(RCTX, NULL);
+            ID3D11DeviceContext_IASetPrimitiveTopology(RCTX, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            ID3D11DeviceContext_VSSetShader(RCTX, R.vs_quad, NULL, 0);
+            ID3D11DeviceContext_VSSetConstantBuffers(RCTX, 2, 1, &R.cb_pass);
+            ID3D11DeviceContext_PSSetShader(RCTX, R.ps[D3D11_SHADER_PS_LIGHT_DEPTH], NULL, 0);
+            ID3D11DeviceContext_PSSetConstantBuffers(RCTX, 2, 1, &R.cb_pass);
+            ID3D11DeviceContext_PSSetConstantBuffers(RCTX, 5, 1, &R.cb_light);
+            ID3D11DeviceContext_PSSetShaderResources(RCTX, 25, 4, src);
+            {
+                const float factor[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                ID3D11DeviceContext_OMSetBlendState(RCTX, R.ao.blend_opaque, factor, 0xFFFFFFFF);
+            }
+            ID3D11DeviceContext_Draw(RCTX, 4, 0);
+            ID3D11DeviceContext_PSSetShaderResources(RCTX, 25, 4, none);
+            R.bound.valid = 0;
+            ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &rtv, NULL);
+            set_pass(k_full_rect, k_full_uv, NULL, 0.0f);
+        }
+        depth[0] = R.light.scene->light_depth_srv;
+        ID3D11DeviceContext_PSSetShaderResources(RCTX, 25, 1, depth);
+        ID3D11DeviceContext_PSSetConstantBuffers(RCTX, 5, 1, &R.cb_light);
+        draw_pass(R.ps[D3D11_SHADER_PS_PRESENT_LIGHT], srv, sampler, R.blend_none, NULL, width, height, NULL);
+        depth[0] = NULL;
+        ID3D11DeviceContext_PSSetShaderResources(RCTX, 25, 1, depth);
+        R.light.frames++;
+        perf_stat_add(&R.detail.light_cpu, elapsed_ms(light_start));
+    } else {
+        draw_pass(R.ps[D3D11_SHADER_PS_PRESENT], srv, sampler, R.blend_none, NULL, width, height, NULL);
+    }
     if (R.ao.frame) apply_ambient_occlusion(R.ao.frame, rtv);
     if (plan.draw_frontend_hd) {
         if (!draw_frontend(width, height) && pin.has_ui_layer) draw_ui_layer(width, height);
@@ -5452,6 +5540,10 @@ static void log_detail(void) {
                  100.0 * perf_section_total_ms((perf_section_t)i) / frames / per_frame);
     log_stat("ASSAO CPU submission", &R.detail.assao_cpu, frames, per_frame);
     log_stat("ASSAO GPU", &R.detail.assao_gpu, frames, per_frame);
+    if (R.light.frames) {
+        log_stat("Enhanced lighting CPU submission", &R.detail.light_cpu, R.light.frames, per_frame);
+        host_log("perf-detail", "Enhanced lighting: %llu frames, depth copy and present pass", R.light.frames);
+    }
     log_stat("water scene copy/resolve CPU submission", &R.detail.water_cpu, frames, per_frame);
     log_stable_breakdown();
     dd_methods_summary(R.frames_hw);
@@ -5534,10 +5626,28 @@ static int d3d11_be_flip(dd_surface_t* front, int vsync) {
     apply_sync(t, acts, NULL, READBACK_OTHER, exact);
     resolved_view(t);
     keep_last_frame(t);
+    R.light.scene = NULL;
+    if (jpt_lighting_enhanced()) {
+        const scene_light_t* sun = scene_light_current();
+        jpt_lighting_params_t p;
+        jpt_lighting_params_init(&p, 0.0f, 0.0f);
+        if (sun->valid) {
+            memcpy(p.light, sun->view, sizeof p.light);
+            p.strength = sun->intensity;
+            p.ambient = sun->ambient;
+        }
+        if (sun->valid && ao_view_tangents(widescreen_view_tan_half_height(), t->legacy_w, t->legacy_h, &p.tan_half_x,
+                                           &p.tan_half_y) &&
+            jpt_lighting_params_valid(&p)) {
+            R.light.params = p;
+            if (t->depth_srv && t->ao_scene && gameplay_now()) R.light.scene = t;
+        }
+    }
     R.ao.frame = ao_frame_for(t) ? t : NULL;
     present_view(d->window, t->single_srv, t->width, t->height, R.point_clamp, &d->gamma, vsync,
                  front->display_generation);
     R.ao.frame = NULL;
+    R.light.scene = NULL;
     t->ao_scene = 0;
     R.ao.marking = R.ao.level != JPT_AO_OFF && assao_ready();
     d->gamma_changed = 0;

@@ -5,6 +5,7 @@
 
 #include "ce_effects.h"
 #include "jpt_lit.h"
+#include "jpt_lighting.h"
 #include "jpt_texhw.h"
 #include "linux_d3d.h"
 #include "linux_ddraw.h"
@@ -776,6 +777,17 @@ static void test_hybrid(void) {
     CHECK(G.opaque_overlays == 1, "the first draw after it starts from that picture");
 }
 
+/* The same Lighting setting the launcher writes, read by the Linux host's Vulkan path. */
+static void test_lighting_setting(void) {
+    jpt_lighting_configure(JPT_LIGHTING_ENHANCED);
+    CHECK(jpt_lighting_enhanced(), "Lighting starts Enhanced on Linux too");
+    CHECK(jpt_lighting_toggle() == JPT_LIGHTING_ORIGINAL && !jpt_lighting_enhanced(), "the developer comparison reaches Original");
+    CHECK(jpt_lighting_toggle() == JPT_LIGHTING_ENHANCED, "and back");
+    jpt_lighting_configure(JPT_LIGHTING_ORIGINAL);
+    CHECK(!jpt_lighting_enhanced(), "a saved Original is kept");
+    jpt_lighting_configure(JPT_LIGHTING_ENHANCED);
+}
+
 static void test_cleanup(void) {
     lx_d3d_stats_t st;
     com(s_dev, DV_END, 1);
@@ -812,6 +824,7 @@ int main(void) {
     test_override();
     s_at = g_scratch + 0x40000;
     test_many_textures();
+    test_lighting_setting();
     s_at = g_scratch + 0x20000;
     test_water();
     test_sky();

@@ -16,6 +16,7 @@
 #include "perf_sections.h"
 #include "jpt_perf_policy.h"
 #include "resource_workers.h"
+#include "scene_light.h"
 #include "vk_context.h"
 #include "vk_renderer.h"
 
@@ -343,6 +344,17 @@ static void close_frame(void) {
     int queued = jpt_vk_renderer_threaded(g_vk.renderer), ok;
     if (!queued) fm_frame_rendered();
     jpt_vk_renderer_set_timings(g_vk.renderer, fm_detail());
+    {
+        const scene_light_t* sun = scene_light_current();
+        jpt_lighting_params_t lp;
+        jpt_lighting_params_init(&lp, 1.0f, 1.0f);
+        if (sun->valid) {
+            memcpy(lp.light, sun->view, sizeof lp.light);
+            lp.strength = sun->intensity;
+            lp.ambient = sun->ambient;
+        }
+        jpt_vk_renderer_set_lighting(g_vk.renderer, jpt_lighting_enhanced() && sun->valid, &lp);
+    }
     ok = jpt_vk_renderer_end_and_present(g_vk.renderer);
     if (ok && !queued) fm_note_present((double)(perf_section_begin() - start) / 1e6);
     if (queued) {

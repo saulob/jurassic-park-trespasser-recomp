@@ -812,6 +812,34 @@
    }
   },
   {
+   "file": "src/host/ce_gameplay.c",
+   "name": "QUALITY_STRIDE",
+   "value": "0x5C",
+   "struct": "QualityTable",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "QualityTable: the array's stride 0x5c is built by the same address arithmetic (33 accesses in 1.0.116, 33 here)"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "QualityTable: the array's stride 0x5c is built by the same address arithmetic (33 accesses in 1.0.116, 34 here)"
+   }
+  },
+  {
+   "file": "src/host/ce_gameplay.c",
+   "name": "QUALITY_DETAIL_REDUCTION",
+   "value": "0x24",
+   "struct": "QualityTable",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "QualityTable: 21 functions, 0 without a counterpart; +0x24 used by 2 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "QualityTable: 21 functions, 0 without a counterpart; +0x24 used by 2 identical functions"
+   }
+  },
+  {
    "file": "src/host/ce_graphics.c",
    "name": "SKY_FOG_HIGH",
    "value": "0x2C",
@@ -5297,6 +5325,90 @@
    }
   },
   {
+   "file": "src/host/scene_light.c",
+   "name": "NODE_VALUE",
+   "value": "0x8",
+   "struct": "LightList",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x8 used by 2 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x8 used by 2 identical functions"
+   }
+  },
+  {
+   "file": "src/host/scene_light.c",
+   "name": "INSTANCE_RENDER",
+   "value": "0x28",
+   "struct": "LightList",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x28 used by 1 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x28 used by 1 identical functions"
+   }
+  },
+  {
+   "file": "src/host/scene_light.c",
+   "name": "RENDER_LIGHT",
+   "value": "0x8",
+   "struct": "LightList",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x8 used by 2 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x8 used by 2 identical functions"
+   }
+  },
+  {
+   "file": "src/host/scene_light.c",
+   "name": "LIGHT_PRESENCE",
+   "value": "0x8",
+   "struct": "LightDirection",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "LightDirection: 1 functions, 0 without a counterpart; +0x8 used by 1 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "LightDirection: 1 functions, 0 without a counterpart; +0x8 used by 1 identical functions"
+   }
+  },
+  {
+   "file": "src/host/scene_light.c",
+   "name": "LIGHT_INTENSITY",
+   "value": "0x10",
+   "struct": "LightList",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x10 used by 2 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x10 used by 2 identical functions"
+   }
+  },
+  {
+   "file": "src/host/scene_light.c",
+   "name": "PRESENCE_TURN",
+   "value": "0xC",
+   "struct": "LightDirection",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "LightDirection: 1 functions, 0 without a counterpart; +0xc used by 1 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "LightDirection: 1 functions, 0 without a counterpart; +0xc used by 1 identical functions"
+   }
+  },
+  {
    "file": "src/host/scene_options.c",
    "name": "FOG_INT_TABLE",
    "value": "0x1C",
@@ -6468,90 +6580,6 @@
    }
   },
   {
-   "file": "src/host/texhw_guest.c",
-   "name": "NODE_VALUE",
-   "value": "0x8",
-   "struct": "LightList",
-   "es-117": {
-    "status": "unmoved",
-    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x8 used by 2 identical functions"
-   },
-   "ptbr-117": {
-    "status": "unmoved",
-    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x8 used by 2 identical functions"
-   }
-  },
-  {
-   "file": "src/host/texhw_guest.c",
-   "name": "INSTANCE_RENDER",
-   "value": "0x28",
-   "struct": "LightList",
-   "es-117": {
-    "status": "unmoved",
-    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x28 used by 1 identical functions"
-   },
-   "ptbr-117": {
-    "status": "unmoved",
-    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x28 used by 1 identical functions"
-   }
-  },
-  {
-   "file": "src/host/texhw_guest.c",
-   "name": "RENDER_LIGHT",
-   "value": "0x8",
-   "struct": "LightList",
-   "es-117": {
-    "status": "unmoved",
-    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x8 used by 2 identical functions"
-   },
-   "ptbr-117": {
-    "status": "unmoved",
-    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x8 used by 2 identical functions"
-   }
-  },
-  {
-   "file": "src/host/texhw_guest.c",
-   "name": "LIGHT_PRESENCE",
-   "value": "0x8",
-   "struct": "LightDirection",
-   "es-117": {
-    "status": "unmoved",
-    "evidence": "LightDirection: 1 functions, 0 without a counterpart; +0x8 used by 1 identical functions"
-   },
-   "ptbr-117": {
-    "status": "unmoved",
-    "evidence": "LightDirection: 1 functions, 0 without a counterpart; +0x8 used by 1 identical functions"
-   }
-  },
-  {
-   "file": "src/host/texhw_guest.c",
-   "name": "LIGHT_INTENSITY",
-   "value": "0x10",
-   "struct": "LightList",
-   "es-117": {
-    "status": "unmoved",
-    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x10 used by 2 identical functions"
-   },
-   "ptbr-117": {
-    "status": "unmoved",
-    "evidence": "LightList: 4 functions, 0 without a counterpart; +0x10 used by 2 identical functions"
-   }
-  },
-  {
-   "file": "src/host/texhw_guest.c",
-   "name": "PRESENCE_TURN",
-   "value": "0xC",
-   "struct": "LightDirection",
-   "es-117": {
-    "status": "unmoved",
-    "evidence": "LightDirection: 1 functions, 0 without a counterpart; +0xc used by 1 identical functions"
-   },
-   "ptbr-117": {
-    "status": "unmoved",
-    "evidence": "LightDirection: 1 functions, 0 without a counterpart; +0xc used by 1 identical functions"
-   }
-  },
-  {
    "file": "src/host/tutorial_prompts.c",
    "name": "RASTER_WIDTH",
    "value": "0x8",
@@ -7627,9 +7655,9 @@
    "value": "0x4",
    "literal": true,
    "lines": [
-    93,
-    128,
-    133
+    120,
+    156,
+    161
    ],
    "es-117": {
     "status": "unmoved",
@@ -7881,8 +7909,10 @@
    "value": "0x8",
    "literal": true,
    "lines": [
-    172,
-    186
+    148,
+    149,
+    223,
+    237
    ],
    "es-117": {
     "status": "unmoved",
@@ -7901,8 +7931,8 @@
    "value": "0xC",
    "literal": true,
    "lines": [
-    173,
-    191
+    224,
+    242
    ],
    "es-117": {
     "status": "unmoved",
@@ -7921,8 +7951,8 @@
    "value": "0x10",
    "literal": true,
    "lines": [
-    174,
-    187
+    225,
+    238
    ],
    "es-117": {
     "status": "unmoved",

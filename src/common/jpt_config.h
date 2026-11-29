@@ -10,6 +10,7 @@
 #include "jpt_gamepad.h"
 #include "jpt_gpu.h"
 #include "jpt_l10n.h"
+#include "jpt_lighting.h"
 #include "jpt_renderer.h"
 
 #ifdef __cplusplus
@@ -74,6 +75,8 @@ extern "C" {
 /* The original game's distance fog and terrain shadows, in every renderer. */
 #define JPT_KEY_FOG_ENABLED "fog_enabled"
 #define JPT_KEY_SHADOWS_ENABLED "shadows_enabled"
+/* jpt_lighting.h: the original lighting or the enhanced directional lighting and contact shadows. */
+#define JPT_KEY_LIGHTING "lighting"
 #define JPT_KEY_MINIMAP "minimap"
 #define JPT_KEY_COMPASS "compass"
 #define JPT_KEY_WAYPOINTS "waypoints"
@@ -183,6 +186,7 @@ typedef struct {
     int enhanced_sky;
     int fog_enabled;
     int shadows_enabled;
+    int lighting;             /* JPT_LIGHTING_* */
     int minimap;
     int compass;
     int waypoints;
@@ -208,7 +212,7 @@ typedef struct {
 enum { JPT_WORLD_DETAIL_STANDARD, JPT_WORLD_DETAIL_HIGH, JPT_WORLD_DETAIL_MAXIMUM, JPT_WORLD_DETAIL_COUNT };
 extern const char* const jpt_world_detail_keys[JPT_WORLD_DETAIL_COUNT];
 
-#define JPT_SETTING_COUNT (37 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
+#define JPT_SETTING_COUNT (38 + JPT_CHEAT_PERSISTENT_COUNT + JPT_GAMEPAD_SETTING_COUNT)
 extern const jpt_setting_t jpt_settings[JPT_SETTING_COUNT];
 
 void jpt_config_defaults(jpt_config_t* c);

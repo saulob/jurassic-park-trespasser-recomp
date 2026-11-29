@@ -113,15 +113,19 @@ typedef enum {
     KEY_HOST_SHOW_OBJECTIVE,
     KEY_HOST_QUICK_SAVE,
     KEY_HOST_QUICK_LOAD,
-    KEY_HOST_FRAME_COUNTER
+    KEY_HOST_FRAME_COUNTER,
+    KEY_HOST_LIGHTING
 } key_action_t;
 
 /* msg is WM_KEYDOWN/WM_KEYUP/WM_SYSKEYDOWN/WM_SYSKEYUP; repeat is lParam bit 30. F2 is the controls card (unused by
  * the game: CGameWnd's key table 0x0040C220 gives it no action), as are F3, Objectives, and F4 without Alt, Show
- * Objective; F6 toggles the frame counter; F12, the game's controls window, is not passed on. */
+ * Objective; F6 toggles the frame counter; F12, the game's controls window, is not passed on, and under --perf-log it
+ * switches the lighting comparison. */
 key_action_t key_policy(unsigned msg, unsigned vk, int repeat, int ctrl, int alt);
 /* The Quick Save and Quick Load keys (trespasser.ini); they win over the port's other uses of the same key. */
 void key_policy_set_quick_keys(unsigned save_vk, unsigned load_vk);
+/* The developer keys (F12 under --perf-log); off they are dropped as before. */
+void key_policy_set_dev_keys(int on);
 /* Esc and F1 open a window of the game over gameplay: the cursor is freed before it opens. */
 int key_opens_game_window(unsigned msg, unsigned vk, int repeat);
 
@@ -137,18 +141,23 @@ void open_press_reset(open_press_t* p);
 /* The game's WM_ACTIVATEAPP handler (0x0040EFE0) releases its screen when deactivated and, reactivated, recreates the
  * display and the renderer, which rebuilds the sky texture from its source raster. During a level load that raster's
  * pixels are in the level's paged memory, which the loader thread is still committing, so the game must not see a
- * change of activation until the load ends: then it gets the last one, if it differs from what it saw. */
+ * change of activation until the load ends. The load ends inside the game's frame step, after its loop (0x00417840)
+ * checked the active flag and before it draws: deactivated there, a draw would run through the released screen
+ * (log 463). The change is posted and delivered by the game's own message loop, where Windows delivers it. */
 typedef struct {
     int game_active; /* what the game last saw */
     int wanted;      /* what Windows said last */
     int deferred;    /* a change arrived during the load */
+    int queued;      /* posted to the game's message loop, not delivered yet */
 } activation_defer_t;
 
 void activation_defer_init(activation_defer_t* a);
 /* WM_ACTIVATEAPP from Windows: 1 when the game gets it now. */
 int activation_message(activation_defer_t* a, int loading, int active);
-/* The load ended: 1 when the game must now get WM_ACTIVATEAPP with *active. */
-int activation_after_load(activation_defer_t* a, int* active);
+/* The load ended: 1 when a delivery must be posted to the game's message loop. */
+int activation_after_load(activation_defer_t* a);
+/* The posted delivery reached the game's message loop: 1 when the game must now get WM_ACTIVATEAPP with *active. */
+int activation_delivery(activation_defer_t* a, int loading, int* active);
 /* The host itself sent the game WM_ACTIVATEAPP. */
 void activation_delivered(activation_defer_t* a, int active);
 void open_press_keydown(open_press_t* p, unsigned vk, int repeat, int gameplay, unsigned depth);

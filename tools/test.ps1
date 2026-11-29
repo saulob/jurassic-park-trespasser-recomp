@@ -254,7 +254,7 @@ Add-Exes $s @(
     , @('app_identity_tests', 'SDL application metadata identifier and embedded 256x256 window icon on SDL dummy video driver', 10)
     , @('hotkey_tests', 'the port hotkey table both hosts read: F2 to F11, Alt+F4, repeats, modifiers and the Quick keys winning over the table', 40)
     , @('input_context_tests', 'the input context read from the game window stack (video, menu, loader, level, pause), input state, relative mouse and pointer decisions', 40)
-    , @('host_tests', 'input and capture state machine, hotkeys, shutdown, Safe Mode, filesystem mapping, readbacks, D3D6 to D3D11 translation, shaders, hand and physics', 400000)
+    , @('host_tests', 'input and capture state machine, deferred activation through the game''s frame loop, hotkeys, shutdown, Safe Mode, filesystem mapping, readbacks, D3D6 to D3D11 translation, shaders, hand and physics', 400000)
     , @('engine_heaps_tests', 'the lifted arrays and heaps full, past full and out of memory: the load ends before anything is written, the guard is never reached', 160)
     , @('x87_tests', 'the patched runtime: x87 ring, inline rounding, per-site call cache', 50)
     , @('x64_tests', 'x64 groundwork: guest address space, pointer marshalling, leak detection, COM handles', 0, @{ Arch = 'x64' })
@@ -287,9 +287,10 @@ Add-Exes $s @(
 
 $s = 'Graphics'
 Add-Exes $s @(
+    , @('lighting_tests', 'Lighting Enhanced (default) and Original: keys, saved Original, missing-key default, Reset to Default, the developer override, view-space reconstruction, normals, relief and contact shadows', 50)
     , @('ao_tests', 'ambient occlusion levels, configuration and the ASSAO pass on a WARP device', 150)
     , @('ao_fog_tests', 'ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device: levels, vegetation, sky, translucency, gamma, MSAA, resize, device recreation, threaded rendering against the guest thread pixel for pixel', 150)
-    , @('ce_gpu_tests', 'water refraction and enhanced sky shaders on a WARP device', 50)
+    , @('ce_gpu_tests', 'water refraction, enhanced sky and enhanced lighting shaders on a WARP device', 50)
     , @('video_tests', 'HD video presentation and GPU passes on a WARP device', 300)
     , @('video_focus_tests', 'video focus and pause policy', 20)
     , @('water_tests', 'host water, occlusion, polygon and bump kernels against the lifted functions, byte for byte', 0, @{ QuickArguments = @('--quick') })

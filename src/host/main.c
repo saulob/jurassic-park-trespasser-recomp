@@ -192,6 +192,7 @@ static void usage(void) {
            "                  [--window-size auto|WxH] [--presentation letterbox|stretch] [--show-fps on|off]\n"
            "                  [--skip-intro on|off] [--ambient-occlusion off|low|medium|high|ultra]\n"
            "                  [--performance-optimizations on|off] [--world-detail standard|high|maximum]\n"
+           "                  [--lighting original|enhanced]\n"
            "                  [--threaded-rendering on|off] [--frame-queue 1|2] [--low-latency on|off]\n"
            "                  [--fps-limit unlimited|30|60|90|120|144|165|240|monitor]\n"
            "                  [--shader-cache on|off] [--bindless-textures on|off]\n"
@@ -260,6 +261,7 @@ static int parse_options(int argc, char** argv, options_t* o) {
         { "--fps-limit", JPT_KEY_FPS_LIMIT },
         { "--performance-optimizations", JPT_KEY_PERFORMANCE_OPTIMIZATIONS },
         { "--world-detail", JPT_KEY_WORLD_DETAIL },
+        { "--lighting", JPT_KEY_LIGHTING },
         { "--shader-cache", JPT_KEY_SHADER_CACHE },
         { "--bindless-textures", JPT_KEY_BINDLESS_TEXTURES },
     };
@@ -343,6 +345,7 @@ static int parse_options(int argc, char** argv, options_t* o) {
             o->lifted_water = 1;
         } else if (!strcmp(argv[i], "--perf-log")) {
             host_perf_logging_enable();
+            key_policy_set_dev_keys(1);
             fm_set_detail(1);
         } else if (!strcmp(argv[i], "--watchdog") && i + 1 < argc) {
             o->watchdog_seconds = strtoul(argv[++i], NULL, 0);
@@ -500,8 +503,12 @@ static void log_settings(const jpt_config_t* c, jpt_size_t box, int monitor_w, i
              jpt_renderer_key((jpt_renderer_t)c->renderer), jpt_filter_keys[c->texture_filter],
              c->renderer == JPT_RENDERER_SOFTWARE ? " (not used: the software renderer samples textures itself)" : "",
              c->msaa, c->vsync ? "on" : "off", jpt_ao_names[c->ambient_occlusion]);
-    host_log("settings", "%s; frame rate limit %s; World Detail %s", policy_line, jpt_fps_limit_keys[c->fps_limit],
-             jpt_world_detail_keys[c->world_detail]);
+    host_log("settings", "%s; frame rate limit %s; World Detail %s; Lighting %s%s", policy_line,
+             jpt_fps_limit_keys[c->fps_limit], jpt_world_detail_keys[c->world_detail],
+             jpt_lighting_names[c->lighting],
+             c->renderer == JPT_RENDERER_SOFTWARE && c->lighting != JPT_LIGHTING_ORIGINAL
+                 ? " (not used: the software renderer keeps the original lighting)"
+                 : "");
     if (box.width > 0) {
         const char* hw_name = (c->renderer == JPT_RENDERER_VULKAN)  ? "Vulkan"
                               : (c->renderer == JPT_RENDERER_D3D11) ? "D3D11"

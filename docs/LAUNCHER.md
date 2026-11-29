@@ -122,7 +122,7 @@ opening `https://github.com/sponsors/saulob` in the browser and nothing else), Q
 | Play | status card, Game version (with more than one installed), Game files (Import Disc Image, Import Existing Installation, Add the Disc's Folder for an incomplete one, Reinstall, progress and Cancel), Remove version, Show this launcher |
 | Custom Levels | Import ZIP / 7z / RAR, Import Folder, Link External Folder and their outcome (reason, Bug Report, Close), Installed levels (N) and their order (newest, oldest, name), listed off the UI thread behind `Loading custom levels...` (imports show their phase, percentage and Cancel in place of the import buttons), one row per level, the start level first: name, scene, where it comes from (Imported Archive, Imported Folder, External Folder and its path), status in its colour (Ready in green, Limited Compatibility in yellow, Invalid / Unsafe in red, Folder unavailable) and Compatibility details with each reason and its kind; Play when Ready, Play Anyway when Limited Compatibility or when a Ready level leads to such levels (Compatibility Warning: the reasons, Cancel by default, Play Anyway for that start alone; mouse, keyboard and controller), nothing that starts an Invalid / Unsafe level; Readme when it can be played; Bug Report, the compatibility report, when it is not Ready (this session's log, [CUSTOM_LEVELS](CUSTOM_LEVELS.md#compatibility-report-and-bug-report)), Readme (only with instructions; opens the original file in the system's application), Open Folder, Delete for an imported package; Rescan and Unlink for a linked one, Relocate Folder and Unlink when its folder is gone ([CUSTOM_LEVELS](CUSTOM_LEVELS.md#linked-folders)) |
 | Display | Display mode, Window size, Monitor, Aspect ratio, Presentation |
-| Graphics | Renderer, Graphics card, Render resolution, Field of view, Anti-aliasing, Ambient occlusion, Fog, Shadows, Water refraction, Enhanced sky, World detail, Texture filtering, VSync, Frame rate limit, Performance optimizations |
+| Graphics | Renderer, Graphics card, Render resolution, Field of view, Anti-aliasing, Ambient occlusion, Fog, Shadows, Lighting, Water refraction, Enhanced sky, World detail, Texture filtering, VSync, Frame rate limit, Performance optimizations |
 | Gameplay | Language, Enable Minimap, Enable Compass, Enable Waypoints, Skip Intro, Video subtitles, Frame rate in title, Frame counter, Render resolution in title; Trespasser CE: Dual stow, Active AI |
 | Controls | Gamepad (the controller connected now and its status, Controller glyphs, Look sensitivity X/Y, Invert look Y, Stick and Trigger deadzone); Gamepad controls (what every button does with the current bindings, in the shown glyph style); Gamepad bindings (one per action, Gamepad defaults); Keyboard & Mouse (Mouse sensitivity, Invert mouse, then every action with the keys the game loads from its `KeyMap`, including the mouse combinations for the hand); Port hotkeys (Quick Save and Quick Load, which can be changed, then the fixed ones; [CONTROLS](CONTROLS.md)) |
 | Cheats | Movement Speed, Jump Height, Invulnerability, Infinite Ammo, Freeze Dinosaurs, Super Health: what every session starts with ([Cheats](#cheats)) |
@@ -536,6 +536,7 @@ is not part of this work.
   ones alike. The game's table ends in zeros, so 8 and 9 light everything alike; the game reads those two as 7 (`registry.c`,
   `linux_advapi32.c`; the stored value is kept). An object casts one unless its level says `Shadow` = False or it is beyond its
   `ShadowCulling` (30 or 40 m for most plants).
+- **Lighting** (key `lighting`: `enhanced`, `original`; Enhanced by default; Direct3D 11 and Vulkan, greyed out with Software and kept; `--lighting` for one run). Enhanced reads the engine's own active light list (`ACTIVE_LIGHTS`, 0x00740718) and the camera's view corners, giving the composite sun's direction, strength and ambient; the 3D scene's depth is then read per pixel to reconstruct view-space positions and approximate normals, add a smooth directional relief that keeps the texture colours, and march eight steps along the sun for soft screen-space contact shadows, with a distance fade and a depth bias. The reconstructed normals are an approximation from the depth buffer, not mesh normals; the engine's own bump-mapped and normal-mapped polygons keep their per-pixel lighting and receive the Enhanced bump sheen, while Original leaves them exactly as retail. The pass runs only over the 3D scene, after the scene is presented and before the game's UI layer and the host's overlays, so HUD, minimap, menus, subtitles and videos never receive it. It runs before Intel ASSAO, which still darkens the result where its own stencil is open. Original does not add a pass or a resource. A saved `original` is kept; a configuration without the key, and Reset to Default, use Enhanced. The software renderer always keeps the original lighting.
 - **Water refraction** (key `water_refraction`, On by default; Direct3D 11 and Vulkan, greyed out with Software and kept; on Linux
   it needs the Vulkan renderer, docs/LINUX.md):
   after Trespasser CE's refractive water. The game writes CEntityWater's rows (`water_rows`, 0x0060E3F0, from
@@ -751,11 +752,11 @@ Quick Save and Quick Load are not options: they are always available, with their
 
 Not listed: **Experimental AI behaviours** (CE's `EnableAiActivityEx`) are not applicable to the retail executable: the
 14 activity classes it enables do not exist in it at all, so there is nothing to switch on. There is no **Bump mapping**
-option: the original bump maps are already drawn by the game's own bump spans into the Direct3D 11 frame, exactly as
-retail.
+option: the original bump maps are already drawn by the game's own bump spans into the Direct3D 11 frame; Enhanced
+Lighting keeps their detail and adds a bounded directional sheen.
 
 Vanilla (closest to retail): Dual stow Off, Active AI Original, Water refraction Off, Enhanced sky Off, Maximum object
-detail Off, Ambient occlusion Off. Quick Save / Quick Load and the bug fixes stay.
+detail Off, Ambient occlusion Off, Lighting Original. Quick Save / Quick Load and the bug fixes stay.
 
 ## Next targets (not in this work)
 

@@ -113,11 +113,14 @@ int input_should_clip(input_state_t state, int pointer_in_view, int button_held)
 }
 
 static unsigned s_quick_save_vk = 0x76, s_quick_load_vk = 0x77;
+static int s_dev_keys;
 
 void key_policy_set_quick_keys(unsigned save_vk, unsigned load_vk) {
     s_quick_save_vk = save_vk;
     s_quick_load_vk = load_vk != save_vk ? load_vk : 0;
 }
+
+void key_policy_set_dev_keys(int on) { s_dev_keys = on != 0; }
 
 key_action_t key_policy(unsigned msg, unsigned vk, int repeat, int ctrl, int alt) {
     int down = msg == MSG_KEYDOWN || msg == MSG_SYSKEYDOWN;
@@ -138,7 +141,7 @@ key_action_t key_policy(unsigned msg, unsigned vk, int repeat, int ctrl, int alt
     case VK_F2_: return down && !repeat ? KEY_HOST_CONTROLS : KEY_DROP;
     case VK_F3_: return down && !repeat ? KEY_HOST_OBJECTIVES : KEY_DROP;
     case VK_F9_: return down && !repeat ? KEY_HOST_SNAPSHOT : KEY_DROP; /* physics snapshot */
-    case VK_F12_: return KEY_DROP;
+    case VK_F12_: return s_dev_keys && !alt && down && !repeat ? KEY_HOST_LIGHTING : KEY_DROP;
     case VK_ESC:
     case VK_F1_:
         /* Each opens a modal window of the game on key-down; auto-repeat would open it again. */
@@ -234,7 +237,7 @@ void open_press_reset(open_press_t* p) { memset(p, 0, sizeof *p); }
 
 void activation_defer_init(activation_defer_t* a) {
     a->game_active = a->wanted = 1;
-    a->deferred = 0;
+    a->deferred = a->queued = 0;
 }
 
 int activation_message(activation_defer_t* a, int loading, int active) {
@@ -248,9 +251,21 @@ int activation_message(activation_defer_t* a, int loading, int active) {
     return 1;
 }
 
-int activation_after_load(activation_defer_t* a, int* active) {
+int activation_after_load(activation_defer_t* a) {
     if (!a->deferred) return 0;
     a->deferred = 0;
+    if (a->wanted == a->game_active || a->queued) return 0;
+    a->queued = 1;
+    return 1;
+}
+
+int activation_delivery(activation_defer_t* a, int loading, int* active) {
+    if (!a->queued) return 0;
+    a->queued = 0;
+    if (loading) {
+        a->deferred = 1;
+        return 0;
+    }
     if (a->wanted == a->game_active) return 0;
     a->game_active = a->wanted;
     *active = a->wanted;

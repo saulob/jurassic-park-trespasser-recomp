@@ -47,6 +47,13 @@ static void test_the_table(void) {
         CHECK(key_policy(UP, e->vk, 0, 0, 0) == KEY_DROP, "%s: its key-up is dropped too", e->what);
     }
     CHECK(key_policy(DOWN, VK_F12, 0, 0, 0) == KEY_DROP && key_policy(UP, VK_F12, 0, 0, 0) == KEY_DROP, "F12, the game's controls window, is not passed on");
+    key_policy_set_dev_keys(1);
+    CHECK(key_policy(DOWN, VK_F12, 0, 0, 0) == KEY_HOST_LIGHTING, "under --perf-log F12 switches the lighting comparison");
+    CHECK(key_policy(DOWN, VK_F12, 1, 0, 0) == KEY_DROP && key_policy(UP, VK_F12, 0, 0, 0) == KEY_DROP,
+          "its repeat and key-up are dropped");
+    CHECK(key_policy(DOWN, VK_F12, 0, 0, 1) == KEY_DROP, "Alt+F12 is not the comparison");
+    key_policy_set_dev_keys(0);
+    CHECK(key_policy(DOWN, VK_F12, 0, 0, 0) == KEY_DROP, "and without --perf-log F12 is dropped as before");
 }
 
 static void test_modifiers(void) {

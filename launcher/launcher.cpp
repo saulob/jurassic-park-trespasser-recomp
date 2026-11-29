@@ -164,6 +164,14 @@ constexpr char kFogHelp[] =
 constexpr char kShadowsHelp[] =
     "The original game's shadows of objects and dinosaurs on the ground, in every renderer. Off draws the ground without "
     "them. Ambient occlusion is a separate setting.";
+constexpr char kLightingHelp[] =
+    "Enhanced (the default) lights the 3D world per pixel from the engine's sun: smoother transitions between lit and "
+    "shaded surfaces, more depth on terrain, rocks, trees and dinosaurs, and soft contact shadows where objects meet the "
+    "ground. Original restores the game's own pre-lit surfaces. Direct3D 11 and Vulkan; the software renderer stays "
+    "original.";
+constexpr char kLightingSoftwareHelp[] =
+    "The Software renderer keeps the original lighting. Enhanced lighting applies to the Direct3D 11 and Vulkan "
+    "renderers.";
 constexpr char kActiveAiHelp[] =
     "Controls how many AI creatures can be active at once. Original uses the retail limit of 3; Enhanced uses 6, as "
     "supported by Trespasser CE. Applies the next time the game starts.";
@@ -1184,6 +1192,13 @@ private:
                  {{"off", "Off"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"ultra", "Ultra"}});
         ui.Toggle("Fog", kFogHelp, JPT_KEY_FOG_ENABLED, true, "Off", "On");
         ui.Toggle("Shadows", kShadowsHelp, JPT_KEY_SHADOWS_ENABLED, true, "Off", "On");
+        {
+            const bool available = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
+            ImGui::BeginDisabled(!available);
+            ui.Combo("Lighting", available ? kLightingHelp : kLightingSoftwareHelp, JPT_KEY_LIGHTING, "enhanced",
+                     {{"original", "Original"}, {"enhanced", "Enhanced"}});
+            ImGui::EndDisabled();
+        }
         {
             const bool available = Direct3DEffectsAvailable(settings_.Get(JPT_KEY_RENDERER));
             ImGui::BeginDisabled(!available);
