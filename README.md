@@ -118,6 +118,7 @@ The Linux Vulkan build has its own filtering, MSAA, ambient occlusion, water, sk
 The minimap, compass, objective markers and waypoint were added by this port; the 1998 interface had none of them.
 
 - **Minimap**: circular, bottom-left, player-up, fixed 2x zoom. Press **F5** (keyboard) or **L3 + R3** (gamepad) to toggle it. It can start on or off from the launcher's Gameplay page (**Enable Minimap**, On by default).
+- **Terrain appearance**. The minimap uses the level's own terrain palettes and layers. It builds and caches the raster after the level loads and uses the geometric land colour where the terrain data is unavailable.
 - **Compass** and **Waypoints**: the compass strip with the cardinal directions, and the objective markers (3D diamond and arrow, distance, route markers, and the objective on the compass and the minimap). Each has its own On/Off switch in the launcher's Gameplay page (**Enable Compass**, **Enable Waypoints**, both On by default), independent of each other and of the minimap; they have no hotkey.
 - **Creature markers**: red when the animal's brain is awake and engaged, green otherwise; the dot grows in four steps with the animal's size.
 - **Vehicle markers**: ground vehicles such as jeeps, trucks and the Unimog appear as small orange rectangles.

@@ -42,6 +42,9 @@ jpt_level_reason_t jpt_session_reason(int save_file, int from_main_menu);
 
 void jpt_session_level_begin(jpt_level_reason_t reason, const char* scene, jpt_level_source_t source);
 void jpt_session_level_end(int ok, int code);
+typedef void (*jpt_level_ready_fn)(const char* scene, unsigned generation, int ok);
+void jpt_session_set_level_ready(jpt_level_ready_fn ready);
+int jpt_session_level_loading(void);
 void jpt_session_world_purged(void);
 
 jpt_restart_mode_t jpt_session_restart_mode(void);

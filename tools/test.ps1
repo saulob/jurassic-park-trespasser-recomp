@@ -310,6 +310,7 @@ Add-Exes $s @(
 
 $s = 'Cheats, menus and objectives'
 Add-Exes $s @(, @('debug_menu_tests', 'F5 and F10 panels, cheats table, compass, minimap, objectives, overlay, menu text and layout, physics telemetry', 40000))
+Add-Exes $s @(, @('minimap_terrain_tests', 'minimap terrain palette and pixels, material contribution and layering, mesh projection, deferred world ownership, cache and fallback, and installed campaign data', 45))
 Add-Python $s @(
     , @('test_cheat_parity.py', 'every cheat of the table: row, F10 entry, handler, test, translations, addresses in every build')
     , @('test_objectives_retail.py', 'objective policy against the retail levels', $true)

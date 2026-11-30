@@ -14,9 +14,12 @@
 #include "jpt_game_version.h"
 #include "jpt_hash.h"
 #include "jpt_level_scripts.h"
+#include "jpt_level_world.h"
 #include "jpt_lift_meta.h"
 #include "jpt_renderer.h"
 #include "jpt_vpath.h"
+#include "minimap_terrain.h"
+#include "jpt_level_session.h"
 #include "linux_advapi32.h"
 #include "linux_dsound.h"
 #include "linux_ddraw.h"
@@ -84,6 +87,8 @@ static int game_file(const char* relative, char* out, size_t cap) {
 static int start_custom_level(jpt_vpath_t* vp, const lx_boot_options_t* o, char* error, size_t cap) {
     const char* user_root = o->user_root ? o->user_root : "user_data";
     jpt_custom_level_deactivate();
+    s_game_paths = vp;
+    jpt_custom_level_set_game(game_file);
     if (!o->custom_level || !o->custom_level->scene[0]) return 1;
     if (!jpt_custom_level_activate(user_root, o->custom_level, error, cap)) return 0;
     lx_log("custom-level", "compatibility=%s", jpt_custom_level_compat_name());
@@ -305,6 +310,9 @@ lx_boot_status_t lx_boot_headless(const lx_boot_options_t* o, lx_boot_result_t* 
     lx_spine_init(image->main, image->selfmod);
     char cache_dir[JPT_PATH_MAX];
     snprintf(cache_dir, sizeof cache_dir, "%s/cache", o->user_root ? o->user_root : "user_data");
+    minimap_terrain_set_cache_dir(cache_dir);
+    jpt_level_world_set_loaded(minimap_terrain_world_loaded);
+    jpt_session_set_level_ready(minimap_terrain_level_ready);
     if (o->use_features) lx_lift_register_overrides(image->lift);
     if (o->use_features && !lx_features_start(&settings, mount_dir, o->version, o->settings_file, cache_dir)) {
         gm_shutdown();

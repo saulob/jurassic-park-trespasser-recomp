@@ -768,7 +768,7 @@ static void TestLevelGuides() {
     fs::remove(CustomLevelsDir(user) / glen.package / ".runtime" / "guide" / "glen.scn.txt");
     const PlayCheck again = CheckBeforePlay(user, g_game, glen.package, "glen.scn");
     CHECK(again.ok && GuideOf(user, glen.package, "glen.scn") == text);
-    CHECK(Has(text, "level-guide 1\n") && Has(text, "world package glen.grf\n") && Has(text, "\nmap ") && Has(text, "\nrun "));
+    CHECK(Has(text, "level-guide 2\n") && Has(text, "world package glen.grf\n") && Has(text, "\nmap ") && Has(text, "\nrun "));
     CHECK(Has(text, "objective 500 TrigNext-00\n") && Has(text, "objective 501 Leave-00\n"));
     level_guide_t parsed;
     CHECK(level_guide_parse(text.c_str(), &parsed) && parsed.has_map && parsed.map.count > 0 && parsed.objective_count == 2 && !parsed.in_game);

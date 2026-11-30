@@ -535,6 +535,21 @@ chord (`gamepad.c`, `minimap_chord_pressed`) both call `window_host_toggle_minim
 the game: `tools/minimap_map.py` writes each level's vehicle bodies (jeeps, trucks, the Unimog; one marker per body,
 doors and other parts are other objects) into `minimap_map.inc` as a centre and the long axis of the footprint.
 
+The minimap builds its land raster at level-load completion. The world-read hook copies the GRF for the pending world
+generation, and the level session supplies the scene once its guide can be resolved. The HUD consumes the published raster
+without sampling terrain during gameplay.
+
+The raster reads the selected PID and its SWP or compressed SPZ pixels. It projects visible terrain layers with their
+mesh transforms, per-face materials, repeat coordinates and authored `Height`. The `TerrainPlacement` image fills uncovered
+samples inside the WTD extent. Each output texel resolves four samples after composition, with the guide providing the
+land and water mask. The raster preserves world aspect ratio and targets 0.75 m per texel with a 2048-pixel longest side.
+It represents terrain colour before 3D lighting. The geometric land colour fills uncovered guide land, and the guide's
+water and projected landmarks are overlaid.
+
+The versioned RLE cache in `cache/minimap` keys on the scene and resolved world path, with a fingerprint of the GRF, PID,
+SWP/SPZ, WTD and guide mask. The shared panel uploads one ImGui texture per raster change and draws it inside the existing
+minimap circle.
+
 ### One interface at a time
 
 `overlay.c` (policy in `overlay_policy.c`) owns the host's interfaces over gameplay: the controls card (an entry of the

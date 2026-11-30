@@ -17,6 +17,8 @@
 #include "jpt_config.h"
 #include "jpt_gamepad.h"
 
+void host_log(const char* tag, const char* fmt, ...) { (void)tag, (void)fmt; }
+
 static int g_checks, g_failures;
 
 #define CHECK(cond, ...)                                                                                                \

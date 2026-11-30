@@ -184,6 +184,7 @@ set(HOST_SOURCES
   src/host/imgui_software.cpp
   src/host/compass_policy.c
   src/host/minimap.c
+  src/host/minimap_terrain.c
   src/host/objective_policy.c
   src/host/objectives.c
   src/host/custom_level_guide.c
@@ -918,7 +919,7 @@ endforeach()
 # What game scripts draw through the overlay's backends (software, the GPU list, RGBA, Direct3D 11 on WARP; headless):
 #   ninja -C <build dir> script_draw_tests
 add_executable(script_draw_tests EXCLUDE_FROM_ALL tests/script_draw_tests.cpp src/host/debug_menu_panel.cpp src/host/imgui_software.cpp
-  src/host/debug_menu_layout.c src/host/compass_policy.c src/host/minimap.c)
+  src/host/debug_menu_layout.c src/host/compass_policy.c src/host/minimap.c src/host/minimap_terrain.c)
 target_include_directories(script_draw_tests PRIVATE tests src/host src/common)
 target_link_libraries(script_draw_tests PRIVATE jpt_script jpt_common imgui_dx11 d3d11 dxguid)
 foreach(script_test script_plan_tests script_session_tests script_save_tests script_bindings_tests script_instance_tests script_input_tests
@@ -938,6 +939,15 @@ target_include_directories(sky_tests PRIVATE src/host)
 target_link_libraries(sky_tests PRIVATE jpt_common)
 target_compile_options(sky_tests PRIVATE /W3)
 target_compile_definitions(sky_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+# The minimap's terrain appearance: world textures sampled into the level's map grid (headless):
+# ninja -C <build dir> minimap_terrain_tests
+add_executable(minimap_terrain_tests EXCLUDE_FROM_ALL tests/minimap_terrain_tests.cpp src/host/minimap_terrain.c src/host/minimap.c launcher/level_guide.cpp)
+target_include_directories(minimap_terrain_tests PRIVATE src/host src/common tests launcher)
+target_link_libraries(minimap_terrain_tests PRIVATE jpt_common)
+target_compile_options(minimap_terrain_tests PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4>)
+target_compile_definitions(minimap_terrain_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+set_target_properties(minimap_terrain_tests PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 
 # Quick Save / Quick Load, Dual stow, Water refraction and Enhanced sky's arithmetic and switches, their settings and
 # keys (headless): ninja -C <build dir> ce_tests && ce_tests.exe
@@ -1008,7 +1018,7 @@ add_executable(debug_menu_tests EXCLUDE_FROM_ALL tests/debug_menu_tests.c tests/
   tests/minimap_tests.c tests/objective_tests.c tests/overlay_tests.c tests/menu_l10n_tests.c tests/menu_layout_tests.c src/host/debug_menu_policy.c
   src/host/debug_menu_layout.c src/host/cheats_policy.c src/host/text_layer.c tests/text_layer_tests.c
   src/host/compass_policy.c src/host/objective_policy.c src/host/overlay_policy.c src/host/physics_watch_policy.c
-  src/host/minimap.c src/host/host_policy.c tests/physics_watch_tests.c src/host/debug_menu_panel.cpp
+  src/host/minimap.c src/host/minimap_terrain.c src/host/host_policy.c tests/physics_watch_tests.c src/host/debug_menu_panel.cpp
   src/host/imgui_software.cpp)
 target_include_directories(debug_menu_tests PRIVATE src/host src/common)
 target_compile_options(debug_menu_tests PRIVATE /W3)

@@ -80,6 +80,8 @@ class Classification(unittest.TestCase):
         self.assertEqual(kind(obj("TrnObj_SmmtCon03", "CTerrainObj")), BUILDING)
         for helper in ("FInvisWall01-", "FMonoPhysicsBBox02-", "FWaterfallBox", "NoBakersville03-"):
             self.assertIsNone(kind(obj(helper)), helper)
+        for hidden in ("FOceanFloor-14", "FStopSwim-07", "FOceanFloor09", "FStopSwim24"):
+            self.assertIsNone(kind(obj(hidden)), hidden)
         for natural in ("VTree01", "ARaptor", "$FPcrate", "FCanyonRock03", "SBeach_Island01"):
             self.assertIsNone(kind(obj(natural, None if natural[0] == "S" else "CInstance")), natural)
         for not_built in ("Baker", "AIDrew", "Occlusion", "$JRaptorA", "PtruckBody"):

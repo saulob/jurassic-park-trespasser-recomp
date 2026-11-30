@@ -31,8 +31,11 @@
 #include "vk_shaders.h"
 #include "jpt_launcher.h"
 #include "jpt_level_scripts.h"
+#include "jpt_level_world.h"
 #include "jpt_renderer.h"
 #include "jpt_user_data.h"
+#include "minimap_terrain.h"
+#include "jpt_level_session.h"
 #include "l10n.h"
 #include "launch_handoff.h"
 #include "level_session.h"
@@ -793,6 +796,13 @@ static int host_main(int argc, char** argv) {
         host_log("custom-level", "the game's level files cannot be redirected");
         return HOST_EXIT_SETUP;
     }
+    if (!jpt_custom_level_active() && !custom_level_game_paths_start(game_dir)) {
+        host_log("host", "the game's own files cannot be told");
+        return HOST_EXIT_SETUP;
+    }
+    minimap_terrain_set_cache_dir(user.cache_dir);
+    jpt_level_world_set_loaded(minimap_terrain_world_loaded);
+    jpt_session_set_level_ready(minimap_terrain_level_ready);
     milestones_init();
     ddraw_trace_init();
     if (!ddraw_compat_init(!opt.system_ddraw)) return HOST_EXIT_SETUP;

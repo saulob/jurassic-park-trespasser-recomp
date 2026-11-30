@@ -9,6 +9,8 @@
 #include <d3d11.h>
 #endif
 
+extern "C" void host_log(const char* tag, const char* fmt, ...) { (void)tag, (void)fmt; }
+
 static const jpt_draw_cmd_t* With(const jpt_draw_frame_t* f, int blend) {
     for (int i = 0; f && i < f->count; i++)
         if (f->cmds[i].blend == blend) return &f->cmds[i];

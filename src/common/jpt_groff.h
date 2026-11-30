@@ -103,6 +103,13 @@ int jpt_groff_describe(const jpt_groff_t* g, jpt_groff_report_t* report);
 jpt_texture_set_t* jpt_texture_set_open(const uint8_t* bytes, size_t size);
 void jpt_texture_set_close(jpt_texture_set_t* s);
 unsigned jpt_texture_set_count(const jpt_texture_set_t* s);
+/* One texture's first level, by the engine's key (the hash of texture, bump and diffuse). */
+typedef struct {
+    uint32_t width, height, pitch, depth, format, palette, transparent, offset;
+} jpt_texture_entry_t;
+int jpt_texture_set_entry(const jpt_texture_set_t* s, uint32_t hash, jpt_texture_entry_t* out);
+/* A palette block as 0x00RRGGBB colours; 0 for a block outside the set. */
+int jpt_texture_set_palette(const jpt_texture_set_t* s, uint32_t index, uint32_t* colours, unsigned cap, unsigned* count);
 /* Of the pool, its pictures. */
 uint64_t jpt_texture_set_bytes(const jpt_texture_set_t* s);
 /* What of the set the engine cannot hold or follow. 0: nothing. */
@@ -151,6 +158,24 @@ int jpt_groff_value_named(const jpt_groff_t* g, const void* group, const char* k
 int jpt_groff_object_points(const jpt_groff_t* g, unsigned index, float** points, unsigned* count);
 /* A built mesh's points and triangles (three point indices each), both from malloc; 0 for any other geometry. */
 int jpt_groff_object_mesh(const jpt_groff_t* g, unsigned index, float** points, unsigned* count, uint32_t** triangles, unsigned* triangle_count);
+
+/* A surface of an object's mesh: the texture it names and the engine's key of it. */
+typedef struct {
+    char name[JPT_GROFF_TEXT_MAX];
+    uint32_t hash;
+} jpt_groff_surface_t;
+int jpt_groff_object_surfaces(const jpt_groff_t* g, unsigned index, jpt_groff_surface_t* out, unsigned cap, unsigned* count);
+
+/* A textured terrain triangle in world space, with one texture coordinate per corner; surface indexes the object's surfaces. */
+typedef struct {
+    float x[3], y[3], u[3], v[3];
+    uint32_t surface;
+} jpt_groff_terrain_triangle_t;
+/* The object's textured triangles, from malloc, and how many; 0 when it is not a mesh the engine supports. */
+int jpt_groff_object_terrain(const jpt_groff_t* g, unsigned index, jpt_groff_terrain_triangle_t** triangles, unsigned* count);
+
+/* The terrain data file the world names (without ".wtd"); "" when none. */
+void jpt_groff_terrain_file(const jpt_groff_t* g, char* out, size_t cap);
 
 #ifdef __cplusplus
 }

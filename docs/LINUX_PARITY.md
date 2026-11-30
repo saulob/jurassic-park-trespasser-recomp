@@ -114,7 +114,8 @@ feature may have one.
 | `async-resources` | global | PASS | PASS | `resource_tests`, `ao_fog_tests` | `resource_tests` | - |
 | `bindless-textures` | global | PASS | PASS | `vulkan_render_tests`, `test_vulkan_shaders.py` | `vulkan_render_tests`, `test_vulkan_shaders.py` | - |
 | `objectives` | global | PASS | PASS | `test_objectives_retail.py`, `debug_menu_tests` | `test_objectives_retail.py`, `linux_panel_tests`, `linux_features_tests` | - |
-| `minimap` | global | PASS | PASS | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `debug_menu_tests` | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `linux_panel_tests` | - |
+| `minimap` | global | PASS | PASS | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `debug_menu_tests`, `minimap_terrain_tests` | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `linux_panel_tests`, `minimap_terrain_tests` | - |
+| `minimap-terrain` | global | PASS | PASS | `minimap_terrain_tests` | `minimap_terrain_tests` | level-load completion builds and caches the terrain raster from the resolved PID/SWP/SPZ and WTD, and both platforms use the same ImGui path |
 | `cheats` | global | PASS | PASS | `test_cheat_parity.py`, `debug_menu_tests` | `test_cheat_parity.py`, `linux_features_tests`, `linux_panel_tests` | - |
 | `overlay-menus` | global | PASS | PASS | `debug_menu_tests` | `linux_panel_tests` | - |
 | `physics-telemetry` | windows | PASS | WINDOWS ONLY (justified) | `debug_menu_tests` | - | Windows-only diagnostic, to be removed |

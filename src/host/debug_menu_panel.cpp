@@ -24,6 +24,7 @@
 
 extern "C" {
 #include "debug_menu_panel.h"
+#include "minimap_terrain.h"
 }
 
 namespace {
@@ -38,6 +39,8 @@ struct Panel {
 };
 
 Panel g_panel;
+
+void minimap_terrain_fill(ImDrawList* dl, const minimap_frame_t& fr, const minimap_terrain_t& t);
 char g_fallback_font[512];
 const void* g_fallback_memory = nullptr;
 size_t g_fallback_memory_size = 0;
@@ -70,6 +73,7 @@ bool current() {
 }
 
 void release_level_map();
+void release_minimap_terrain();
 void release_script_textures();
 
 void shut_down() {
@@ -78,6 +82,7 @@ void shut_down() {
     if (g_panel.device) ImGui_ImplDX11_Shutdown();
 #endif
     release_level_map();
+    release_minimap_terrain();
     release_script_textures();
     ImGui::DestroyContext(g_panel.context);
     g_panel = Panel();
@@ -836,14 +841,19 @@ void minimap(const dmp_frame_t* f) {
 
     const ImDrawListFlags flags = dl->Flags;
     dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
-    layer_fill layer = { dl, colour(ImVec4(MM_COLOR_LAND, 1.0f), 1.0f) };
-    minimap_layer_visit(&fr, b, m, MM_KIND_LAND, fill_layer, &layer);
-    layer.colour = colour(ImVec4(MM_COLOR_WATER, 1.0f), 1.0f);
-    minimap_layer_visit(&fr, b, m, MM_KIND_WATER, fill_layer, &layer);
+    const minimap_terrain_t* terrain = minimap_terrain_get(h.minimap_level);
+    if (terrain && terrain->cells) {
+        minimap_terrain_fill(dl, fr, *terrain);
+    } else {
+        layer_fill layer = { dl, colour(ImVec4(MM_COLOR_LAND, 1.0f), 1.0f) };
+        minimap_layer_visit(&fr, b, m, MM_KIND_LAND, fill_layer, &layer);
+    }
+    layer_fill water = { dl, colour(ImVec4(MM_COLOR_WATER, 1.0f), 1.0f) };
+    minimap_layer_visit(&fr, b, m, MM_KIND_WATER, fill_layer, &water);
     dl->Flags = flags;
-    static const int kDrawOrder[4] = { MM_LM_ROAD, MM_LM_BUILDING, MM_LM_WALL, MM_LM_GATE };
-    for (int order = 0; order < 4; order++) {
-        const int kind = kDrawOrder[order];
+    static const int kDrawOrder[] = { MM_LM_ROAD, MM_LM_BUILDING, MM_LM_FOOTPRINT, MM_LM_WALL, MM_LM_GATE };
+    for (const int kind : kDrawOrder) {
+        if (kind == MM_LM_ROAD && terrain && terrain->cells) continue;
         for (int i = 0; i < m->landmark_count; i++) {
             minimap_point_t pts[MM_CLIP_MAX];
             if (m->landmarks[i].kind != kind) continue;
@@ -852,7 +862,7 @@ void minimap(const dmp_frame_t* f) {
             dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
             fill_polygon(dl, pts, n, landmark_colour(kind));
             dl->Flags = flags;
-            if (kind == MM_LM_ROAD) continue;
+            if (kind == MM_LM_ROAD || kind == MM_LM_FOOTPRINT) continue;
             for (int k = 0; k < n; k++) dl->PathLineTo(ImVec2(pts[k].x, pts[k].y));
             dl->PathStroke(colour(ImVec4(MM_COLOR_LANDMARK_EDGE, 0.85f), 1.0f), ImDrawFlags_Closed, 1.0f);
         }
@@ -875,6 +885,79 @@ void minimap(const dmp_frame_t* f) {
 
     dl->AddCircle(ImVec2(cx, cy), radius, colour(ImVec4(0.03f, 0.04f, 0.03f, 0.95f), 1.0f), MM_CLIP_SIDES, 3.0f);
     dl->AddCircle(ImVec2(cx, cy), radius - 1.5f, colour(ImVec4(0.78f, 0.84f, 0.72f, 0.55f), 1.0f), MM_CLIP_SIDES, 1.0f);
+}
+
+// The minimap's terrain appearance as a texture of the panel's context: every backend uploads it from its pixels, as the
+// level's own map picture.
+struct MinimapTerrainTexture {
+    ImTextureData tex;
+    ImGuiContext* context = nullptr;
+    unsigned serial = 0;
+};
+MinimapTerrainTexture g_minimap_terrain;
+
+void release_minimap_terrain() {
+    if (g_minimap_terrain.context && g_minimap_terrain.context == ImGui::GetCurrentContext())
+        ImGui::UnregisterUserTexture(&g_minimap_terrain.tex);
+    g_minimap_terrain.context = nullptr;
+}
+
+ImTextureRef minimap_terrain_texture(const minimap_terrain_t& t) {
+    ImTextureData& tex = g_minimap_terrain.tex;
+    ImGuiContext* context = ImGui::GetCurrentContext();
+    const bool fresh = g_minimap_terrain.context != context;
+    if (!tex.Pixels) tex.Create(ImTextureFormat_RGBA32, MM_TERRAIN_COLS_MAX, MM_TERRAIN_ROWS_MAX);
+    if (fresh) {
+        tex.SetTexID(ImTextureID_Invalid);
+        tex.BackendUserData = nullptr;
+        tex.SetStatus(ImTextureStatus_WantCreate);
+        ImGui::RegisterUserTexture(&tex);
+        g_minimap_terrain.context = context;
+    }
+    if (fresh || g_minimap_terrain.serial != t.serial) {
+        for (int row = 0; row < t.rows; row++)
+            for (int col = 0; col < t.cols; col++) {
+                const uint32_t c = t.cells[row * t.cols + col];
+                unsigned char* px = (unsigned char*)tex.GetPixelsAt(col, row);
+                px[0] = (unsigned char)(c >> 16), px[1] = (unsigned char)(c >> 8), px[2] = (unsigned char)c, px[3] = (unsigned char)(c >> 24);
+            }
+        g_minimap_terrain.serial = t.serial;
+        if (!fresh && tex.Status == ImTextureStatus_OK) {
+            const ImTextureRect all = { 0, 0, (unsigned short)t.cols, (unsigned short)t.rows };
+            tex.UpdateRect = tex.UsedRect = all;
+            tex.Updates.resize(0);
+            tex.Updates.push_back(all);
+            tex.SetStatus(ImTextureStatus_WantUpdates);
+        }
+    }
+    return tex.GetTexRef();
+}
+
+ImVec2 terrain_uv(const minimap_frame_t& fr, const minimap_terrain_t& t, float sx, float sy) {
+    const float right = (sx - fr.cx) / fr.scale, ahead = (fr.cy - sy) / fr.scale;
+    const float dx = right * fr.up_y + ahead * fr.up_x, dy = -right * fr.up_x + ahead * fr.up_y;
+    const float x = fr.player_x + dx, y = fr.player_y + dy;
+    const float u = (x - t.min_x) / (t.max_x - t.min_x) * t.cols;
+    const float v = (t.max_y - y) / (t.max_y - t.min_y) * t.rows;
+    return ImVec2(ImClamp(u, 0.5f, t.cols - 0.5f) / MM_TERRAIN_COLS_MAX,
+                  ImClamp(v, 0.5f, t.rows - 0.5f) / MM_TERRAIN_ROWS_MAX);
+}
+
+void minimap_terrain_fill(ImDrawList* dl, const minimap_frame_t& fr, const minimap_terrain_t& t) {
+    minimap_point_t points[MM_CLIP_MAX];
+    const int count = minimap_terrain_polygon(&fr, &t, points);
+    if (count < 3) return;
+    dl->PushTexture(minimap_terrain_texture(t));
+    dl->PrimReserve((count - 2) * 3, count);
+    const unsigned first = dl->_VtxCurrentIdx;
+    for (int i = 1; i + 1 < count; i++) {
+        dl->PrimWriteIdx((ImDrawIdx)first);
+        dl->PrimWriteIdx((ImDrawIdx)(first + i));
+        dl->PrimWriteIdx((ImDrawIdx)(first + i + 1));
+    }
+    for (int i = 0; i < count; i++)
+        dl->PrimWriteVtx(ImVec2(points[i].x, points[i].y), terrain_uv(fr, t, points[i].x, points[i].y), IM_COL32_WHITE);
+    dl->PopTexture();
 }
 
 // The level's map picture as a texture of the panel's context: every backend (Direct3D 11, the GPU overlay, the software one)

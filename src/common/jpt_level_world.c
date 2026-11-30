@@ -18,7 +18,10 @@ static struct {
     jpt_level_world_t world;
     uint8_t* set;
     size_t set_size;
+    jpt_level_world_loaded_fn loaded;
 } W;
+
+void jpt_level_world_set_loaded(jpt_level_world_loaded_fn loaded) { W.loaded = loaded; }
 
 static const char* file_name(const char* path) {
     const char *slash = strrchr(path, '/'), *back = strrchr(path, '\\');
@@ -125,6 +128,7 @@ void jpt_level_world_prepare(const char* path, uint8_t* bytes, size_t size, jpt_
         } else {
             name_textures(g);
         }
+        if (W.loaded) W.loaded(path, g, bytes, size);
         jpt_texture_set_close(set);
         free(pid);
         jpt_groff_close(g);
@@ -136,9 +140,12 @@ void jpt_level_world_prepare(const char* path, uint8_t* bytes, size_t size, jpt_
 void jpt_level_world_original(const char* host) {
     char problem[128];
     size_t size = 0;
-    uint8_t* bytes = jpt_custom_level_requires(JPT_LEVEL_CAP_TEXHW) ? jpt_level_world_load(host, &size) : NULL;
+    uint8_t* bytes = jpt_custom_level_requires(JPT_LEVEL_CAP_TEXHW) || W.loaded ? jpt_level_world_load(host, &size) : NULL;
     jpt_groff_t* g = bytes ? jpt_groff_open(file_name(host), bytes, size, problem, sizeof problem) : NULL;
-    if (g) name_textures(g);
+    if (g) {
+        name_textures(g);
+        if (W.loaded) W.loaded(host, g, bytes, size);
+    }
     jpt_groff_close(g);
     free(bytes);
 }
@@ -170,8 +177,10 @@ int jpt_level_world_line(const jpt_level_world_t* w, int index, char* out, size_
 }
 
 void jpt_level_world_forget(void) {
+    jpt_level_world_loaded_fn loaded = W.loaded;
     free(W.set);
     memset(&W, 0, sizeof W);
+    W.loaded = loaded;
 }
 
 uint32_t jpt_level_world_file_hash(const char* path, uint32_t seed) {

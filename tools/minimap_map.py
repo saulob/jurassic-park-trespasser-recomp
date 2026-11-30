@@ -63,14 +63,17 @@ KIND_NAMES = ("building", "wall", "road", "gate")
 # child parts, water, backdrop).
 SKIP_LETTERS = set("VTABROo$W")
 
-# Collision volumes, invisible walls and no-go markers: not something the player sees.
-HELPER_NAME = re.compile(r"(?i:invis|physics|bbox|box)|^F?No[A-Z]")
+# Collision volumes, invisible walls, swim limits and no-go markers: not something the player sees.
+HELPER_NAME = re.compile(r"(?i:invis|physics|bbox|box|stopswim|swim|oceanfloor|seabed|seafloor)|^F?No[A-Z]")
 NATURAL_NAME = re.compile(r"rock|boulder|cliff|canyon|island|ridge|mound|hill|mntn|mtn|swamp", re.IGNORECASE)
 ROAD_TERRAIN = re.compile(r"road|street|path", re.IGNORECASE)
 BUILT_TERRAIN = re.compile(r"smmtcon|walkway|prkng|plza|porch|slab|pndwall|wallbase|compflr|hackflr|loshack|biolb|"
                            r"secgate|bnkr|flr", re.IGNORECASE)
 GATE_NAME = re.compile(r"gate", re.IGNORECASE)
 LINEAR_NAME = re.compile(r"wall|fence|barrier|wwy|walkway|bridge|pier|dock|ramp", re.IGNORECASE)
+# Hollow structures that are one built surface (a deck, a pier, a bridge), not a building whose walls are its outline:
+# they are drawn as their four sides, never exploded into the beams of the mesh.
+HOLLOW_LINEAR = re.compile(r"dock|pier|bridge|walkway|platform|ramp|deck", re.IGNORECASE)
 SEA_NAME = re.compile(r"ocean", re.IGNORECASE)
 # The body of a ground vehicle: jeeps, trucks and the Mercedes Unimog. Doors, wheels, seats and windows are separate
 # objects with other names, so one vehicle is one body.
@@ -128,6 +131,8 @@ def landmark_kind(obj):
     name = obj["name"] or ""
     cls = obj["class"]
     if not name or HELPER_NAME.search(name):
+        return None
+    if is_sea_tile(obj) or is_water_terrain(obj):
         return None
     if cls == "CTerrainObj":
         if "sound" in name.lower():
@@ -568,6 +573,9 @@ def landmark_pieces(o, kind, groff, note):
         tris = [tuple(world[i][:2] for i in t) for t in mesh[1]]
         fill = covered_fraction(tris, hull)
         if fill < SOLID_FILL:
+            if HOLLOW_LINEAR.search(o["name"] or ""):
+                note("hollow (%.0f%% filled): its outline" % (fill * 100))
+                return [(WALL, line_quad(quad[i], quad[(i + 1) % 4])) for i in range(4)]
             lines = wall_lines(world, mesh[1])
             if lines:
                 note("hollow (%.0f%% filled): %d wall lines" % (fill * 100, len(lines)))

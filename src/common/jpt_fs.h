@@ -24,6 +24,8 @@ int jpt_fs_remove(const char* path);
 int jpt_fs_remove_dir(const char* path);
 /* Copies src to dst only when dst does not exist. */
 int jpt_fs_copy_new(const char* src, const char* dst);
+/* A file's size and modification time (seconds, as the file system gives it); 0 when it cannot be read. */
+int jpt_fs_identity(const char* path, uint64_t* size, int64_t* modified);
 /* A UTF-8 path as these functions take it; 0 when the ANSI code page cannot spell it exactly. */
 int jpt_fs_from_utf8(const char* utf8, char* out, size_t cap);
 

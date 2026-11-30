@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "jpt_custom_level.h"
+#include "jpt_groff.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,6 +41,10 @@ void jpt_level_world_forget(void);
 /* A file, expanded when it is packed, from malloc. */
 uint8_t* jpt_level_world_load(const char* path, size_t* size);
 uint32_t jpt_level_world_file_hash(const char* path, uint32_t seed);
+/* Called with a world the game is about to read, for what else needs it (the minimap's terrain appearance); the host sets
+ * it once. The pointers are valid only during the call. */
+typedef void (*jpt_level_world_loaded_fn)(const char* path, const jpt_groff_t* world, const uint8_t* bytes, size_t size);
+void jpt_level_world_set_loaded(jpt_level_world_loaded_fn loaded);
 /* What a world file needs to be built; problem: why it cannot be read (0), or what of it the engine cannot hold. */
 int jpt_level_world_read(const char* path, char* terrain, size_t terrain_cap, char* problem, size_t problem_cap);
 

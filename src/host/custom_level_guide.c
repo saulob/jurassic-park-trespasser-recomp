@@ -18,6 +18,7 @@ const char* l10n_text_utf8(unsigned id);
 
 static struct {
     char level[DM_LEVEL_ID_MAX];
+    int scene;
     int decided_map, decided_goals;
     level_guide_t guide;
     int parsed;
@@ -34,8 +35,9 @@ static int same_level(const char* scene, const char* level_id) {
     const char* dot = strrchr(name, '.');
     size_t n = dot ? (size_t)(dot - name) : strlen(name), i;
     if (n != strlen(level_id)) return 0;
+    /* Scene files keep the author's case ("Castaway.scn") while the game names the level in either case; the two must meet. */
     for (i = 0; i < n; i++)
-        if (toupper((unsigned char)name[i]) != (unsigned char)level_id[i]) return 0;
+        if (tolower((unsigned char)name[i]) != tolower((unsigned char)level_id[i])) return 0;
     return 1;
 }
 
@@ -70,7 +72,7 @@ int level_guide_parse(const char* text, level_guide_t* out) {
     strcpy(copy, text);
     cursor = copy;
     line = next_line(&cursor);
-    if (!line || sscanf(line, "level-guide %d", &version) != 1 || version != LEVEL_GUIDE_VERSION) {
+    if (!line || sscanf(line, "level-guide %d", &version) != 1 || version < 1 || version > LEVEL_GUIDE_VERSION) {
         free(copy);
         return 0;
     }
@@ -97,7 +99,7 @@ int level_guide_parse(const char* text, level_guide_t* out) {
             minimap_landmark_t l;
             int kind;
             if (sscanf(line + n, "%d %f %f %f %f %f %f %f %f", &kind, &l.x[0], &l.y[0], &l.x[1], &l.y[1], &l.x[2], &l.y[2], &l.x[3], &l.y[3]) != 9 || kind < 0 ||
-                kind > 3 || landmarks >= 0xFFFF || !grow((void**)&out->landmarks, landmarks, sizeof *out->landmarks))
+                kind > (version >= 2 ? MM_LM_FOOTPRINT : MM_LM_GATE) || landmarks >= 0xFFFF || !grow((void**)&out->landmarks, landmarks, sizeof *out->landmarks))
                 ok = 0;
             else l.kind = (uint8_t)kind, out->landmarks[landmarks++] = l;
         } else if (!strcmp(word, "vehicle")) {
@@ -189,11 +191,11 @@ static int package_scene(const char* level_id) {
 
 static void choose(const char* level_id) {
     char world[DM_LEVEL_ID_MAX + 8], file[JPT_PATH_MAX];
-    int scene;
-    if (!strcmp(G.level, level_id)) return;
+    const int scene = package_scene(level_id);
+    if (G.scene == scene && G.level[0] && same_level(G.level, level_id)) return;
     forget();
     snprintf(G.level, sizeof G.level, "%s", level_id);
-    scene = package_scene(level_id);
+    G.scene = scene;
     if (scene < 0) {
         snprintf(world, sizeof world, "%s.grf", level_id);
         G.decided_map = G.decided_goals = jpt_custom_level_find(world, file, sizeof file);

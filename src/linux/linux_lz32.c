@@ -119,10 +119,10 @@ static void adapt_world(const char* name, uint8_t* data, size_t size) {
     if (world.failed) hle_exit_process(HLE_EXIT_LEVEL);
 }
 
-static int adapt(const char* name, const char* host_path, const uint8_t* raw, uint8_t** data, size_t* size) {
+static int adapt(const char* host_path, const uint8_t* raw, uint8_t** data, size_t* size) {
     const size_t n = strlen(host_path);
     if (n > 4 && !strcasecmp(host_path + n - 4, ".scn")) return adapt_scene(host_path, raw, data, size);
-    if (n > 4 && !strcasecmp(host_path + n - 4, ".grf")) adapt_world(name, *data, *size);
+    if (n > 4 && !strcasecmp(host_path + n - 4, ".grf")) adapt_world(host_path, *data, *size);
     return 1;
 }
 
@@ -149,7 +149,7 @@ static uint64_t z_LZOpenFileA(const uint32_t* a, void* u) {
     if (!data) data = raw, expanded = size;
     serve_fixed_level(host, raw, size, &data, &expanded);
     if (!overlaid && strlen(host) > 4 && !strcasecmp(host + strlen(host) - 4, ".grf")) jpt_level_world_original(host);
-    readable = !overlaid || adapt(name, host, raw, &data, &expanded);
+    readable = !overlaid || adapt(host, raw, &data, &expanded);
     if (data != raw) free(raw);
     if (!readable) {
         free(data);

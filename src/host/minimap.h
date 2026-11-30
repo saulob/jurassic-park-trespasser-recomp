@@ -25,6 +25,7 @@ extern "C" {
 #define MM_LM_WALL 1
 #define MM_LM_ROAD 2
 #define MM_LM_GATE 3
+#define MM_LM_FOOTPRINT 4
 
 /* Zoom scales the visible world span around the player: at zoom 1 the minimap diameter covers MM_VIEW_SPAN_M. */
 #define MM_VIEW_SPAN_M 800.0f
@@ -171,6 +172,7 @@ typedef struct {
 
 /* The level's world bounds, or NULL for a level with no map data. */
 const minimap_bounds_t* minimap_bounds(const char* level_id);
+void minimap_resolve(const char* level_id, const minimap_bounds_t** bounds, const minimap_level_map_t** map);
 /* The level's prepared map runs, or NULL for a level with no map data. */
 const minimap_level_map_t* minimap_map(const char* level_id);
 /* The campaign's own tables, whatever source is set. */

@@ -49,6 +49,12 @@ struct MeshShape {
     uint32_t polygons = 1;
     bool curved = false, model = false, curved_property = false;
     float size = 1.0f; // of its points
+    float x = 0, y = 0, z = 0; // of its instance
+    float depth = -1, rz = 0, scale = 1;
+    bool second_surface = false, triangle_only = false;
+    bool visible = true;
+    int height = -1;    // its Height property, when it has one
+    bool quad = false;  // two triangles over a square instead of one over half of it
     uint32_t corners = 3; // of its first polygon
     bool bad_index = false, bad_surface = false;
     int animated = -1; // the surface it animates
@@ -207,15 +213,30 @@ private:
         return {6, U32(uint32_t(values.size())) + children};
     }
 
-    void Object(const std::string& name, uint32_t section, const std::vector<std::pair<std::string, Value>>& values, float x = 0, float y = 0, float z = 0) {
+    void Object(const std::string& name, uint32_t section, const std::vector<std::pair<std::string, Value>>& values, float x = 0, float y = 0, float z = 0,
+                float rz = 0, float scale = 1) {
         const uint32_t attributes = Record(name, Group(values));
-        objects_ += U32(section) + U32(Symbol(name)) + F32(x) + F32(y) + F32(z) + std::string(12, '\0') + F32(1.0f) + Handle(attributes);
+        objects_ += U32(section) + U32(Symbol(name)) + F32(x) + F32(y) + F32(z) + F32(0) + F32(0) + F32(rz) + F32(scale) + Handle(attributes);
     }
 
     // Points, vertices, pointers and polygons, one triangle after another.
     uint32_t MeshObject(const MeshShape& m) {
         const uint32_t material = m.unused.empty() ? Add("material", U32(1) + U32(Symbol(m.texture)) + U32(Symbol("")) + U32(Symbol(m.bump)) + std::string(32, '\0'))
                                                    : Add("material", U32(2) + U32(Symbol(m.texture)) + U32(Symbol(m.unused)) + U32(Symbol("")) + U32(Symbol("")) + U32(Symbol(m.bump)) + U32(Symbol("")) + std::string(32, '\0'));
+        if (m.quad) {
+            std::string at, vertices, pointers, polygons;
+            const uint8_t uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+            const uint32_t count = m.triangle_only ? 1 : 2;
+            for (uint32_t i = 0; i < 4; ++i) {
+                at += F32(i == 1 || i == 2 ? m.size : 0.0f) + F32(i >= 2 ? (m.depth > 0 ? m.depth : m.size) : 0.0f) + F32(0.5f);
+                vertices += U32(i) + std::string(12, '\0') + F32(float(uv[i][0])) + F32(float(uv[i][1])) + std::string(8, '\0');
+            }
+            for (uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) pointers += U32(i);
+            pointers.resize(count * 12);
+            for (uint32_t i = 0; i < count; ++i) polygons += U32(3) + U32(i * 3) + std::string(16, '\0') + U32(i && m.second_surface ? 1 : 0) + U32(0) + std::string(8, '\0');
+            const std::string mesh = U32(material) + std::string(20, '\0') + U32(4) + U32(4) + U32(count * 3) + U32(0) + U32(count) + at + vertices + pointers + polygons;
+            return Add("object", U32(Symbol(m.name)) + U32(Add("geometry", mesh)) + std::string(20, '\0'));
+        }
         const uint32_t points = m.polygons * 3;
         std::string at, vertices, pointers, polygons;
         for (uint32_t i = 0; i < points; ++i) {
@@ -256,12 +277,14 @@ private:
         std::vector<std::pair<std::string, Value>> values = {{"Class", Text(m.type ? m.type : m.model ? "CAnimal" : "CInstance")}};
         if (m.model || m.skeleton) values.push_back({"NumJoints", Whole(4)});
         if (m.bound >= 0) values.push_back({"BoundVol", Whole(m.bound)});
+        if (!m.visible) values.push_back({"Visible", Flag(false)});
+        if (m.height >= 0) values.push_back({"Height", Whole(m.height)});
         if (!m.mesh.empty()) values.push_back({"Mesh", Text(m.mesh)});
         if (!m.physics.empty()) values.push_back({"Physics", Text(m.physics)});
         if (m.dinosaur >= 0) values.push_back({"Dinosaur", Whole(m.dinosaur)});
         if (m.curved_property) values.push_back({"Curved", Flag(true)});
         if (m.animated >= 0) values.push_back({"AnimSubMaterial", Whole(m.animated)});
-        Object(m.name, m.model || plain ? ModelObject(m) : MeshObject(m), values);
+        Object(m.name, m.model || plain ? ModelObject(m) : MeshObject(m), values, m.x, m.y, m.z, m.rz, m.scale);
     }
 
     std::string ValueTable() const {
@@ -313,6 +336,44 @@ inline std::string TextureSet(const std::vector<PidEntry>& entries) {
 
 // The set of World(terrain).
 inline std::string Set(const std::string& terrain) { return TextureSet({{TextureHash("Map\\" + terrain + "\\crate.bmp")}}); }
+
+// A texture of a terrain fixture: its name, the colours of its pixels, and whether index 0 is a hole.
+struct TerrainTexture {
+    std::string name;
+    uint32_t colours[4] = {0x808080, 0x808080, 0x808080, 0x808080};
+    uint32_t base_index = 1; // its first colour in the shared palette
+    uint32_t width = 64, height = 64;
+    bool transparent = false;
+    int pattern = 0; // 0: the first colour, 1: two halves, 2: four quadrants, 3: a hole in the first quadrant
+};
+
+// The PID and SWP of a terrain fixture: one palette, the textures' pixels laid out one after another.
+inline std::string TerrainSet(const std::vector<TerrainTexture>& textures, const std::vector<uint32_t>& palette, std::string* swp) {
+    const uint32_t palette_entries = 256;
+    const uint32_t palette_bytes = 16 + palette_entries * 4;
+    const uint32_t first_entry = 32 + palette_bytes;
+    std::string pid = U32(304) + U32(16) + U32(first_entry) + U32(uint32_t(textures.size())) + U32(32) + U32(1) + U32(0) + U32(0);
+    pid += U32(palette_bytes) + U32(palette_entries) + U32(0);
+    pid += U32(0xFF00FF);
+    for (uint32_t i = 1; i < palette_entries; ++i) pid += U32(i <= palette.size() ? palette[i - 1] : 0x202020);
+    pid += U32(0xBAADF00D);
+    swp->clear();
+    for (const TerrainTexture& texture : textures) {
+        const uint32_t offset = uint32_t(swp->size());
+        for (uint32_t y = 0; y < texture.height; ++y)
+            for (uint32_t x = 0; x < texture.width; ++x) {
+                uint32_t index = texture.base_index;
+                if (texture.pattern == 1) index = texture.base_index + (x < texture.width / 2 ? 0 : 1);
+                if (texture.pattern == 2) index = texture.base_index + (x < texture.width / 2 ? 0 : 1) + (y < texture.height / 2 ? 0 : 2);
+                if (texture.pattern == 3 && x < texture.width / 2 && y < texture.height / 2) index = 0;
+                *swp += char(index);
+            }
+        const uint32_t hash = TextureHash(texture.name);
+        pid += U32(56) + U32(offset) + U32(texture.width) + U32(texture.height) + U32(texture.width) + U32(8) + U32(texture.colours[0]) +
+               U32(texture.transparent ? 8 : 0) + U32(0) + U32(0) + U32(0) + U32(0) + U32(hash) + U32(0);
+    }
+    return pid;
+}
 
 // The key of the curved bump map of a MeshShape's polygon, over a texture of 128 x 64.
 inline uint32_t CurvedKey(const MeshShape& m, uint32_t polygon, uint32_t texture) {

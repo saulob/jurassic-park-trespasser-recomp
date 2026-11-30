@@ -10,7 +10,7 @@
 
 namespace jpt {
 
-inline constexpr int kLevelGuideVersion = 1;
+inline constexpr int kLevelGuideVersion = 2;
 inline constexpr char kLevelGuideFolder[] = ".runtime/guide";
 
 struct GuideRun {

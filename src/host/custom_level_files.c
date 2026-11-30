@@ -99,13 +99,18 @@ static int __cdecl sopen_hook(const char* path, int flags, int share, int mode) 
 
 int custom_level_files_start(const char* game_dir) {
     HMODULE crt = GetModuleHandleA("msvcrt.dll");
+    if (!custom_level_game_paths_start(game_dir)) return 0;
+    s_sopen = crt ? (crt_sopen_t)GetProcAddress(crt, "_sopen") : NULL;
+    s_errno = crt ? (int*(__cdecl*)(void))GetProcAddress(crt, "_errno") : NULL;
+    return s_sopen && dsound_patch_import(GetModuleHandleA("msvcirt.dll"), "msvcrt.dll", "_sopen", (void*)sopen_hook);
+}
+
+int custom_level_game_paths_start(const char* game_dir) {
     if (_snprintf(s_data_dir, sizeof s_data_dir - 1, "%s\\data\\", game_dir) < 0) return 0;
     s_data_len = strlen(s_data_dir);
     s_game_len = strlen(game_dir) + 1;
     jpt_custom_level_set_game(game_file);
-    s_sopen = crt ? (crt_sopen_t)GetProcAddress(crt, "_sopen") : NULL;
-    s_errno = crt ? (int*(__cdecl*)(void))GetProcAddress(crt, "_errno") : NULL;
-    return s_sopen && dsound_patch_import(GetModuleHandleA("msvcirt.dll"), "msvcrt.dll", "_sopen", (void*)sopen_hook);
+    return 1;
 }
 
 static lz_file_t* lz_of(int handle) {
@@ -189,9 +194,9 @@ static int adapt_world(lz_file_t* f, const char* path) {
     return 1;
 }
 
-static int adapt(lz_file_t* f, const char* asked, const char* host) {
+static int adapt(lz_file_t* f, const char* host) {
     if (is_type(host, ".scn")) return adapt_scene(f, host);
-    return !is_type(host, ".grf") || adapt_world(f, asked);
+    return !is_type(host, ".grf") || adapt_world(f, host);
 }
 
 /* A package's file, or a path LZ32 refuses for its length; -2 leaves the file to LZ32. */
@@ -222,7 +227,7 @@ int custom_level_lz_open(const char* path, int for_reading) {
     if (s_lz[slot].file != INVALID_HANDLE_VALUE && GetFileSizeEx(s_lz[slot].file, &size) && size.QuadPart <= MAXLONG) {
         s_lz[slot].used = 1;
         s_lz[slot].size = (LONG)size.QuadPart;
-        if (lz_expand(&s_lz[slot]) && (source != host || adapt(&s_lz[slot], path, host))) return LZ_FIRST + slot;
+        if (lz_expand(&s_lz[slot]) && (source != host || adapt(&s_lz[slot], host))) return LZ_FIRST + slot;
     }
     lz_release(&s_lz[slot]);
     SetLastError(error);

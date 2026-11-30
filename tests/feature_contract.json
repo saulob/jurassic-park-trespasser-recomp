@@ -3694,6 +3694,40 @@
    }
   },
   {
+   "id": "minimap-terrain",
+   "name": "Minimap terrain palettes, transformed material layers and transparent composition, guide-independent raster size, projected landmarks, level-load completion, package isolation, versioned cache and geometric fallback",
+   "owner": "overlay",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "minimap_terrain_tests",
+     "file": "tests/minimap_terrain_tests.cpp",
+     "pattern": "(?i)terrain"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "minimap_terrain_tests",
+      "file": "tests/minimap_terrain_tests.cpp",
+      "pattern": "(?i)terrain"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "minimap_terrain_tests",
+      "file": "tests/minimap_terrain_tests.cpp",
+      "pattern": "(?i)terrain"
+     }
+    ]
+   }
+  },
+  {
    "id": "cheats",
    "name": "F10 Cheats: table, handlers, panel, translations, persistence",
    "owner": "overlay",

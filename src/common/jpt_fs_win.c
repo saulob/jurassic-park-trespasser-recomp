@@ -30,6 +30,14 @@ int jpt_fs_remove(const char* path) { return DeleteFileA(path) != 0; }
 int jpt_fs_remove_dir(const char* path) { return RemoveDirectoryA(path) != 0; }
 int jpt_fs_copy_new(const char* src, const char* dst) { return CopyFileA(src, dst, TRUE) != 0; }
 
+int jpt_fs_identity(const char* path, uint64_t* size, int64_t* modified) {
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &data) || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+    *size = ((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow;
+    *modified = ((int64_t)data.ftLastWriteTime.dwHighDateTime << 32) | data.ftLastWriteTime.dwLowDateTime;
+    return 1;
+}
+
 int jpt_fs_from_utf8(const char* utf8, char* out, size_t cap) {
     WCHAR wide[JPT_PATH_MAX];
     BOOL lossy = FALSE;

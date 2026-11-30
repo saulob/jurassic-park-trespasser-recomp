@@ -67,6 +67,8 @@ void shim_remove(void);
 void shim_rename(void);
 
 int custom_level_files_start(const char* game_dir);
+/* The installed game's own files, told without redirecting anything: the finder the level's terrain appearance uses. */
+int custom_level_game_paths_start(const char* game_dir);
 /* The active package's file for a guest path that only reads. */
 int custom_level_file(const char* path, char* out, size_t cap);
 /* While a package is active nothing under the game's data folder is created, changed or removed. */

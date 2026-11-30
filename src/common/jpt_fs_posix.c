@@ -65,6 +65,14 @@ int jpt_fs_copy_new(const char* src, const char* dst) {
     return ok;
 }
 
+int jpt_fs_identity(const char* path, uint64_t* size, int64_t* modified) {
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    *size = (uint64_t)st.st_size;
+    *modified = (int64_t)st.st_mtime;
+    return 1;
+}
+
 int jpt_fs_from_utf8(const char* utf8, char* out, size_t cap) {
     const size_t n = strlen(utf8);
     if (n >= cap) return 0;

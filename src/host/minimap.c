@@ -29,18 +29,24 @@ const minimap_level_map_t* minimap_retail_map(const char* level_id) {
     return NULL;
 }
 
+void minimap_resolve(const char* level_id, const minimap_bounds_t** bounds, const minimap_level_map_t** map) {
+    if (s_source && s_source(level_id, bounds, map)) return;
+    *bounds = minimap_retail_bounds(level_id);
+    *map = minimap_retail_map(level_id);
+}
+
 const minimap_bounds_t* minimap_bounds(const char* level_id) {
     const minimap_bounds_t* bounds;
     const minimap_level_map_t* map;
-    if (s_source && s_source(level_id, &bounds, &map)) return bounds;
-    return minimap_retail_bounds(level_id);
+    minimap_resolve(level_id, &bounds, &map);
+    return bounds;
 }
 
 const minimap_level_map_t* minimap_map(const char* level_id) {
     const minimap_bounds_t* bounds;
     const minimap_level_map_t* map;
-    if (s_source && s_source(level_id, &bounds, &map)) return map;
-    return minimap_retail_map(level_id);
+    minimap_resolve(level_id, &bounds, &map);
+    return map;
 }
 
 static float clamp_zoom(float zoom) {
@@ -180,12 +186,18 @@ int minimap_clip_rect(const minimap_frame_t* f, float x0, float y0, float x1, fl
     return minimap_clip_polygon(f, corners, 4, out);
 }
 
+static int minimap_landmark_is_triangle(const minimap_landmark_t* landmark) {
+    return landmark->x[2] == landmark->x[3] && landmark->y[2] == landmark->y[3];
+}
+
 int minimap_landmark_polygon(const minimap_frame_t* f, const minimap_landmark_t* landmark, minimap_point_t out[MM_CLIP_MAX]) {
     minimap_point_t c[4];
     float ux, uy, vx, vy, lu, lv, mx, my, min_px;
     if (!landmark) return 0;
     min_px = landmark->kind == MM_LM_GATE ? MM_GATE_MIN_PX : MM_LANDMARK_MIN_PX;
     for (int i = 0; i < 4; i++) minimap_to_screen(f, landmark->x[i], landmark->y[i], &c[i].x, &c[i].y);
+    if (minimap_landmark_is_triangle(landmark)) return minimap_clip_polygon(f, c, 3, out);
+    if (landmark->kind == MM_LM_FOOTPRINT) return minimap_clip_polygon(f, c, 4, out);
     ux = c[1].x - c[0].x;
     uy = c[1].y - c[0].y;
     vx = c[3].x - c[0].x;

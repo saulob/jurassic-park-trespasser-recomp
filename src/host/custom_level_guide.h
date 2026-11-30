@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define LEVEL_GUIDE_VERSION 1
+#define LEVEL_GUIDE_VERSION 2
 #define LEVEL_GUIDE_FOLDER ".runtime/guide"
 
 /* In a custom session: the minimap reads its level's data through the guide. */

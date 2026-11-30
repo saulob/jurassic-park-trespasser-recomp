@@ -1637,7 +1637,11 @@ std::vector<std::string> WriteGuides(const fs::path& package_dir, const fs::path
         if (!scene.launchable()) continue;
         std::error_code ec;
         const fs::path out = records / PathFromUtf8(kLevelGuideFolder) / PathFromUtf8(LevelGuideName(scene.file));
-        if (missing_only && fs::is_regular_file(out, ec)) continue;
+        if (missing_only) {
+            std::ifstream existing(out);
+            std::string header;
+            if (std::getline(existing, header) && header == "level-guide " + std::to_string(kLevelGuideVersion)) continue;
+        }
         const auto grf = std::find_if(scene.resources.begin(), scene.resources.end(), [](const LevelResource& r) { return r.type == "GRF" && !r.place.empty(); });
         if (grf == scene.resources.end()) continue;
         const bool in_game = grf->place == kInstalledGame;

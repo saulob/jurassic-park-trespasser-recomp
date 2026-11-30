@@ -26,7 +26,7 @@ constexpr double kWallMaxWidth = 6.0, kSolidFill = 0.45, kHollowMin = 15.0, kVer
 constexpr double kMergeSide = 1.0, kVehicleMerge = 3.0;
 constexpr int kLandMinCells = 150;
 constexpr int kLand = 1, kWater = 2;
-constexpr int kBuilding = 0, kWall = 1, kRoad = 2, kGate = 3;
+constexpr int kBuilding = 0, kWall = 1, kRoad = 2, kGate = 3, kFootprint = 4;
 constexpr int kSetHint = 28, kLoadLevel = 16, kEndGame = 31;
 constexpr size_t kTargetsMax = 2;
 
@@ -72,7 +72,7 @@ bool Starts(const std::string& text, const char* prefix) { return text.rfind(pre
 bool Search(const std::regex& re, const std::string& text) { return std::regex_search(text, re); }
 
 const std::regex& HelperName() {
-    static const std::regex r("invis|physics|bbox|box", std::regex::icase);
+    static const std::regex r("invis|physics|bbox|box|stopswim|swim|oceanfloor|seabed|seafloor", std::regex::icase);
     return r;
 }
 bool IsHelperName(const std::string& name) {
@@ -84,6 +84,7 @@ const std::regex kRoadTerrain("road|street|path", std::regex::icase);
 const std::regex kBuiltTerrain("smmtcon|walkway|prkng|plza|porch|slab|pndwall|wallbase|compflr|hackflr|loshack|biolb|secgate|bnkr|flr", std::regex::icase);
 const std::regex kGateName("gate", std::regex::icase);
 const std::regex kLinearName("wall|fence|barrier|wwy|walkway|bridge|pier|dock|ramp", std::regex::icase);
+const std::regex kHollowLinear("dock|pier|bridge|walkway|platform|ramp|deck", std::regex::icase);
 const std::regex kVehicleBody("^P(HJeepCrsh(ed|Suvy)|HunterJeep(Crashed|Suvy)?|HjeepOpenBody(Hack)?|HjeepSLDseatBody|truckBody|MercedesUnimoBody)\\d*-\\d+$");
 const std::regex kVehicleLarge("truckBody|MercedesUnimoBody");
 const std::regex kVehicleMedium("CrshSuvy|JeepSuvy|JeepCrshed");
@@ -143,9 +144,12 @@ bool IsSeaTile(const Object& o) { return (o.type == "CTerrainObj" || o.type == "
 bool IsLandObject(const Reader& r, const Object& o) { return IsLand(o) && !IsSeaTile(o) && !IsWaterSurface(r, o) && !IsWaterTerrain(r, o); }
 bool IsTerrainPatch(const Reader& r, const Object& o) { return o.type == "CTerrainObj" && !IsSeaTile(o) && !IsWaterTerrain(r, o) && IsLand(o); }
 
-int LandmarkKind(const Object& o) {
+int LandmarkKind(const Reader& r, const Object& o) {
     const std::string& name = o.name;
     if (name.empty() || IsHelperName(name)) return -1;
+    int visible;
+    if (r.Number(o.values, "Visible", visible) && !visible) return -1;
+    if (IsSeaTile(o) || IsWaterTerrain(r, o)) return -1;
     if (o.type == "CTerrainObj") {
         if (Has(name, "sound")) return -1;
         if (Search(kRoadTerrain, name)) return kRoad;
@@ -569,6 +573,51 @@ std::vector<Tri2> Flat(const Shape& s) {
     return out;
 }
 
+std::vector<std::pair<int, Quad>> ProjectFootprint(const Shape& s, const std::vector<Point>& hull) {
+    std::vector<Tri2> faces;
+    for (const auto& t : s.triangles) {
+        const Vec3 &a = s.world[t[0]], &b = s.world[t[1]], &c = s.world[t[2]];
+        const Vec3 ab{b.x - a.x, b.y - a.y, b.z - a.z}, ac{c.x - a.x, c.y - a.y, c.z - a.z};
+        const double nx = ab.y * ac.z - ab.z * ac.y, ny = ab.z * ac.x - ab.x * ac.z, nz = ab.x * ac.y - ab.y * ac.x;
+        if (!(std::fabs(nz) >= std::max(0.02, kVerticalNz * std::hypot(nx, ny, nz)))) continue;
+        const Point p{a.x, a.y}, q{b.x, b.y}, r{c.x, c.y};
+        faces.push_back(nz > 0 ? Tri2{p, q, r} : Tri2{p, r, q});
+    }
+    std::vector<std::pair<int, Quad>> out;
+    if (faces.size() <= 16) {
+        for (const auto& t : faces) out.push_back({kFootprint, {t[0], t[1], t[2], t[2]}});
+        return out;
+    }
+    constexpr double step = 1.25;
+    double min_x = hull[0].first, max_x = min_x, min_y = hull[0].second, max_y = min_y;
+    for (const auto& [x, y] : hull) {
+        min_x = std::min(min_x, x), max_x = std::max(max_x, x);
+        min_y = std::min(min_y, y), max_y = std::max(max_y, y);
+    }
+    const int cols = std::max(1, int(std::ceil((max_x - min_x) / step)));
+    const int rows = std::max(1, int(std::ceil((max_y - min_y) / step)));
+    Grid grid(cols, rows, min_x, max_y - rows * step, min_x + cols * step, max_y);
+    grid.CoverTriangles(grid.land, faces);
+    std::vector<GuideRun> runs;
+    AddRuns(grid.land, cols, rows, kLand, runs);
+    std::map<std::pair<int, int>, std::pair<int, size_t>> last;
+    for (const GuideRun& run : runs) {
+        const auto key = std::pair(run.start, run.length);
+        const double left = min_x + run.start * step, right = left + run.length * step;
+        const double north = max_y - run.row * step, south = north - step;
+        auto prev = last.find(key);
+        if (prev != last.end() && prev->second.first + 1 == run.row) {
+            auto& quad = out[prev->second.second].second;
+            quad[0].second = quad[1].second = south;
+            prev->second.first = run.row;
+        } else {
+            last[key] = {run.row, out.size()};
+            out.push_back({kFootprint, {{left, south}, {right, south}, {right, north}, {left, north}}});
+        }
+    }
+    return out;
+}
+
 std::vector<std::pair<int, Quad>> LandmarkPieces(const jpt_groff_t* g, const Object& o, int kind) {
     const Shape s = ShapeOf(g, o, true);
     if (s.world.empty()) return {};
@@ -582,12 +631,24 @@ std::vector<std::pair<int, Quad>> LandmarkPieces(const jpt_groff_t* g, const Obj
     const double floor = kind == kGate ? kGateMin : linear ? kLinearMin : kLandmarkMin;
     if (length < floor || length > kLandmarkMax) return {};
     if (kind == kGate && length > kGateMax) kind = kBuilding;
-    if (s.mesh && kind == kBuilding && length >= kHollowMin && CoveredFraction(Flat(s), hull) < kSolidFill) {
-        const auto lines = WallLines(s);
-        if (!lines.empty()) {
-            std::vector<std::pair<int, Quad>> out;
-            for (const auto& [p, q] : lines) out.push_back({kWall, LineQuad(p, q)});
-            return out;
+    if (s.mesh && kind == kBuilding && width > kWallMaxWidth && length >= kHollowMin) {
+        auto projected = ProjectFootprint(s, hull);
+        if (!projected.empty()) return projected;
+    }
+    if (s.mesh && kind == kBuilding && length >= kHollowMin) {
+        if (Search(kHollowLinear, o.name)) {
+            if (CoveredFraction(Flat(s), hull) < kSolidFill) {
+                std::vector<std::pair<int, Quad>> out;
+                for (int i = 0; i < 4; i++) out.push_back({kWall, LineQuad(quad[i], quad[(i + 1) % 4])});
+                return out;
+            }
+        } else if (CoveredFraction(Flat(s), hull) < kSolidFill) {
+            const auto lines = WallLines(s);
+            if (!lines.empty()) {
+                std::vector<std::pair<int, Quad>> out;
+                for (const auto& [p, q] : lines) out.push_back({kWall, LineQuad(p, q)});
+                return out;
+            }
         }
     }
     if (kind == kBuilding && width <= kWallMaxWidth && (length / width >= kWallAspect || linear)) kind = kWall;
@@ -678,7 +739,7 @@ void BuildMap(const jpt_groff_t* g, const Reader& r, const std::vector<Object>& 
 
     std::vector<std::pair<int, Quad>> pieces;
     for (const Object& o : objects) {
-        const int kind = LandmarkKind(o);
+        const int kind = LandmarkKind(r, o);
         if (kind < 0) continue;
         for (auto& piece : LandmarkPieces(g, o, kind)) pieces.push_back(std::move(piece));
     }

@@ -338,16 +338,26 @@ mod. A file named twice, a destination that is not one of these or a file that d
 
 The launcher writes a guide of every level it can start, `.runtime/guide/<scene>.txt` (`launcher/level_guide.cpp`), after the
 package's analysis and, when one is missing, before Play. Its minimap is made from the level's world by the rules that made the
-campaign's (`tools/minimap_bounds.py`, `tools/minimap_map.py`; the retail levels come out identical). Its objectives follow the
-level's own triggers as the campaign's do: each hint the level sets leads to the triggers that set the next one, the last to its
-exits (`LoadLevel`, `EndGame`); a level that sets no hint has its exit as its one objective. A title is the first sentence of the
-hint's text in the game's language, else `Objective <n>`.
+campaign's (`tools/minimap_bounds.py`, `tools/minimap_map.py`; the retail levels come out identical). Ocean floors, invisible
+swim limits and collision volumes never become landmarks; a hollow dock, pier, bridge or platform is drawn as its outline, not
+as every beam of its mesh. Its objectives follow the level's own triggers as the campaign's do: each hint the level sets leads
+to the triggers that set the next one, the last to its exits (`LoadLevel`, `EndGame`); a level that sets no hint has its exit
+as its one objective. A title is the first sentence of the hint's text in the game's language, else `Objective <n>`.
 
 The campaign's minimap and objectives hold only for a level whose world is the installed game's own (a scene over the game's
 `as.grf`, or a level of the game the package leads to). A package's level named as one of the campaign's (`as2.scn`, `be.scn`)
 with a world of its own gets its own guide, never the campaign's. Without a guide, or when the world gives no map or no
 objective, the minimap shows "No map information" and Show Objective "No objective information". The campaign never reads a
 guide.
+
+Once the level is ready, the minimap reads terrain colours from its GRF, PID and SWP or SPZ. Visible terrain layers are
+projected from their meshes and composited by their authored `Height` over the WTD base. The minimap uses a separate raster
+with the level's world aspect ratio and a maximum side of 2048 pixels. Water, walls and other landmarks come from the
+guide. Broad buildings and platforms use projected mesh footprints where available.
+
+The raster shows terrain colour before 3D lighting. The geometric land colour covers any guide land without a decoded
+terrain layer or base image. Cache keys include the resolved world path, texture resources and guide mask. Raster and guide
+updates apply to installed and linked packages on their next load.
 
 ### Files
 

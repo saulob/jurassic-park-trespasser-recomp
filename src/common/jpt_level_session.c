@@ -17,6 +17,8 @@ static struct {
     jpt_level_source_t source;
 } S;
 
+static jpt_level_ready_fn s_ready;
+
 static void say(const char* tag, const char* fmt, ...) {
     char text[512];
     va_list ap;
@@ -103,7 +105,11 @@ void jpt_session_level_end(int ok, int code) {
     S.loading = 0;
     if (ok) say("level", "ready scene=%s source=%s world_generation=%u", S.scene, source_name(S.source), S.generation);
     else say("level", "failed scene=%s source=%s reason=the game's load returned %d", S.scene, source_name(S.source), code);
+    if (s_ready) s_ready(S.scene, S.generation, ok);
 }
+
+void jpt_session_set_level_ready(jpt_level_ready_fn ready) { s_ready = ready; }
+int jpt_session_level_loading(void) { return S.loading; }
 
 void jpt_session_world_purged(void) {
     S.generation++;

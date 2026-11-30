@@ -114,6 +114,7 @@ typedef struct {
 
 struct jpt_texture_set {
     const uint8_t* bytes;
+    size_t size;
     uint32_t count;
     chunk_t* chunks; /* by hash */
     int borrowed;
@@ -976,6 +977,7 @@ jpt_texture_set_t* jpt_texture_set_open(const uint8_t* bytes, size_t size) {
         return NULL;
     }
     s->bytes = bytes;
+    s->size = size;
     for (s->count = 0; s->count < count; s->count++) {
         const uint8_t* entry = bytes + first + (size_t)s->count * PID_ENTRY;
         if (rd(entry) != PID_ENTRY) {
@@ -1025,6 +1027,44 @@ int jpt_texture_set_fault(const jpt_texture_set_t* s, jpt_groff_fault_t* out) {
 }
 
 unsigned jpt_texture_set_count(const jpt_texture_set_t* s) { return s ? s->count : 0; }
+
+static const uint8_t* find_entry(const jpt_texture_set_t* s, uint64_t hash);
+
+int jpt_texture_set_entry(const jpt_texture_set_t* s, uint32_t hash, jpt_texture_entry_t* out) {
+    const uint8_t* e = find_entry(s, hash);
+    if (!e) return 0;
+    out->offset = rd(e + 4);
+    out->width = rd(e + 8);
+    out->height = rd(e + 12);
+    out->pitch = rd(e + 16);
+    out->depth = rd(e + 20);
+    out->transparent = rd(e + 28);
+    out->format = rd(e + 32);
+    out->palette = rd(e + 40);
+    return 1;
+}
+
+int jpt_texture_set_palette(const jpt_texture_set_t* s, uint32_t index, uint32_t* colours, unsigned cap, unsigned* count) {
+    const uint32_t blocks = s && s->bytes ? rd(s->bytes + PID_PALETTES) : 0;
+    uint64_t at = PID_HEAD;
+    *count = 0;
+    if (!s || !s->bytes || index >= blocks || s->size < PID_HEAD) return 0;
+    for (uint32_t i = 0; i <= index; i++) {
+        uint32_t length, entries;
+        if (at + 16 > s->size) return 0;
+        length = rd(s->bytes + at);
+        entries = rd(s->bytes + at + 4);
+        if (length < 16 || entries > (length - 16) / 4 || at + length > s->size) return 0;
+        if (i == index) {
+            const uint32_t n = entries < cap ? entries : cap;
+            for (uint32_t k = 0; k < n; k++) colours[k] = rd(s->bytes + at + 12 + (uint64_t)k * 4) & 0xFFFFFFu;
+            *count = n;
+            return 1;
+        }
+        at += length;
+    }
+    return 0;
+}
 
 static const uint8_t* find_entry(const jpt_texture_set_t* s, uint64_t hash) {
     uint32_t lo = 0, hi = s ? s->count : 0;
@@ -1509,34 +1549,183 @@ int jpt_groff_object_points(const jpt_groff_t* g, unsigned index, float** points
     return 1;
 }
 
+static int polygon_vertices(const mesh_t* mesh, uint32_t index, uint32_t vertices[CORNERS_MAX]) {
+    const uint8_t* polygon = mesh->polygons + (size_t)index * MESH_POLYGON;
+    const uint32_t corners = rd(polygon), first = rd(polygon + 4);
+    if (corners < 3 || corners > CORNERS_MAX || first > mesh->pointer_count || corners > mesh->pointer_count - first) return 0;
+    for (uint32_t k = 0; k < corners; k++) {
+        const uint32_t v = rd(mesh->pointers + (size_t)(first + k) * 4);
+        if (v >= mesh->vertex_count || rd(mesh->vertices + (size_t)v * MESH_VERTEX) >= mesh->point_count) return 0;
+        vertices[k] = v;
+    }
+    return (int)corners;
+}
+
 int jpt_groff_object_mesh(const jpt_groff_t* g, unsigned index, float** points, unsigned* count, uint32_t** triangles, unsigned* triangle_count) {
-    uint32_t size = 0, n, corners, wrap;
-    uint64_t records;
-    const uint8_t* p = geometry_bytes(g, index, &size);
+    const object_t o = object_at(g, index);
+    mesh_t mesh;
+    const uint8_t* point_bytes;
+    uint32_t faces = 0, vertices, used = 0;
+
     *points = NULL;
     *triangles = NULL;
     *count = *triangle_count = 0;
-    if (!p || size < MESH_HEAD || plain_geometry(p, size)) return 0;
-    n = rd(p + 24);
-    corners = rd(p + 28);
-    wrap = rd(p + 36);
-    records = MESH_HEAD + 12ull * n;
-    if (!n || !corners || corners % 3 || records + 32ull * corners > size || MESH_HEAD + 12 * ((uint64_t)n + wrap) > size) return 0;
-    *triangles = (uint32_t*)jpt_alloc(corners, sizeof **triangles);
-    if (!*triangles) return 0;
-    for (uint32_t i = 0; i < corners; i++)
-        if (((*triangles)[i] = rd(p + records + 32ull * i)) >= n) {
-            free(*triangles);
-            *triangles = NULL;
-            return 0;
+    if (mesh_of(g, &o, &mesh)) {
+        vertices = mesh.point_count;
+        point_bytes = mesh.points;
+        for (uint32_t i = 0; i < mesh.polygon_count; i++) {
+            uint32_t polygon[CORNERS_MAX];
+            const int corners = polygon_vertices(&mesh, i, polygon);
+            if (corners) faces += (uint32_t)(corners - 2);
         }
-    *points = read_points(p + MESH_HEAD, n);
-    if (!*points) {
+        if (!faces || !vertices || !(*triangles = (uint32_t*)jpt_alloc(faces, 3 * sizeof **triangles))) return 0;
+        for (uint32_t i = 0; i < mesh.polygon_count; i++) {
+            uint32_t polygon[CORNERS_MAX];
+            const int corners = polygon_vertices(&mesh, i, polygon);
+            for (int k = 1; k + 1 < corners; k++) {
+                (*triangles)[used++] = rd(mesh.vertices + (size_t)polygon[0] * MESH_VERTEX);
+                (*triangles)[used++] = rd(mesh.vertices + (size_t)polygon[k] * MESH_VERTEX);
+                (*triangles)[used++] = rd(mesh.vertices + (size_t)polygon[k + 1] * MESH_VERTEX);
+            }
+        }
+    } else {
+        if (!o.geometry || !plain_faces(g, o.geometry, &faces) || !faces) return 0;
+        const uint8_t* p = g->bytes + o.geometry->offset;
+        vertices = rd(p + 12);
+        point_bytes = p + GEOMETRY_HEAD;
+        if (!vertices || !(*triangles = (uint32_t*)jpt_alloc(faces, 3 * sizeof **triangles))) return 0;
+        const uint8_t* indices = point_bytes + (size_t)vertices * 12;
+        for (uint32_t i = 0; i < faces * 3; i++) {
+            const uint32_t v = rd(indices + (size_t)i * 4);
+            if (v >= vertices) goto fail;
+            (*triangles)[used++] = v;
+        }
+    }
+    *points = read_points(point_bytes, vertices);
+    if (!*points) goto fail;
+    *count = vertices;
+    *triangle_count = used / 3;
+    return 1;
+
+fail:
+    free(*triangles);
+    *triangles = NULL;
+    return 0;
+}
+
+static void terrain_rotation(double rx, double ry, double rz, double m[3][3]) {
+    const double cx = cos(rx), sx = sin(rx), cy = cos(ry), sy = sin(ry), cz = cos(rz), sz = sin(rz);
+    const double x[3][3] = { { 1, 0, 0 }, { 0, cx, sx }, { 0, -sx, cx } };
+    const double y[3][3] = { { cy, 0, -sy }, { 0, 1, 0 }, { sy, 0, cy } };
+    const double z[3][3] = { { cz, sz, 0 }, { -sz, cz, 0 }, { 0, 0, 1 } };
+    double t[3][3];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) t[i][j] = x[i][0] * y[0][j] + x[i][1] * y[1][j] + x[i][2] * y[2][j];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) m[i][j] = t[i][0] * z[0][j] + t[i][1] * z[1][j] + t[i][2] * z[2][j];
+}
+
+static void terrain_world(const jpt_groff_object_t* o, double m[3][3], const uint8_t* point, float* x, float* y) {
+    double p[3];
+    for (int i = 0; i < 3; i++) p[i] = rdf(point + 4 * i) * o->scale;
+    *x = (float)(o->position[0] + m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2]);
+    *y = (float)(o->position[1] + m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2]);
+}
+
+int jpt_groff_object_surfaces(const jpt_groff_t* g, unsigned index, jpt_groff_surface_t* out, unsigned cap, unsigned* count) {
+    const object_t o = object_at(g, index);
+    const section_t* material = material_of(g, &o);
+    const uint32_t n = material && material->size >= 4 ? rd(g->bytes + material->offset) : 0;
+    *count = 0;
+    if (!material || !out) return 0;
+    for (uint32_t i = 0; i < n && i < cap; i++) {
+        surface_t s;
+        memset(&out[i], 0, sizeof out[i]);
+        if (!surface_of(g, &o, material, i, &s)) continue;
+        snprintf(out[i].name, sizeof out[i].name, "%s", s.name);
+        out[i].hash = s.hash;
+    }
+    *count = n < cap ? n : cap;
+    return n != 0;
+}
+
+int jpt_groff_object_terrain(const jpt_groff_t* g, unsigned index, jpt_groff_terrain_triangle_t** triangles, unsigned* count) {
+    const object_t o = object_at(g, index);
+    jpt_groff_object_t obj;
+    mesh_t mesh;
+    model_t model = {0};
+    double rotation[3][3];
+    const int is_mesh = mesh_of(g, &o, &mesh);
+    const int is_model = !is_mesh && model_of(g, &o, &model);
+    uint32_t total = 0, at = 0;
+    *triangles = NULL;
+    *count = 0;
+    jpt_groff_object(g, index, &obj);
+    terrain_rotation(obj.rotation[0], obj.rotation[1], obj.rotation[2], rotation);
+    if (is_mesh) {
+        for (uint32_t i = 0; i < mesh.polygon_count; i++) {
+            const uint32_t corners = rd(mesh.polygons + (size_t)i * MESH_POLYGON);
+            if (corners >= 3 && corners <= CORNERS_MAX) total += corners - 2;
+        }
+    } else if (is_model && model.textured) {
+        total = model.face_count < model.textured ? model.face_count : model.textured;
+    }
+    if (!total) return 0;
+    *triangles = (jpt_groff_terrain_triangle_t*)jpt_alloc_zero(total, sizeof **triangles);
+    if (!*triangles) return 0;
+    if (is_mesh) {
+        for (uint32_t i = 0; i < mesh.polygon_count; i++) {
+            const uint8_t* polygon = mesh.polygons + (size_t)i * MESH_POLYGON;
+            const uint32_t surface = rd(polygon + POLYGON_SURFACE);
+            uint32_t vertex[CORNERS_MAX];
+            const int corners = polygon_vertices(&mesh, i, vertex);
+            for (int k = 0; k + 2 < corners; k++) {
+                jpt_groff_terrain_triangle_t* t = &(*triangles)[at++];
+                const int corner[3] = { 0, k + 1, k + 2 };
+                t->surface = surface;
+                for (int j = 0; j < 3; j++) {
+                    const uint8_t* v = mesh.vertices + (size_t)vertex[corner[j]] * MESH_VERTEX;
+                    terrain_world(&obj, rotation, mesh.points + (size_t)rd(v) * MESH_POINT, &t->x[j], &t->y[j]);
+                    t->u[j] = rdf(v + 16);
+                    t->v[j] = rdf(v + 20);
+                }
+            }
+        }
+    } else if (is_model && model.textured) {
+        const uint8_t* mapfaces = model.corners + (size_t)model.corner_count * 8;
+        for (uint32_t i = 0; i < model.face_count && i < model.textured; i++) {
+            jpt_groff_terrain_triangle_t t;
+            int valid = 1;
+            t.surface = rd(model.surfaces + (size_t)i * 4);
+            for (int j = 0; valid && j < 3; j++) {
+                const uint32_t point = rd(model.faces + ((size_t)i * 3 + j) * 4);
+                const uint32_t map = rd(mapfaces + ((size_t)i * 3 + j) * 4);
+                valid = point < model.point_count && map < model.corner_count;
+                if (valid) {
+                    terrain_world(&obj, rotation, model.points + (size_t)point * 12, &t.x[j], &t.y[j]);
+                    t.u[j] = rdf(model.corners + (size_t)map * 8);
+                    t.v[j] = rdf(model.corners + (size_t)map * 8 + 4);
+                }
+            }
+            if (valid) (*triangles)[at++] = t;
+        }
+    }
+    *count = at;
+    if (!at) {
         free(*triangles);
         *triangles = NULL;
         return 0;
     }
-    *count = n;
-    *triangle_count = corners / 3;
     return 1;
+}
+
+void jpt_groff_terrain_file(const jpt_groff_t* g, char* out, size_t cap) {
+    const uint32_t count = g ? g->object_count : 0;
+    out[0] = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const object_t o = object_at(g, i);
+        if (strcmp(text_property(g, o.values, NAME_CLASS), "TerrainPlacement")) continue;
+        snprintf(out, cap, "%s", text_property(g, o.values, NAME_FILE));
+        return;
+    }
 }
