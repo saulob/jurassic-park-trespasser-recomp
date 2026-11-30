@@ -8,6 +8,7 @@
 
 #include "guest_memory.h"
 #include "guest_ptr.h"
+#include "host_code.h"
 #include "host_os.h"
 #include "jpt_sync.h"
 #include "linux_crash.h"
@@ -199,10 +200,7 @@ static void bad_dispatch_trampoline(void) {
 static int is_import(uint32_t va) { return ht_is_thunk(va); }
 
 recomp_func_t recomp_lookup(uint32_t va) { return lx_find_entry(va); }
-recomp_func_t recomp_lookup_manual(uint32_t va) {
-    (void)va;
-    return NULL;
-}
+recomp_func_t recomp_lookup_manual(uint32_t va) { return guest_host_code_find(va); }
 
 recomp_func_t recomp_lookup_import(uint32_t va) {
     t_import_va = va;

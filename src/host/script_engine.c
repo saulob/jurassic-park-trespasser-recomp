@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "endgame.h"
 #include "guest_abi.h"
 #include "host_input.h"
 #include "jpt_fs.h"
@@ -242,6 +243,11 @@ static int set_next_level(void* user, const char* scene) {
         return 1;
     }
     return jpt_level_scripts_set_next_level(scene);
+}
+
+static int game_completed(void* user) {
+    (void)user;
+    return endgame_signal_completed();
 }
 
 static int start_transition(void* user, const char* scene) {
@@ -571,6 +577,7 @@ void script_engine_install(void) {
     S.engine.next_level = next_level;
     S.engine.set_next_level = set_next_level;
     S.engine.start_transition = start_transition;
+    S.engine.game_completed = game_completed;
     S.engine.physics_active = physics_active;
     S.engine.inventory_object = inventory_object;
     jpt_level_scripts_set_engine(&S.engine);

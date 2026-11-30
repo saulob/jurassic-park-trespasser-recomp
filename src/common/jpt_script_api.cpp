@@ -882,6 +882,14 @@ SQInteger NextLevel(HSQUIRRELVM v) {
     return 1;
 }
 
+SQInteger SignalGameCompleted(HSQUIRRELVM v) {
+    const jpt_script_engine* e = Engine(Owner(v));
+    if (sq_gettop(v) != 1) return Throw(v, "TP_Engine.SignalGameCompleted(): takes nothing");
+    if (!e || !e->game_completed) return Throw(v, "TP_Engine.SignalGameCompleted: the world is not loaded");
+    if (!e->game_completed(e->user)) return Throw(v, "TP_Engine.SignalGameCompleted: the game is not running");
+    return 0;
+}
+
 SQInteger SetNextLevel(HSQUIRRELVM v) {
     const jpt_script_engine* e = Engine(Owner(v));
     const char* name = nullptr;
@@ -1127,6 +1135,7 @@ void BindEngine(jpt_script_vm* vm) {
     Bind(v, "GetCurrentLevel", CurrentLevel);
     Bind(v, "GetNextLevel", NextLevel);
     Bind(v, "SetNextLevel", SetNextLevel);
+    Bind(v, "SignalGameCompleted", SignalGameCompleted);
     Bind(v, "rgb", Rgb);
     Bind(v, "rgba", Rgba);
     Bind(v, "frgb", Frgb);

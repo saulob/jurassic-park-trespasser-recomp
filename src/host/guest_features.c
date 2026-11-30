@@ -1,6 +1,7 @@
 #include "guest_features.h"
 
 #include "ce_gameplay.h"
+#include "endgame.h"
 #include "guest_abi.h"
 #include "host_policy.h"
 #include "level_actions.h"
@@ -8,6 +9,7 @@
 #include "scene_options.h"
 
 void guest_features_configure(const jpt_config_t* cfg) {
+    endgame_configure();
     engine_world_detail_set(cfg->world_detail);
     ce_gameplay_configure(cfg->dual_stow, cfg->world_detail);
     active_ai_configure(cfg->active_ai_enhanced);
@@ -35,6 +37,7 @@ void guest_features_install(void) {
 }
 
 void guest_features_stop(void) {
+    ai_activities_summary();
     patch117_configure(0);
     patch117_player_configure(0);
     patch117_physics_configure(0);

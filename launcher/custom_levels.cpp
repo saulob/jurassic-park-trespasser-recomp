@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "jpt_custom_level.h"
+#include "jpt_endgame.h"
 #include "jpt_fs.h"
 #include "jpt_groff.h"
 #include "jpt_hash.h"
@@ -448,6 +449,59 @@ void FinishAnalysis(PackageAnalysis& a, const PackageSource& source, std::vector
             for (const ScriptUse& use : facts.scripts) a.script_references.push_back({scene.file, use.class_name, use.object, use.action});
     PlaceMapPictures(a, source, scenes);
     SizeHeaps(a, scenes);
+
+    // The setting is used only when a level ends the game (ActionType 31) or a script does (SignalGameCompleted).
+    bool end_game = std::any_of(scenes.begin(), scenes.end(), [](const LevelScene& scene) {
+        return std::any_of(scene.worlds.begin(), scene.worlds.end(), [](const auto& world) {
+            return std::any_of(world.second.actions.begin(), world.second.actions.end(), [](const auto& action) { return action.first == 31; });
+        });
+    });
+    std::vector<std::string> scripts = a.scripts;
+    for (const PackageFile& file : source.files) {
+        const std::string lower = Lower(file.path);
+        if (PathType(file.path) == ".nut" && lower.find("scripts/") != std::string::npos &&
+            std::find(scripts.begin(), scripts.end(), file.path) == scripts.end())
+            scripts.push_back(file.path);
+    }
+    for (size_t i = 0; !end_game && i < scripts.size(); i++) {
+        std::string bytes;
+        if (source.read(scripts[i], 1u << 20, bytes) && bytes.find("SignalGameCompleted") != std::string::npos) end_game = true;
+    }
+    a.end_game_used = end_game && !a.end_game_ddf.empty();
+    if (!a.end_game_used) {
+        if (!a.end_game_ddf.empty()) a.features.push_back({"EndGameDDF", "not_required"});
+        return;
+    }
+    a.required.push_back("CE_END_GAME_DDF");
+    const std::string menu = "menu/" + a.end_game_ddf + ".ddf", data = "data/" + menu;
+    std::string target = data;
+    RuntimeFile* file = nullptr;
+    for (RuntimeFile& candidate : a.runtime)
+        if (SameText(candidate.target, data) || SameText(candidate.target, menu)) {
+            file = &candidate;
+            target = candidate.target;
+        }
+    Warning warning;
+    if (!file) warning = {"config_end_game_ddf_missing", target};
+    else {
+        std::string bytes;
+        const bool read = source.read(file->source, 1u << 20, bytes);
+        const jpt_endgame_ddf_t check = read ? jpt_endgame_ddf_check(bytes.data(), bytes.size(), nullptr, 0) : JPT_ENDGAME_DDF_EMPTY;
+        if (check != JPT_ENDGAME_DDF_OK) warning = {"config_end_game_ddf_invalid", target + ": " + jpt_endgame_ddf_name(check)};
+        else {
+            for (RuntimeFile& candidate : a.runtime)
+                if (LowerAscii(candidate.target).rfind("data/menu/", 0) == 0) candidate.active = true;
+        }
+    }
+    if (warning.code.empty()) return;
+    a.end_game_used = false;
+    a.warnings.push_back(warning);
+    // The scenes were judged before this warning existed: its issue is added and they are judged again.
+    for (size_t i = 0; i < scenes.size() && i < a.levels.size(); ++i) {
+        if (!scenes[i].valid) continue;
+        scenes[i].issues.push_back({"CONFIG_WARNING", warning.code, warning.detail, WarningPolicy(warning.code)});
+        JudgeScene(a.levels[i], scenes[i]);
+    }
 }
 
 // package_dir: of an installed package, so that its worlds are not read again each time.

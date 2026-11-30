@@ -162,7 +162,7 @@ void TestClassification() {
     CHECK(jpt_compat_worst(JPT_COMPAT_LIMITED, JPT_COMPAT_READY) == JPT_COMPAT_LIMITED && jpt_compat_worst(JPT_COMPAT_LIMITED, JPT_COMPAT_INVALID) == JPT_COMPAT_INVALID);
 
     // Every feature the port lacks is classified on purpose, and only those the runtime leaves out are LIMITED.
-    const std::vector<std::string> left_out = {"ATX_ACTION_99", "ATX_JUMPS", "ATX_PROJECTILES", "ATX_PLUGIN", "ATX_SETTINGS", "CE_END_GAME_DDF", "CE_SCRIPTS", "CE_SCRIPT_API",
+    const std::vector<std::string> left_out = {"ATX_ACTION_99", "ATX_JUMPS", "ATX_PROJECTILES", "ATX_PLUGIN", "ATX_SETTINGS", "CE_SCRIPTS", "CE_SCRIPT_API",
                                                "CE_SCRIPT_FILES", "CE_EXTENDED_AI", "CE_AI_ACTIVATE_DISTANCE", "CE_WOOD_SAP", "CE_TEXHW_ODD_SIZE", "CE_TEXHW_BUMPED", "CE_SKY_STARS"};
     for (int i = 0; const jpt_level_feature_t* f = jpt_level_feature_at(i); ++i) {
         const jpt_issue_kind_t k = kind("UNSUPPORTED_FEATURE", f->name);
@@ -255,12 +255,12 @@ void TestLinks() {
     WriteTree(tree, Files{{"tp_mod.ini", "[Paths]\nFMPath=fms\n"}, {"fms/Alpha/fm.ini", "[General]\nStartLevel=alpha.scn\n"}, {"fms/Beta/fm.ini", "[General]\nStartLevel=beta.scn\nEndGameDDF=end\n"}} +
                         Ready("fms/Alpha/data/", "alpha") + Ready("fms/Beta/data/", "beta"));
     r = LinkLevelFolder(tree, tree_user, {}, {}, game);
-    CHECK(r.ok() && r.linked.size() == 2 && r.levels == 1 && r.limited == 1);
+    CHECK(r.ok() && r.linked.size() == 2 && r.levels == 2 && r.limited == 0);
     const std::vector<LevelPackage> listed = ListLevelPackages(tree_user, game);
     size_t ready = 0, limited = 0;
     for (const LevelPackage& p : listed)
         for (const LevelScene& s : p.scenes) (s.playable() ? ready : limited) += s.launchable();
-    CHECK(ready == 1 && limited == 1);
+    CHECK(ready == 2 && limited == 0);
 }
 
 // Play and Play Anyway, and what the game admits whatever the launcher asked.

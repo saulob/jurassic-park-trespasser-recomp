@@ -110,6 +110,10 @@ int jpt_script_level_in_transition_callback(const jpt_script_session* s);
 int jpt_script_level_transition_requested(jpt_script_session* s, const char* scene, char* chosen, size_t cap);
 /* After a step: a queued transition, its callback run; 1 when one is ready in chosen. */
 int jpt_script_level_take_transition(jpt_script_session* s, char* chosen, size_t cap);
+/* The campaign is won: OnGameCompleted, then OnLevelEnd(false), then the VM stops. The first form may be called from
+ * outside the VM, the second from a script call, where the callbacks wait for the next host step. */
+void jpt_script_level_completed_now(jpt_script_session* s);
+void jpt_script_level_completed(jpt_script_session* s);
 /* Counts the VMs created; 0 before the first. */
 unsigned jpt_script_session_generation(const jpt_script_session* s);
 /* Of the current VM; 0 without one. */

@@ -114,6 +114,9 @@ static jpt_custom_level_game_fn s_game;
 static jpt_custom_level_end_fn s_ends[ENDS_MAX];
 static int s_end_count;
 static unsigned s_serial;
+static char s_ending_ddf[JPT_CUSTOM_LEVEL_PATH_MAX];
+static char s_endgame_name[64];
+static unsigned s_ai_activities;
 
 static unsigned bit(jpt_level_cap_t cap) { return 1u << cap; }
 
@@ -181,6 +184,9 @@ int jpt_custom_level_action(int type) {
 void jpt_custom_level_deactivate(void) {
     const int ended = C.active;
     C.active = 0;
+    s_ending_ddf[0] = 0;
+    s_endgame_name[0] = 0;
+    s_ai_activities = 0;
     for (int i = 0; ended && i < s_end_count; i++) s_ends[i]();
     for (int i = 0; i < C.count; i++) free(C.files[i]);
     free(C.files);
@@ -427,6 +433,10 @@ static void map_line(const char* kind, char* rest) {
         C.loading[C.loading_count].scene = a;
         C.loading[C.loading_count++].file = file;
         C.map_caps |= bit(JPT_LEVEL_CAP_LOADING_IMAGE);
+    } else if (!strcmp(kind, "endgame") && a && !strchr(a, '/') && !strchr(a, '\\') && strlen(a) < sizeof s_endgame_name) {
+        snprintf(s_endgame_name, sizeof s_endgame_name, "%s", a);
+    } else if (!strcmp(kind, "aiex") && a) {
+        s_ai_activities = (unsigned)strtoul(a, NULL, 10);
     } else if (!strcmp(kind, "set") && a && b && setting_cap(a) != JPT_LEVEL_CAPS && C.setting_count < SETTINGS_MAX) {
         C.map_caps |= bit(setting_cap(a));
         C.settings[C.setting_count][0] = a;
@@ -870,11 +880,33 @@ int jpt_custom_level_play_video(const char* data_relative) {
     return 0;
 }
 
+const char* jpt_custom_level_end_game_name(void) { return s_endgame_name; }
+
+unsigned jpt_custom_level_ai_activities(void) { return s_ai_activities; }
+
+int jpt_custom_level_begin_ending(const char* name) {
+    size_t n = name ? strlen(name) : 0;
+    s_ending_ddf[0] = 0;
+    if (!C.active || !n || n > 48 || !is_clean_path(name) || strchr(name, '/') || strchr(name, '\\')) return 0;
+    return snprintf(s_ending_ddf, sizeof s_ending_ddf, "menu/%s.ddf", name) > 0;
+}
+
+void jpt_custom_level_end_ending(void) { s_ending_ddf[0] = 0; }
+
+int jpt_custom_level_ending_active(void) { return C.active && s_ending_ddf[0] != 0; }
+
+static int ending_file(const char* path, char* out, size_t cap) {
+    if (!s_ending_ddf[0]) return 0;
+    if (!_stricmp(path, "menu/quit.ddf")) return mapped("", s_ending_ddf, out, cap) || mapped("data/", s_ending_ddf, out, cap);
+    return !_strnicmp(path, "menu/", 5) && (mapped("", path, out, cap) || mapped("data/", path, out, cap));
+}
+
 int jpt_custom_level_find(const char* data_relative, char* out, size_t cap) {
     char path[JPT_CUSTOM_LEVEL_PATH_MAX];
     const scene_t* scene;
     if (!C.active || !clean(data_relative, path, sizeof path)) return 0;
     if (C.video[0] && !_stricmp(path, C.video)) return ending_with(path, out, cap);
+    if (s_ending_ddf[0] && !_strnicmp(path, "menu/", 5) && ending_file(path, out, cap)) return 1;
     if (!_strnicmp(path, "menu/", 5)) return loading_picture(path, out, cap);
     if (!strchr(path, '/') && is_scene(path)) {
         int index = scene_index(path);

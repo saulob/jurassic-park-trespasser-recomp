@@ -34,6 +34,9 @@ int jpt_level_scripts_set_next_level(const char* scene);
 /* A level transition the game's own trigger asks for; OnLevelTransitionRequested may change or cancel it. chosen receives
  * the scene to load; 0 when a script cancelled it. */
 int jpt_level_scripts_transition_requested(const char* scene, char* chosen, size_t cap);
+/* The campaign is won: OnGameCompleted and OnLevelEnd(false), once. From a script call, the callbacks wait for the next step. */
+void jpt_level_scripts_completed(void);
+void jpt_level_scripts_signal_completed(void);
 /* A frame of gameplay: OnPaintHW3D; the frame of the last paint (NULL without a session), as the renderers draw it. */
 void jpt_level_scripts_paint(void);
 const jpt_draw_frame_t* jpt_level_scripts_frame(void);

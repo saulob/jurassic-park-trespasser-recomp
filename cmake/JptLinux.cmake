@@ -88,7 +88,7 @@ add_library(jpt_common_linux STATIC
   src/common/jpt_restored_audio.c src/common/jpt_cheats.c src/common/jpt_config.c src/common/jpt_display.c
   src/common/jpt_gamepad.c src/common/jpt_prompt_text.c src/common/jpt_l10n.c src/common/jpt_tr.c
   src/common/jpt_video_subtitles.c src/common/jpt_user_data.c src/common/jpt_port.c src/common/jpt_gpu.c src/common/jpt_monitors_sdl.c src/common/jpt_app_identity.c ${JPT_APP_ICON_C} src/common/jpt_fs_posix.c src/common/jpt_vpath.c
-  src/common/jpt_custom_level.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c
+  src/common/jpt_custom_level.c src/common/jpt_endgame.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c
   src/common/jpt_reg_store.c src/common/jpt_sync.c src/common/jpt_renderer.c src/common/jpt_present_policy.c
   src/common/jpt_render_queue.c src/common/jpt_worker_pool.c src/common/jpt_blob_cache.c src/common/jpt_frame_pacer.c src/common/jpt_perf_policy.c)
 target_include_directories(jpt_common_linux PUBLIC src/common)
@@ -137,7 +137,7 @@ set(JPT_STREAM_SOURCES src/host/stream_pack.c src/host/stream_vfile.c src/host/t
 # The host features written against guest_abi.h (src/host/guest_abi.h): the same sources the Windows host builds, over the Linux
 # implementation of that interface (src/linux/linux_host.c, linux_overrides.c).
 set(JPT_GUEST_FEATURE_SOURCES
-  src/host/guest_features.c src/host/scene_options.c src/host/terrain_shadows.c src/host/ce_gameplay.c src/host/active_ai.c src/host/active_ai_policy.c src/host/ai_vocals.c src/host/scene_scripts.c src/host/sky_layers.c src/host/texhw_guest.c src/host/level_actions.c src/host/level_actions_policy.c src/host/level_session.c src/host/script_engine.c
+  src/host/guest_features.c src/host/endgame.c src/host/ai_activities.c src/host/host_code.c src/host/scene_options.c src/host/terrain_shadows.c src/host/ce_gameplay.c src/host/active_ai.c src/host/active_ai_policy.c src/host/ai_vocals.c src/host/scene_scripts.c src/host/sky_layers.c src/host/texhw_guest.c src/host/level_actions.c src/host/level_actions_policy.c src/host/level_session.c src/host/script_engine.c
   src/host/patch117.c src/host/patch117_objects.c src/host/patch117_physics.c src/host/patch117_player.c
   src/host/patch117_rules.c src/host/patch117_policy.c src/host/physics_fixes.c src/host/physics_watch.c
   src/host/physics_watch_policy.c src/host/terrain_quality.c src/host/engine_heaps.c src/host/level_abort.c src/host/missing_textures.c src/host/widescreen.c src/host/fov_policy.c
@@ -224,6 +224,9 @@ jpt_linux_test(script_player_tests SOURCES tests/script_player_tests.cpp LIBS jp
 jpt_linux_test(script_console_tests SOURCES tests/script_console_tests.cpp LIBS jpt_script INCLUDES tests)
 set_target_properties(script_vm_tests script_plan_tests script_session_tests script_save_tests script_bindings_tests script_instance_tests
                       script_input_tests script_draw_tests script_player_tests script_console_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+jpt_linux_test(endgame_tests SOURCES tests/endgame_tests.c src/common/jpt_endgame.c LIBS jpt_common_linux)
+jpt_linux_test(ai_activities_tests SOURCES tests/ai_activities_tests.c src/host/ai_activities.c src/host/host_code.c LIBS jpt_profile_linux
+               INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
 jpt_linux_test(sync_tests SOURCES tests/sync_tests.c LIBS jpt_common_linux)
 jpt_linux_test(port_tests SOURCES tests/port_tests.c LIBS jpt_common_linux)
 jpt_linux_test(presentation_tests SOURCES tests/presentation_tests.c LIBS jpt_common_linux)

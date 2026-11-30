@@ -148,6 +148,15 @@ int jpt_custom_level_hint_strings(char* out, size_t cap);
 /* ActionType 105: a video of the package, by its name below the data folder, answers the game's lookups until NULL; 0 when it has
  * none of that name. */
 int jpt_custom_level_play_video(const char* data_relative);
+/* Trespasser CE's EndGameDDF: while the custom ending is on screen, menu\quit.ddf and its pictures are the package's
+ * configured file and resources. begin sets "menu/<name>.ddf"; end returns every lookup to the game's own. */
+int jpt_custom_level_begin_ending(const char* name);
+void jpt_custom_level_end_ending(void);
+int jpt_custom_level_ending_active(void);
+/* The EndGameDDF name runtime.map records for a package whose ending uses it; "" when it has none. */
+const char* jpt_custom_level_end_game_name(void);
+/* EnableAiActivityEx's bit mask from the package; 0 when it has none. */
+unsigned jpt_custom_level_ai_activities(void);
 /* An engine limit the package asks for ("mesh_faces", "mesh_heap_mb", "terrain_nodes", "texture_pool_mb", "terrain_cull_mm"); 0 when it does not. */
 unsigned jpt_custom_level_limit(const char* name);
 

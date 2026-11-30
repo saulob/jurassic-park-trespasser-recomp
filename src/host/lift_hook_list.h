@@ -4,6 +4,8 @@
  * lift; the host defines lift_hook_<va> once.
  * A hook runs with the guest's registers, flags and memory and may change them; the instruction then runs as lifted.
  */
+LIFT_HOOK(00416210) /* CQuitWnd::UIButtonUp, the custom ending screen (endgame.c) */
+LIFT_HOOK(00420E0B) /* CBrain::CreateActivities end, the CE activities (ai_activities.c) */
 LIFT_HOOK(00441D1D) /* player tuning built, pick-up hold time (patch117_player.c) */
 LIFT_HOOK(0044C1B2) /* Move, the view and the raised hand (patch117_player.c) */
 LIFT_HOOK(0044CF9F) /* CPlayer::Process, grab gate (patch117_player.c) */

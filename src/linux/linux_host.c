@@ -108,6 +108,8 @@ int guest_call_virtual(uint32_t self, uint32_t slot, const uint32_t* args, int c
     return guest_call(fn, self, args, count, 0, result);
 }
 
+uint32_t guest_persist(uint32_t size) { return size ? gm_heap_alloc(size, 1) : 0; }
+
 static uint32_t s_va[SCRATCH_SLOTS], s_size[SCRATCH_SLOTS];
 
 uint32_t guest_scratch(unsigned slot, uint32_t size) {

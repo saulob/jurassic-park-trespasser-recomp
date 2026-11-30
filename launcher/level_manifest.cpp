@@ -227,6 +227,8 @@ std::string RuntimeMap(const PackageAnalysis& a, const std::vector<LevelVerdict>
     for (const SessionOverride& o : a.overrides) line("set", {o.key, o.value});
     for (const SessionLimit& l : a.limits) line("limit", {l.key, std::to_string(l.value)});
     if (a.skip_win_movie) line("skip", {"win"});
+    if (a.end_game_used) line("endgame", {a.end_game_ddf});
+    if (a.ai_activity_ex) line("aiex", {std::to_string(a.ai_activity_ex)});
     for (const std::string& path : a.scripts) line("nut", {path});
     const auto field = [](std::string text) {
         for (char& c : text)

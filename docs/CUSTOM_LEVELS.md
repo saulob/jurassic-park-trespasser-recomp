@@ -63,7 +63,7 @@ there is `INVALID / UNSAFE` until it is.
 
 | Kind | State | Problems |
 |---|---|---|
-| missing feature | limited | ActionType 99 (an action script: the action does nothing); ATX jumps, projectiles, plugins (programs are never run) and rules in `ATXconfig.ini`; `EndGameDDF`; `EnableAiActivityEx`, `MaxAiActivateOnRenderDist`, `EnableWoodSapParticles`; Trespasser CE script functions the port does not have yet, scripts it cannot plan or that an earlier version left out (the level runs without a script VM, never with a stub); texhw over a texture the engine draws on the CPU or whose sides are no powers of two (the level's own texture stays); STARS and METEORS sky layers (not drawn) |
+| missing feature | limited | ActionType 99 (an action script: the action does nothing); ATX jumps, projectiles, plugins (programs are never run) and rules in `ATXconfig.ini`; the extended AI activities other than ActJump and ActDie (`EnableAiActivityEx`, `MaxAiActivateOnRenderDist`), `EnableWoodSapParticles`; Trespasser CE script functions the port does not have yet, scripts it cannot plan or that an earlier version left out (the level runs without a script VM, never with a stub); texhw over a texture the engine draws on the CPU or whose sides are no powers of two (the level's own texture stays); STARS and METEORS sky layers (not drawn) |
 | cannot be confirmed | limited | a file a readme names that is nowhere, a readme instruction that cannot be followed, two files for one game path, pictures that are not 8 bit uncompressed BMP (the grey texture or the game's stands for them), settings files that are unreadable, set twice, in conflict or with a value that is not one of the key |
 | missing required file | invalid | a world, terrain data or texture set the level cannot be built without; none of a world's textures found |
 | damaged file | invalid | a scene or world that cannot be read, an index past its table, two files told apart only by case |
@@ -318,7 +318,7 @@ version says nothing about what a level needs: dependencies come from the packag
 | `user_choice` | renderer, GPU, resolution, MSAA, VSync, sound device, controls, language, everything in `tpass.ini` |
 | `obsolete` | memory sizes, draw distances and debugging of the engine the file was written for |
 | `session_limit` | `MeshHeapSize` (40 to 128 MB, raised to what the level's meshes need), `ExtraTerrainNodes` (thousands, up to 300): reserved by the host for this session |
-| `required` | `DisableSimpleLevelRestart`, `EnableAiActivityEx` and others in `trespasser.ini`, `EndGameDDF`, `MenuTPA`: a feature that is judged by its status |
+| `required` | `DisableSimpleLevelRestart`, `EnableAiActivityEx` with activities the port does not have and others in `trespasser.ini`, `EndGameDDF`, `MenuTPA`: a feature that is judged by its status |
 | `ineffective` | a key that Trespasser CE does not read where it stands |
 | `unknown` | any other key |
 
@@ -456,6 +456,20 @@ worlds are kept behind the save's own data, which the game does not read: a save
 changed, is refused (`save incompatible with current custom level`). Saves without that mark, made earlier, are taken. A save of a
 `LIMITED COMPATIBILITY` level loads only in a start that Play Anyway covers ([Before Play](#before-play)); the package's saves stay
 in its own folder whatever its state.
+
+### Ending and extended AI
+
+`fm.ini`'s `[General] EndGameDDF=<name>` names `menu/<name>.ddf` in the package. The port shows it with the game's own
+`CQuitWnd` after the game credits, or after a script calls `TP_Engine.SignalGameCompleted()`; every button,
+Space, Return and Escape closes it. A setting a level never uses changes nothing. A missing or malformed DDF is reported
+as a configuration warning, leaves the level Limited Compatibility and falls back to the original ending; the package's
+menu pictures are only served while its ending is on screen.
+
+`trespasser.ini`'s `[Game] EnableAiActivityEx` is a bit mask. Bits 13 (ActDie) and 15 (ActJump) are the game's own
+activities, installed in each brain when the package switches them on: ActJump rates a running animal moving toward an
+obstacle and asks the brain's physics request for a jump, ActDie rates a dead animal and plays its dying vocal. The
+other twelve activities are not in the port, so a package that sets one of their bits is Limited Compatibility with
+`CE_EXTENDED_AI`, while a package that sets only these two is not.
 
 ### ActionTypes, skies and menus
 

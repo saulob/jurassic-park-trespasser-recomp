@@ -138,6 +138,14 @@ extern "C" int jpt_level_scripts_transition_requested(const char* scene, char* c
     return 1;
 }
 
+extern "C" void jpt_level_scripts_completed(void) {
+    if (g_session) jpt_script_level_completed_now(g_session);
+}
+
+extern "C" void jpt_level_scripts_signal_completed(void) {
+    if (g_session) jpt_script_level_completed(g_session);
+}
+
 extern "C" void jpt_level_scripts_act_bite(unsigned animal, unsigned target, const float location[3], float distance, int feint) {
     if (g_session) jpt_script_level_act_bite(g_session, animal, target, location, distance, feint);
 }

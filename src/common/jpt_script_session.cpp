@@ -96,6 +96,7 @@ struct jpt_script_session {
     std::string transition_pending;                  // SetNextLevel queued for the end of the frame
     std::string last_transition;                     // the next level, until its load begins
     bool transition_callback = false, transition_changed = false;
+    bool completed = false;                          // SignalGameCompleted, until the next step can call back
     std::vector<Entry> staged; // a save's level and instance scripts, until they are created
     jpt::script::LevelPlan plan;
     jpt_draw_frame_t frame{};
@@ -200,6 +201,23 @@ void EndVm(jpt_script_session* s) {
     s->pending = false;
     Say(s, "[script] vm destroy level=%s generation=%u peak=%zu abandoned=%d", s->level.c_str(), s->generation, memory.peak,
         memory.abandoned);
+}
+
+// A script may call SignalGameCompleted while its own call is on the stack: the callbacks and the end of
+// the VM wait for the next host step, never re-entering the VM that asked for them.
+void FinishCompletion(jpt_script_session* s) {
+    if (!s->completed) return;
+    s->completed = false;
+    if (!Alive(s)) return;
+    Both(s, "OnGameCompleted", nullptr, 0);
+    if (Alive(s)) {
+        jpt_script_arg leaving{};
+        leaving.type = JPT_SCRIPT_ARG_BOOL;
+        leaving.b = 0;
+        Both(s, "OnLevelEnd", &leaving, 1);
+        Say(s, "[script] callback game_completed level=%s scripts=%zu", s->level.c_str(), s->scripts.size());
+    }
+    EndVm(s);
 }
 
 void Restore(jpt_script_session* s, const Script& script, const std::vector<Slot>& slots) {
@@ -458,7 +476,9 @@ extern "C" void jpt_script_level_ready(jpt_script_session* s, int ok) {
 }
 
 extern "C" void jpt_script_level_step(jpt_script_session* s, float seconds) {
-    if (!s || !s->vm || s->pending || !(seconds > 0.0f)) return;
+    if (!s || !s->vm) return;
+    FinishCompletion(s);
+    if (!s->vm || s->pending || !(seconds > 0.0f)) return;
     jpt_script_arg step{};
     step.type = JPT_SCRIPT_ARG_FLOAT;
     step.f = seconds;
@@ -508,6 +528,7 @@ bool PlayerDead(const jpt_script_session* s) {
 
 extern "C" const jpt_draw_frame_t* jpt_script_level_paint(jpt_script_session* s) {
     if (!s) return nullptr;
+    FinishCompletion(s);
     s->frame = jpt_draw_frame_t{};
     s->textures.clear();
     if (!Alive(s) || s->pending) return &s->frame;
@@ -776,6 +797,17 @@ extern "C" int jpt_script_level_take_transition(jpt_script_session* s, char* cho
     const std::string scene = s->transition_pending;
     s->transition_pending.clear();
     return jpt_script_level_transition_requested(s, scene.c_str(), chosen, cap);
+}
+
+extern "C" void jpt_script_level_completed(jpt_script_session* s) {
+    if (s && Alive(s)) s->completed = true;
+}
+
+extern "C" void jpt_script_level_completed_now(jpt_script_session* s) {
+    if (s && Alive(s)) {
+        s->completed = true;
+        FinishCompletion(s);
+    }
 }
 
 extern "C" unsigned jpt_script_session_generation(const jpt_script_session* s) { return s ? s->generation : 0; }

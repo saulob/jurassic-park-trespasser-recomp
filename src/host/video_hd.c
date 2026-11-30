@@ -8,6 +8,7 @@
 #define COBJMACROS
 #include "guest_va.h"
 #include "host.h"
+#include "endgame.h"
 
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -565,22 +566,30 @@ void video_hd_force(int mode) { V.forced = (vl_play_mode_t)mode; }
 static void play(void) {
     char guest_name[64];
     vl_play_mode_t mode;
+    uint32_t video;
+    int endgame;
     if (g_alias_entry) {
         V.play_lifted();
         return;
     }
     mode = vl_play_mode_take(&V.forced);
+    video = g_ecx;
     if (!guest_read_string(MEM32(g_esp + 4), guest_name, sizeof guest_name)) guest_name[0] = 0;
-    if (skip_intro_try(guest_name, mode != VL_PLAY_AUTO, V.play_lifted)) return;
+    endgame = endgame_begin_play(guest_name);
+    if (skip_intro_try(guest_name, mode != VL_PLAY_AUTO, V.play_lifted)) {
+        if (endgame) endgame_end_play(video, guest_name);
+        return;
+    }
     vl_display_name(guest_name, V.name, sizeof V.name);
     if (!vl_play_uses_session(mode)) {
         host_log("video", "%s: the game's own presentation (Video Test, ORIGINAL)", V.name);
-        V.player = g_ecx;
+        V.player = video;
         video_subtitles_begin(guest_name);
         V.play_lifted();
         video_subtitles_end();
         V.player = 0;
         host_log("video", "%s finished with the game's own presentation", V.name);
+        if (endgame) endgame_end_play(video, guest_name);
         return;
     }
     if (mode == VL_PLAY_HD && (!d3dr_hardware() || V.broken))
@@ -597,6 +606,7 @@ static void play(void) {
     vl_session_end(&V.session);
     log_finish();
     V.player = 0;
+    if (endgame) endgame_end_play(video, guest_name);
 }
 
 void video_hd_install(void) {

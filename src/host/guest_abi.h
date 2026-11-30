@@ -75,6 +75,8 @@ int guest_host_path(const char* guest_path, char* out, size_t cap);
 /* The guest address of bytes the host keeps for the guest to read (a copy it hands a lifted function): `size` bytes that
  * stay valid until the next call for the same slot. */
 uint32_t guest_scratch(unsigned slot, uint32_t size);
+/* Zeroed guest memory for the rest of the run (a host-made object the game keeps), 0 when there is none. */
+uint32_t guest_persist(uint32_t size);
 
 /* The lifted functions of guest_override_list.h, replaceable through their stable entries. Installs are refused until the
  * target executable is verified; 0 when the list is not sorted and unique. */

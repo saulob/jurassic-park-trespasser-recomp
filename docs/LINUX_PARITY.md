@@ -9,7 +9,7 @@ Statuses: **PASS** is proved by suites that exist and passed in the run. **WINDO
 (justified)** name a platform-specific implementation and say why. **MISSING (blocked)** is a gap with a reason; no global
 feature may have one.
 
-203 features. 151 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
+205 features. 153 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
 
 | Feature | Scope | Windows | Linux | Windows evidence | Linux evidence | Justification |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -213,6 +213,8 @@ feature may have one.
 | `ce-script-input` | global | PASS | PASS | `script_input_tests`, `ce_tests` | `script_input_tests`, `ce_tests` | - |
 | `ce-script-player` | global | PASS | PASS | `script_player_tests` | `script_player_tests` | - |
 | `ce-script-console` | global | PASS | PASS | `script_console_tests` | `script_console_tests` | - |
+| `custom-level-endgame` | global | PASS | PASS | `endgame_tests`, `custom_level_tests` | `endgame_tests`, `custom_level_tests` | - |
+| `custom-level-ai-activities` | global | PASS | PASS | `ai_activities_tests`, `custom_level_tests` | `ai_activities_tests`, `custom_level_tests` | - |
 | `custom-level-full-restart` | global | PASS | PASS | `custom_level_session_tests`, `level_actions_tests` | `custom_level_session_tests` | - |
 | `custom-level-guide` | global | PASS | PASS | `custom_level_session_tests` | `custom_level_session_tests` | - |
 | `launch-handoff` | global | PASS | PASS | `launch_handoff_tests` | `launch_handoff_tests` | - |

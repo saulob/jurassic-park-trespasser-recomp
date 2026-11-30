@@ -1,30 +1,139 @@
 {
   "names": [
-    {"file": "src/host/debug_menu_policy.c", "name": "VK_ESCAPE_", "reason": "virtual key code"},
-    {"file": "src/host/debug_menu_policy.c", "name": "VK_DOWN_", "reason": "virtual key code"},
-    {"file": "src/host/host_policy.c", "name": "LOCK_FLAG_WRITEONLY", "reason": "DirectDraw lock flag"},
-    {"file": "src/host/text_layout.h", "name": "TL_ALIGN_BOTTOM", "reason": "host text layout flag"},
-    {"file": "src/host/engine_limits.c", "name": "TERRAIN_TEXTURE_MEM_BYTES", "reason": "byte length of SetTextureMemSize's code, compared before the host calls it"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_WIDTH", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_HEIGHT", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_FRAMES", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_RATE", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_FLAGS", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_NEW_PALETTE", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_PALETTE", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_FRAME_NUMBER", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_RECT_X", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_RECT_Y", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_RECT_W", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_OFF_RECT_H", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_compat.h", "name": "SMK_STRUCT_BYTES", "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"},
-    {"file": "src/host/video/smacker_header.c", "name": "HEADER_RATE_TRACK0", "reason": "offset in the Smacker file header, fixed by the file format"},
-    {"file": "src/host/custom_level_files.c", "name": "LZ_FIRST", "reason": "first handle value of the host's own LZ files"},
-    {"file": "src/host/tpa_merge.c", "name": "TPA_COLLISIONS", "reason": "the TPA file layout, fixed by the file format"},
-    {"file": "src/host/tpa_merge.c", "name": "TPA_COLLISIONS_AT", "reason": "the TPA file layout, fixed by the file format"},
-    {"file": "src/host/tpa_merge.c", "name": "TPA_ENTRIES", "reason": "the TPA file layout, fixed by the file format"},
-    {"file": "src/host/tpa_merge.c", "name": "TPA_HEADER_FIELD", "reason": "the TPA file layout, fixed by the file format"},
-    {"file": "src/host/tpa_merge.c", "name": "COLLISION_BYTES", "reason": "the TPA file layout, fixed by the file format"},
-    {"file": "src/host/sky_layers.h", "name": "SKY_LAYERS_FVF", "reason": "a Direct3D vertex format, not an offset"}
+    {
+      "file": "src/host/debug_menu_policy.c",
+      "name": "VK_ESCAPE_",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/debug_menu_policy.c",
+      "name": "VK_DOWN_",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/host_policy.c",
+      "name": "LOCK_FLAG_WRITEONLY",
+      "reason": "DirectDraw lock flag"
+    },
+    {
+      "file": "src/host/text_layout.h",
+      "name": "TL_ALIGN_BOTTOM",
+      "reason": "host text layout flag"
+    },
+    {
+      "file": "src/host/engine_limits.c",
+      "name": "TERRAIN_TEXTURE_MEM_BYTES",
+      "reason": "byte length of SetTextureMemSize's code, compared before the host calls it"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_WIDTH",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_HEIGHT",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_FRAMES",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_RATE",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_FLAGS",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_NEW_PALETTE",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_PALETTE",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_FRAME_NUMBER",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_RECT_X",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_RECT_Y",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_RECT_W",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_OFF_RECT_H",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_compat.h",
+      "name": "SMK_STRUCT_BYTES",
+      "reason": "field of the SMACK structure of SMACKW32.DLL, identical in every version, which the Smacker HLE reproduces"
+    },
+    {
+      "file": "src/host/video/smacker_header.c",
+      "name": "HEADER_RATE_TRACK0",
+      "reason": "offset in the Smacker file header, fixed by the file format"
+    },
+    {
+      "file": "src/host/custom_level_files.c",
+      "name": "LZ_FIRST",
+      "reason": "first handle value of the host's own LZ files"
+    },
+    {
+      "file": "src/host/tpa_merge.c",
+      "name": "TPA_COLLISIONS",
+      "reason": "the TPA file layout, fixed by the file format"
+    },
+    {
+      "file": "src/host/tpa_merge.c",
+      "name": "TPA_COLLISIONS_AT",
+      "reason": "the TPA file layout, fixed by the file format"
+    },
+    {
+      "file": "src/host/tpa_merge.c",
+      "name": "TPA_ENTRIES",
+      "reason": "the TPA file layout, fixed by the file format"
+    },
+    {
+      "file": "src/host/tpa_merge.c",
+      "name": "TPA_HEADER_FIELD",
+      "reason": "the TPA file layout, fixed by the file format"
+    },
+    {
+      "file": "src/host/tpa_merge.c",
+      "name": "COLLISION_BYTES",
+      "reason": "the TPA file layout, fixed by the file format"
+    },
+    {
+      "file": "src/host/sky_layers.h",
+      "name": "SKY_LAYERS_FVF",
+      "reason": "a Direct3D vertex format, not an offset"
+    },
+    {
+      "file": "src/host/endgame.c",
+      "name": "END_SCREEN_BYTES",
+      "reason": "byte size of the host's CQuitWnd copy, not a structure offset"
+    }
   ]
 }

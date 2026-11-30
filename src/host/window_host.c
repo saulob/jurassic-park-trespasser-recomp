@@ -18,6 +18,7 @@
  */
 #include "guest_va.h"
 #include "host.h"
+#include "endgame.h"
 #include "ddraw/renderer_backend.h"
 #include "frame_metrics.h"
 #include "perf_sections.h"
@@ -1839,6 +1840,7 @@ void shim_PeekMessageA(void) {
         got = TRUE;
     } else {
         got = PeekMessageA(msg, (HWND)GUEST_PTR(1), GUEST_ARG(2), GUEST_ARG(3), remove);
+        if (got && (remove & PM_REMOVE)) endgame_key(msg->message, msg->wParam);
         if (got && (remove & PM_REMOVE) && s.game && msg->hwnd == s.game && msg->message == WM_SYSKEYDOWN &&
             msg->wParam == VK_F4 && (msg->lParam & 0x20000000) && !(msg->lParam & 0x40000000))
             request_close(s.game, "Alt+F4");

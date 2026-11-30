@@ -28,6 +28,7 @@ const unsigned char jpt_gva_gate[JPT_GVA_COUNT] = {
     0, /* 0x00415330 */
     0, /* 0x00415360 */
     0, /* 0x00415AD0 */
+    0, /* 0x00416190 */
     0, /* 0x00417300 */
     0, /* 0x00417380 */
     0, /* 0x00417410 */
@@ -54,6 +55,7 @@ const unsigned char jpt_gva_gate[JPT_GVA_COUNT] = {
     0, /* 0x0041BC00 */
     0, /* 0x0041CE10 */
     0, /* 0x0041E1D0 */
+    0, /* 0x00421000 */
     0, /* 0x00421080 */
     0, /* 0x004211B0 */
     0, /* 0x00421220 */
@@ -198,6 +200,7 @@ const unsigned char jpt_gva_gate[JPT_GVA_COUNT] = {
     0, /* 0x006474D4 */
     0, /* 0x00647B54 */
     0, /* 0x00647F58 */
+    0, /* 0x00647F64 */
     0, /* 0x0064A274 */
     0, /* 0x0064A46C */
     0, /* 0x0064A8F4 */
@@ -384,6 +387,7 @@ const uint32_t jpt_gva_canonical[JPT_GVA_COUNT] = {
     0x00415330u,
     0x00415360u,
     0x00415AD0u,
+    0x00416190u,
     0x00417300u,
     0x00417380u,
     0x00417410u,
@@ -410,6 +414,7 @@ const uint32_t jpt_gva_canonical[JPT_GVA_COUNT] = {
     0x0041BC00u,
     0x0041CE10u,
     0x0041E1D0u,
+    0x00421000u,
     0x00421080u,
     0x004211B0u,
     0x00421220u,
@@ -554,6 +559,7 @@ const uint32_t jpt_gva_canonical[JPT_GVA_COUNT] = {
     0x006474D4u,
     0x00647B54u,
     0x00647F58u,
+    0x00647F64u,
     0x0064A274u,
     0x0064A46Cu,
     0x0064A8F4u,
@@ -749,6 +755,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x00415330u,
             0x00415360u,
             0x00415AD0u,
+            0x00416190u,
             0x00417300u,
             0x00417380u,
             0x00417410u,
@@ -775,6 +782,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x0041BC00u,
             0x0041CE10u,
             0x0041E1D0u,
+            0x00421000u,
             0x00421080u,
             0x004211B0u,
             0x00421220u,
@@ -919,6 +927,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x006474D4u,
             0x00647B54u,
             0x00647F58u,
+            0x00647F64u,
             0x0064A274u,
             0x0064A46Cu,
             0x0064A8F4u,
@@ -1113,6 +1122,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x00415430u,
             0x00415460u,
             0x00415BD0u,
+            0x00416290u,
             0x00417420u,
             0x004174A0u,
             0x00417530u,
@@ -1139,6 +1149,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x00610070u,
             0x00615300u,
             0x00426FE0u,
+            0x00612BE0u,
             0x00612C60u,
             0x00612D90u,
             0x00612E00u,
@@ -1283,6 +1294,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x0064ACB0u,
             0x0064EB30u,
             0x0064EB70u,
+            0x00652110u,
             0x0064B2CCu,
             0x0064B4C4u,
             0x0064B984u,
@@ -1477,6 +1489,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x00415610u,
             0x00415640u,
             0x00415DB0u,
+            0x00416470u,
             0x00417600u,
             0x00417680u,
             0x00417710u,
@@ -1503,6 +1516,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x00612580u,
             0x00617900u,
             0x004271C0u,
+            0x00615090u,
             0x00615110u,
             0x00615240u,
             0x006152B0u,
@@ -1647,6 +1661,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x0064CCB0u,
             0x00650B30u,
             0x00650B70u,
+            0x00654110u,
             0x0064D2CCu,
             0x0064D4C4u,
             0x0064D984u,

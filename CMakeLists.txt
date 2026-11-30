@@ -171,6 +171,9 @@ set(HOST_SOURCES
   src/host/debug_menu_win.c
   src/host/guest_ui_actions.c
   src/host/guest_features.c
+  src/host/endgame.c
+  src/host/ai_activities.c
+  src/host/host_code.c
   src/host/scene_options.c
   src/host/terrain_shadows.c
   src/host/skip_intro.c
@@ -265,7 +268,7 @@ set(PCRECOMP_SOURCES
 # Settings file, display arithmetic, monitors and user data: shared by the host, the launcher and the tests.
 add_library(jpt_common STATIC src/common/jpt_hash.c src/common/jpt_game_version.c src/common/jpt_lift_meta.c src/common/jpt_string_table.c src/common/jpt_restored_audio.c src/common/jpt_cheats.c src/common/jpt_config.c src/common/jpt_display.c src/common/jpt_gamepad.c src/common/jpt_gpu.c src/common/jpt_renderer.c src/common/jpt_present_policy.c
   src/common/jpt_render_queue.c src/common/jpt_worker_pool.c src/common/jpt_blob_cache.c src/common/jpt_frame_pacer.c src/common/jpt_perf_policy.c src/common/jpt_prompt_text.c src/common/jpt_monitors.c src/common/jpt_user_data.c src/common/jpt_port.c src/common/jpt_l10n.c src/common/jpt_tr.c src/common/jpt_fs_win.c
-  src/common/jpt_custom_level.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_video_subtitles.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c)
+  src/common/jpt_custom_level.c src/common/jpt_endgame.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_video_subtitles.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c)
 target_include_directories(jpt_common PUBLIC src/common)
 target_link_libraries(jpt_common PUBLIC d3d11 dxgi dxguid)
 target_compile_options(jpt_common PRIVATE /W4)
@@ -1165,8 +1168,20 @@ target_compile_definitions(level_actions_tests PRIVATE _CRT_SECURE_NO_WARNINGS R
 target_compile_options(level_actions_tests PRIVATE /W3)
 target_link_options(level_actions_tests PRIVATE /BASE:0x00400000 /DYNAMICBASE:NO /FIXED)
 
+# EndGameDDF's name, path and window file (headless): ninja -C <build dir> endgame_tests
+add_executable(endgame_tests EXCLUDE_FROM_ALL tests/endgame_tests.c src/common/jpt_endgame.c)
+target_include_directories(endgame_tests PRIVATE src/common)
+target_compile_definitions(endgame_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_compile_options(endgame_tests PRIVATE /W3)
+
+# ActJump and ActDie over a fake guest (headless): ninja -C <build dir> ai_activities_tests
+add_executable(ai_activities_tests EXCLUDE_FROM_ALL tests/ai_activities_tests.c src/host/ai_activities.c src/host/host_code.c)
+target_include_directories(ai_activities_tests PRIVATE src/common src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
+target_compile_definitions(ai_activities_tests PRIVATE _CRT_SECURE_NO_WARNINGS RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS ${TRESPASSER_X87_MODEL})
+target_compile_options(ai_activities_tests PRIVATE /W3)
+
 foreach(host_test level_actions_tests engine_heaps_tests host_tests platform_tests ce_tests fov_mouse_tests input_tests frontend_tests gamepad_tests debug_menu_tests
-        video_tests active_ai_tests patch117_tests water_tests com_tests ao_tests video_subtitle_tests)
+        video_tests active_ai_tests patch117_tests water_tests com_tests ao_tests video_subtitle_tests endgame_tests ai_activities_tests)
   target_link_libraries(${host_test} PRIVATE jpt_profile)
   target_include_directories(${host_test} PRIVATE tests)
 endforeach()

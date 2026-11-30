@@ -138,8 +138,10 @@ Where the port differs from CE, and why:
   across a transition); its `nvram`, all CE saves of it, travels.
 * `OnScriptInit` and `OnLevelStart` run after the game's level load returned, so after the start triggers (CE calls
   `OnScriptInit` before them). Without CE's API a script cannot see the difference.
-* `OnLevelEnd` is called at transitions only. `OnGameCompleted` and the handlers of action scripts
-  are not called: a level whose scripts declare one is refused, with its name. `OnLevelTransitionRequested` is called when
+* `OnLevelEnd(false)` and `OnGameCompleted` are called once when the campaign is won: after the game credits, or
+  when a script calls `TP_Engine.SignalGameCompleted()`. `OnLevelEnd` is also called at transitions (`OnLevelEnd(true)`).
+  The handlers of action scripts are not called: a level whose scripts declare one is refused, with its name.
+  `OnLevelTransitionRequested` is called when
   `CWorld::DeferredLoad` (the engine's ActionType 16) asks for a transition, before the load; `TP_Engine.SetNextLevel` may
   change its destination or `null` cancels it. `OnConsoleCommand` is reached by the headless tests only (see Console commands).
 * The nvram of game and level scripts is put back when the level's load returned, before `OnScriptInit` (CE: when the save's state
@@ -213,7 +215,7 @@ Bound: `CPartition` (`v3Pos`, `r3Rot`), `CInstance` (`GetInstanceName`, `u4GetUn
 `GetHealth`: its hit points, `bDead`: the engine's own test), `CAnimal` (`v3GetHeadPos`, the engine's), `CPlayer` (`pinsHeldObject`,
 `iInventorySlots`, `pinsInventoryObject`), `CGun` (`iAmmo`, `iMaxAmmo`, kept `0 <= iAmmo <= iMaxAmmo`), `EBoundaryBoxes` (the 8 boxes
 of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: the game's simulation time; `GetRandInt`, `GetRandIntRanged`,
-`GetRandFloatRanged`: a generator seeded per VM; `GetPlayer`; `FindInstance`; `GetCurrentLevel`, `GetNextLevel`, `SetNextLevel`; `rgb`,
+`GetRandFloatRanged`: a generator seeded per VM; `GetPlayer`; `FindInstance`; `GetCurrentLevel`, `GetNextLevel`, `SetNextLevel`, `SignalGameCompleted`; `rgb`,
 `rgba`, `frgb`, `frgba`; `u4DisplayFormattedString`, `u4FindSequenceEnd`, `TEXT_FORMAT_*`, `ETextType`), `SendLGMessage`, `SendMessage`.
 
 * `FindInstance` takes a unique handle or an object name and returns the world's object, or null when it is not there.
@@ -224,6 +226,8 @@ of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: th
 * `GetCurrentLevel` is the scene file name being played. `SetNextLevel(scene)` queues a transition for the end of the frame, or in
   `OnLevelTransitionRequested` changes the requested scene; `null` there cancels it. `GetNextLevel` is the requested or queued scene.
   A scene must be a simple `.scn` file name: no folder, drive or `..`.
+* `SignalGameCompleted()` wins the campaign: the world's completed flag, then `OnGameCompleted` and `OnLevelEnd(false)` on the next
+  step (the call returns to the script first), then the level's VM ends. It is a script error before the world is loaded.
 * `Teleport` places the object through the engine's teleport action (that of ActionType 114), physics included. `MoveWithFixedVelocity`
   is the fixed velocity of ATX's action 110: the velocity is applied every step for the time given (a negative time: until action 111),
   kept in saves with the actions' state; `false` when the object has no physics or, asked to fail then, already moves at one.
@@ -321,7 +325,7 @@ the handler is not refused for it.
 
 ### Still missing
 
-* `OnGameCompleted`, `OnLevelEnd(false)`.
+* The handlers of action scripts (ActionType 99).
 
 ## Phase 4: the rest of the documented API (pending)
 

@@ -1,3 +1,4 @@
+#include "endgame.h"
 #include "guest_abi.h"
 #include "guest_features.h"
 #include "jpt_custom_level.h"
@@ -30,17 +31,20 @@ int skip_intro_try(const char* guest_name, int video_test_request, recomp_func_t
 
 static void play(void) {
     char name[NAME_MAX_BYTES];
+    const uint32_t video = g_ecx;
     if (g_alias_entry) {
         s_play_lifted();
         return;
     }
     if (!guest_read_string(MEM32(g_esp + 4), name, sizeof name)) name[0] = 0;
+    const int endgame = endgame_begin_play(name);
     if (!skip_intro_try(name, 0, s_play_lifted)) s_play_lifted();
+    if (endgame) endgame_end_play(video, name);
 }
 
 int skip_intro_install(void) {
-    if (!s_enabled) return 1;
+    if (!s_enabled && !endgame_enabled()) return 1;
     if (guest_override_install(VIDEO_PLAY_VA, play, &s_play_lifted)) return 1;
-    host_log("video", "warning: CVideoWnd::Play could not be hooked: Skip Intro is off");
+    host_log("video", "warning: CVideoWnd::Play could not be hooked: Skip Intro and EndGameDDF are off");
     return 0;
 }

@@ -560,6 +560,591 @@
    }
   },
   {
+   "file": "src/host/ai_activities.c",
+   "name": "BRAIN_WORLDVIEW",
+   "value": "0x8",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x8",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x8",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "BRAIN_CURRENT",
+   "value": "0x31B8",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x31B8",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x31B8",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "BRAIN_OWNER",
+   "value": "0x11C",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x11C",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x11C",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "BRAIN_JUMP_ENABLED",
+   "value": "0x118",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x118",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x118",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "BRAIN_CAN_JUMP",
+   "value": "0x119",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x119",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x119",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "BRAIN_SUB_JUMP",
+   "value": "0x1AC",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x1AC",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x1AC",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "BRAIN_SUB_JUMP_SPEED",
+   "value": "0x1B0",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x1B0",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x1B0",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "BRAIN_SUB_JUMP_VALID",
+   "value": "0x1B4",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x1B4",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x1B4",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACTIVITIES",
+   "value": "0x14",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x14",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x14",
+    "evidence": "the 1.0.116 structure layout; the ES and PT-BR class keeps the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACTIVITY_COUNT",
+   "value": "0x2E",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x2E",
+    "evidence": "the number of activities, not an offset"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x2E",
+    "evidence": "the number of activities, not an offset"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "VF_DEAD",
+   "value": "0x1FC",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x1FC",
+    "evidence": "a virtual table slot"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x1FC",
+    "evidence": "a virtual table slot"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "VF_POSITION",
+   "value": "0x20",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x20",
+    "evidence": "a virtual table slot"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x20",
+    "evidence": "a virtual table slot"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_FEELINGS",
+   "value": "0x4",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_THRESHOLD",
+   "value": "0x28",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x28",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x28",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_MULTIPLIER",
+   "value": "0x2C",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x2C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x2C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_NEXT_MULTIPLIER",
+   "value": "0x30",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x30",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x30",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_FLAGS",
+   "value": "0x34",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x34",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x34",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_REQUIRED",
+   "value": "0x3C",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x3C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x3C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_USED",
+   "value": "0x40",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x40",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x40",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_CAN",
+   "value": "0x44",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x44",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x44",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_GIVE_UP",
+   "value": "0x48",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x48",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x48",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_NAME",
+   "value": "0x4C",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x4C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x4C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_MOUTH_KIND",
+   "value": "0x5C",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x5C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x5C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_MOUTH_MAX",
+   "value": "0x60",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x60",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x60",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_MOUTH_SPEED",
+   "value": "0x6C",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x6C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x6C",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_HEAD_COCK",
+   "value": "0x70",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x70",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x70",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_WAIT",
+   "value": "0x74",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x74",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x74",
+    "evidence": "the 1.0.116 CActivity layout (config/layout_structs.json, tools/class_layout.py); the ES and PT-BR activity vtables keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_LAST_POS",
+   "value": "0x78",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x78",
+    "evidence": "a field the host adds past the game activity object"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x78",
+    "evidence": "a field the host adds past the game activity object"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_LAST_TIME",
+   "value": "0x84",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x84",
+    "evidence": "a field the host adds past the game activity object"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x84",
+    "evidence": "a field the host adds past the game activity object"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_LAST_VALID",
+   "value": "0x88",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x88",
+    "evidence": "a field the host adds past the game activity object"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x88",
+    "evidence": "a field the host adds past the game activity object"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "ACT_BYTES",
+   "value": "0x90",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x90",
+    "evidence": "the size of the host-made activity object, not an offset"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x90",
+    "evidence": "the size of the host-made activity object, not an offset"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "FLAG_ACTIVE",
+   "value": "0x4",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x4",
+    "evidence": "an activity flag bit, not an offset"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x4",
+    "evidence": "an activity flag bit, not an offset"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "FLAG_CHOSEN_LAST",
+   "value": "0x8",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x8",
+    "evidence": "an activity flag bit, not an offset"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x8",
+    "evidence": "an activity flag bit, not an offset"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "FLAG_EXCLUSIVE",
+   "value": "0x200",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x200",
+    "evidence": "an activity flag bit, not an offset"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x200",
+    "evidence": "an activity flag bit, not an offset"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "RES_HINDLEGS",
+   "value": "0x8",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x8",
+    "evidence": "a resource bit, not an offset"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x8",
+    "evidence": "a resource bit, not an offset"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "RES_VOICE",
+   "value": "0x10",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x10",
+    "evidence": "a resource bit, not an offset"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x10",
+    "evidence": "a resource bit, not an offset"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "INFLUENCE_SET",
+   "value": "0x4",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "the 1.0.116 CWorldView/CInfluence layout (tools/class_layout.py); the ES and PT-BR classes keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "the 1.0.116 CWorldView/CInfluence layout (tools/class_layout.py); the ES and PT-BR classes keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "INFLUENCE_LOCATION",
+   "value": "0x2EC",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x2EC",
+    "evidence": "the 1.0.116 CWorldView/CInfluence layout (tools/class_layout.py); the ES and PT-BR classes keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x2EC",
+    "evidence": "the 1.0.116 CWorldView/CInfluence layout (tools/class_layout.py); the ES and PT-BR classes keep the same fields"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "INFLUENCE_TO_TARGET",
+   "value": "0x2F8",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x2F8",
+    "evidence": "the 1.0.116 CWorldView/CInfluence layout (tools/class_layout.py); the ES and PT-BR classes keep the same fields"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x2F8",
+    "evidence": "the 1.0.116 CWorldView/CInfluence layout (tools/class_layout.py); the ES and PT-BR classes keep the same fields"
+   }
+  },
+  {
    "file": "src/host/bump_spans.c",
    "name": "LINE_INCREMENT",
    "value": "0x38",
@@ -1502,6 +2087,21 @@
    "ptbr-117": {
     "status": "not_guest",
     "evidence": "HOST_CONSTANT: Windows virtual-key codes"
+   }
+  },
+  {
+   "file": "src/host/endgame.c",
+   "name": "END_EXIT",
+   "value": "0xC",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0xC",
+    "evidence": "CUIWnd::m_dwExitValue is at +0xC, after m_pUIMgr (+4) and m_bExitWnd (+8); CQuitWnd's constructor stores it at +0xC, and the ES and PT-BR constructors keep the same CUIWnd layout"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0xC",
+    "evidence": "CUIWnd::m_dwExitValue is at +0xC, after m_pUIMgr (+4) and m_bExitWnd (+8); CQuitWnd's constructor stores it at +0xC, and the ES and PT-BR constructors keep the same CUIWnd layout"
    }
   },
   {
@@ -5486,6 +6086,81 @@
   },
   {
    "file": "src/host/script_engine.c",
+   "name": "INSTANCE_INFO",
+   "value": "0x28",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x28",
+    "evidence": "CInstance::paii (its AI information) is at +0x28 in the 1.0.116 class layout; the ES and PT-BR CInstance keeps it"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x28",
+    "evidence": "CInstance::paii (its AI information) is at +0x28 in the 1.0.116 class layout; the ES and PT-BR CInstance keeps it"
+   }
+  },
+  {
+   "file": "src/host/script_engine.c",
+   "name": "INFO_PHYSICS",
+   "value": "0xC",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0xC",
+    "evidence": "CAIInfo::pinfoPhysics is at +0xC in the 1.0.116 class layout; the ES and PT-BR CAIInfo keeps it"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0xC",
+    "evidence": "CAIInfo::pinfoPhysics is at +0xC in the 1.0.116 class layout; the ES and PT-BR CAIInfo keeps it"
+   }
+  },
+  {
+   "file": "src/host/script_engine.c",
+   "name": "VF_PHYSICS_ON",
+   "value": "0x18",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x18",
+    "evidence": "a virtual table slot"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x18",
+    "evidence": "a virtual table slot"
+   }
+  },
+  {
+   "file": "src/host/script_engine.c",
+   "name": "VF_PHYSICS_OFF",
+   "value": "0x1C",
+   "es-117": {
+    "status": "not_guest",
+    "value": "0x1C",
+    "evidence": "a virtual table slot"
+   },
+   "ptbr-117": {
+    "status": "not_guest",
+    "value": "0x1C",
+    "evidence": "a virtual table slot"
+   }
+  },
+  {
+   "file": "src/host/script_engine.c",
+   "name": "PLAYER_BELT",
+   "value": "0xE38",
+   "es-117": {
+    "status": "unmoved",
+    "value": "0xE38",
+    "evidence": "CPlayer inventory slots (belt and back) start at +0xE38 in the 1.0.116 class layout; the ES and PT-BR CPlayer keeps it"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0xE38",
+    "evidence": "CPlayer inventory slots (belt and back) start at +0xE38 in the 1.0.116 class layout; the ES and PT-BR CPlayer keeps it"
+   }
+  },
+  {
+   "file": "src/host/script_engine.c",
    "name": "ANIMATE_BOXES",
    "value": "0xAC",
    "struct": "CAnimate",
@@ -7390,8 +8065,8 @@
     300,
     301,
     301,
-    629,
-    663
+    630,
+    664
    ],
    "es-117": {
     "status": "unmoved",
@@ -7416,9 +8091,9 @@
     299,
     417,
     429,
-    630,
-    638,
-    664
+    631,
+    639,
+    665
    ],
    "es-117": {
     "status": "unmoved",
@@ -7466,6 +8141,98 @@
     "status": "unmoved",
     "value": "0x20",
     "evidence": "port: port:active_ai.c: 13 functions, 0 without a counterpart; +0x20 used by 6 identical functions"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "@0x4",
+   "value": "0x4",
+   "literal": true,
+   "lines": [
+    110,
+    127,
+    129,
+    135,
+    193,
+    222,
+    227,
+    285
+   ],
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "the SGI tree node left/right/parent fields of the 1.0.116 influence list; the ES and PT-BR STL is the same"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "the SGI tree node left/right/parent fields of the 1.0.116 influence list; the ES and PT-BR STL is the same"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "@0x8",
+   "value": "0x8",
+   "literal": true,
+   "lines": [
+    110,
+    127,
+    129,
+    135,
+    189,
+    216,
+    286,
+    305
+   ],
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x8",
+    "evidence": "the SGI tree node left/right/parent fields of the 1.0.116 influence list; the ES and PT-BR STL is the same"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x8",
+    "evidence": "the SGI tree node left/right/parent fields of the 1.0.116 influence list; the ES and PT-BR STL is the same"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "@0xc",
+   "value": "0xC",
+   "literal": true,
+   "lines": [
+    212,
+    224,
+    287
+   ],
+   "es-117": {
+    "status": "unmoved",
+    "value": "0xC",
+    "evidence": "the SGI tree node left/right/parent fields of the 1.0.116 influence list; the ES and PT-BR STL is the same"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0xC",
+    "evidence": "the SGI tree node left/right/parent fields of the 1.0.116 influence list; the ES and PT-BR STL is the same"
+   }
+  },
+  {
+   "file": "src/host/ai_activities.c",
+   "name": "@0x3178",
+   "value": "0x3178",
+   "literal": true,
+   "lines": [
+    78
+   ],
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x3178",
+    "evidence": "CAISystem::sNow in the 1.0.116 AI system; the ES and PT-BR AI system has the same layout"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x3178",
+    "evidence": "CAISystem::sNow in the 1.0.116 AI system; the ES and PT-BR AI system has the same layout"
    }
   },
   {
@@ -7901,6 +8668,45 @@
     "status": "unmoved",
     "value": "0x18",
     "evidence": "port: port:cpu_polygons.c: 7 functions, 0 without a counterpart; +0x18 used by 6 identical functions"
+   }
+  },
+  {
+   "file": "src/host/endgame.c",
+   "name": "@0x4",
+   "value": "0x4",
+   "literal": true,
+   "lines": [
+    85
+   ],
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "CVideoWnd is a CUIWnd: m_pUIMgr is at +4, after the CUICtrlCallback vtable; CVideoWnd::Play keeps this in ecx and its first own field is at +0x134, and the ES and PT-BR CUIWnd constructors store the manager at the same +4"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "CVideoWnd is a CUIWnd: m_pUIMgr is at +4, after the CUICtrlCallback vtable; CVideoWnd::Play keeps this in ecx and its first own field is at +0x134, and the ES and PT-BR CUIWnd constructors store the manager at the same +4"
+   }
+  },
+  {
+   "file": "src/host/endgame.c",
+   "name": "@0x50",
+   "value": "0x50",
+   "literal": true,
+   "lines": [
+    118,
+    119
+   ],
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x50",
+    "evidence": "CWorld's game-completed byte is at +0x50: the CE SignalGameCompleted path writes it through the world at 0x73F444, and the ES and PT-BR CWorld has the same layout"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x50",
+    "evidence": "CWorld's game-completed byte is at +0x50: the CE SignalGameCompleted path writes it through the world at 0x73F444, and the ES and PT-BR CWorld has the same layout"
    }
   },
   {

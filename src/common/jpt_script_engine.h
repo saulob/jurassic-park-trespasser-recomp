@@ -62,6 +62,8 @@ typedef struct jpt_script_engine {
     int (*set_next_level)(void* user, const char* scene);
     /* Start the transition a script queued, through the game's own level load: 1 when handed to the game. */
     int (*start_transition)(void* user, const char* scene);
+    /* CE's SignalGameCompleted: the campaign is won. 1 when the world took it. */
+    int (*game_completed)(void* user);
     /* PhysicsActivate (on 1) or PhysicsDeactivate (on 0): 1 when the object has physics. */
     int (*physics_active)(void* user, uint32_t handle, int on);
     /* The object in a player's inventory slot (0 belt, 1 back), 0 for none. */

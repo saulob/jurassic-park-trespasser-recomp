@@ -5,6 +5,7 @@
 #include "crash_dump.h"
 #include "engine_mode.h"
 #include "host.h"
+#include "host_code.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -212,8 +213,10 @@ void dispatch_cache_counts(unsigned long long* hits, unsigned long long* misses)
  * A lifted entry's function never changes (overrides switch inside its stable entry), so its answer is kept;
  * only the thread that holds the machine lock runs lifted code and resolves its calls. */
 recomp_func_t recomp_lookup_manual(uint32_t va) {
-    recomp_func_t fn = selfmod_lookup(va);
+    recomp_func_t fn = guest_host_code_find(va);
     unsigned slot;
+    if (fn) return fn;
+    fn = selfmod_lookup(va);
     if (fn) return fn;
     if (va < lift_text_start || va >= lift_text_end) return outside_text(va);
     slot = (va * 2654435761u) >> (32 - DISPATCH_CACHE_BITS);

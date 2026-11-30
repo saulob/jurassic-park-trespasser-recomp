@@ -308,6 +308,19 @@ void TestReadyRule() {
         if (!ok) std::printf("  %s: %s\n", name, ImportStatusTitle(r.status));
         return ok;
     };
+    // A package whose levels are all READY, with no configuration warning of the end game.
+    const auto all_ready = [&](const char* name, const Files& files) {
+        const ImportResult r = Import(user, name, files, game);
+        const bool ok = r.ok() && r.levels == 1 && Logged(r.log, "class: READY") && !Logged(r.log, "CONFIG_WARNING");
+        if (!ok) std::printf("  %s: %s\n", name, ImportStatusTitle(r.status));
+        return ok;
+    };
+    const auto ended = [&](const char* name, const Files& files, const char* problem) {
+        const ImportResult r = Import(user, name, files, game);
+        const bool ok = r.ok() && r.levels == 1 && !Logged(r.log, problem);
+        if (!ok) std::printf("  %s: %s\n", name, ImportStatusTitle(r.status));
+        return ok;
+    };
     CHECK(Import(user, "Ready", Level("ready"), game).ok());
     CHECK(refused("Missing", {{"lack.scn", Scene("lack.grf")}, {"lack.grf", World("lack")}, {"lack.wtd", "t"}}, ImportStatus::kMissingFiles, "MISSING_REQUIRED_TEXTURE_SET"));
     CHECK(refused("Textures", {{"pic.scn", Scene("pic.grf")}, {"pic.grf", World("pic")}, {"pic-130.pid", TextureSet({{1}})}, {"pic-130.swp", "s"}, {"pic.wtd", "t"}}, ImportStatus::kMissingFiles,
@@ -382,7 +395,38 @@ void TestReadyRule() {
         return files;
     }(), "UNSUPPORTED_ACTION ActionType 99"));
     CHECK(!refused("Optional", Level("opt") + Files{{"MAP.bmp", "b"}, {"readme.txt", "IF ATX IS INSTALLED, place MAP.bmp in the MAPS directory."}}, ImportStatus::kNotSupported, ""));
-    CHECK(limited("Settings", Level("set") + Files{{"fm.ini", "[General]\nStartLevel=set.scn\nEndGameDDF=end\n"}}, "UNSUPPORTED_FEATURE CE_END_GAME_DDF"));
+    CHECK(all_ready("UnusedEndGame", Level("set") + Files{{"fm.ini", "[General]\nStartLevel=set.scn\nEndGameDDF=end\n"}}));
+    CHECK(all_ready("UsedEndGame", [] {
+        WorldShape shape;
+        shape.terrain = "end";
+        shape.meshes.push_back({"Crate-00", "Map\\end\\crate.bmp"});
+        shape.actions = {31};
+        Files files = Level("end");
+        files[1].second = MakeWorld(shape);
+        return files + Files{{"fm.ini", "[General]\nStartLevel=end.scn\nEndGameDDF=end\n"}, {"menu/end.ddf", "BACKGROUND 0 0 320 200 \"\"\n"}};
+    }()));
+    CHECK(limited("MissingEndGame", [] {
+        WorldShape shape;
+        shape.terrain = "end";
+        shape.meshes.push_back({"Crate-00", "Map\\end\\crate.bmp"});
+        shape.actions = {31};
+        Files files = Level("end");
+        files[1].second = MakeWorld(shape);
+        return files + Files{{"fm.ini", "[General]\nStartLevel=end.scn\nEndGameDDF=end\n"}};
+    }(), "CONFIG_WARNING config_end_game_ddf_missing"));
+    CHECK(limited("InvalidEndGame", [] {
+        WorldShape shape;
+        shape.terrain = "end";
+        shape.meshes.push_back({"Crate-00", "Map\\end\\crate.bmp"});
+        shape.actions = {31};
+        Files files = Level("end");
+        files[1].second = MakeWorld(shape);
+        return files + Files{{"fm.ini", "[General]\nStartLevel=end.scn\nEndGameDDF=end\n"}, {"menu/end.ddf", "not a window\n"}};
+    }(), "CONFIG_WARNING config_end_game_ddf_invalid"));
+    CHECK(ended("ScriptEndGame", Level("end") + Files{{"fm.ini", "[General]\nStartLevel=end.scn\nEndGameDDF=end\n"},
+                                                       {"menu/end.ddf", "BACKGROUND 0 0 320 200 \"\"\n"},
+                                                       {"scripts/end.nut", "class End extends GameScript { function OnLevelStart() { TP_Engine.SignalGameCompleted(); } }\n"}},
+                "config_end_game_ddf_missing"));
     CHECK(limited("EngineFile", Level("set") + Files{{"trespasser.ini", "[Game]\nEnableAiActivityEx=-1\n"}}, "UNSUPPORTED_FEATURE CE_EXTENDED_AI"));
     const Files atx = {{"readme.txt", "This level requires ATX."}};
     CHECK(!refused("AtxRequired", Level("atx") + atx, ImportStatus::kNotSupported, ""));

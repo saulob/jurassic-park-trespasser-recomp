@@ -9,6 +9,7 @@
 
 #include "archive_reader.h"
 #include "jpt_custom_level.h"
+#include "jpt_endgame.h"
 #include "jpt_level_features.h"
 #include "jpt_szdd.h"
 #include "level_picture.h"
@@ -588,6 +589,12 @@ private:
             bool on = true;
             if (ParseIniBool(movie->value, on)) a_.skip_win_movie = !on;
         }
+        if (const IniEntry* ddf = fm_.Find("General", "EndGameDDF")) {
+            char name[JPT_ENDGAME_NAME_MAX];
+            const jpt_endgame_declared_t declared = jpt_endgame_name(ddf->value.c_str(), name);
+            if (declared == JPT_ENDGAME_SET) a_.end_game_ddf = name;
+            else if (declared == JPT_ENDGAME_INVALID) Warn("config_invalid_value", fm_ini_ + ": EndGameDDF=" + ddf->value);
+        }
         for (const IniEntry& entry : fm_.entries) {
             const bool general = SameText(entry.section, "General"), scene = IsScenePath(entry.section);
             if (!general && !scene) continue;
@@ -738,6 +745,11 @@ private:
                 setting.meaning = {menu ? SettingUse::kRequired : SettingUse::kApplied, menu ? "CE_MENU_TPA" : "", "", menu ? "the menus keep the original sounds" : ""};
             } else {
                 setting.meaning = MeaningOf(kind, path, entry);
+            }
+            if (kind == SettingFile::kTrespasserIni && SameText(entry.section, "Game") && SameText(entry.key, "EnableAiActivityEx") &&
+                (setting.meaning.use == SettingUse::kBuiltIn || setting.meaning.use == SettingUse::kRequired)) {
+                long mask = 0;
+                if (ParseIniInt(entry.value, mask) && mask != 0) a_.ai_activity_ex = static_cast<unsigned>(mask);
             }
             if (setting.meaning.use == SettingUse::kInvalid) Warn("config_invalid_value", path + ": " + entry.key + "=" + entry.value);
             if (setting.meaning.use == SettingUse::kMapped) Override(setting);

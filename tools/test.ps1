@@ -304,6 +304,8 @@ Add-Exes $s @(
     , @('ce_tests', 'Trespasser CE features: dual stow, quick save and load, object detail, sky, refraction, footsteps, legacy disk check', 500)
     , @('active_ai_tests', 'Active AI Original 3 and Enhanced 6, pool protection', 80)
     , @('patch117_tests', 'official Patch 1.1: policy, level fingerprints, terrain tolerances, bAddChild, jump, hand, box-box, LZ interception', 800)
+    , @('endgame_tests', 'EndGameDDF: the fm.ini name, the menu path and the window file the game reads', 25)
+    , @('ai_activities_tests', 'ActJump and ActDie: the brain objects, their vtables and fields, activation, rating, the jump request and the dying vocal', 40)
 )
 
 $s = 'Cheats, menus and objectives'

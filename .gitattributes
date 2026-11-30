@@ -27,3 +27,5 @@ src/common/jpt_display.[ch] whitespace=cr-at-eol
 src/host/diagnostics.c whitespace=cr-at-eol
 tests/log_tests.c whitespace=cr-at-eol
 tests/presentation_tests.c whitespace=cr-at-eol
+src/linux/linux_spine.c whitespace=cr-at-eol
+src/linux/linux_user32.c whitespace=cr-at-eol

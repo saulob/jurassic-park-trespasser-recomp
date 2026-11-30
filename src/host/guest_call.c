@@ -49,6 +49,8 @@ uint32_t guest_scratch(unsigned slot, uint32_t size) {
     return (uint32_t)(uintptr_t)s_buffer[slot];
 }
 
+uint32_t guest_persist(uint32_t size) { return (uint32_t)(uintptr_t)calloc(1, size ? size : 1); }
+
 uint32_t guest_keep(const void* data, uint32_t size) {
     (void)size;
     return (uint32_t)(uintptr_t)data;

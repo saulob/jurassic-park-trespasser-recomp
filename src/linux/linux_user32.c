@@ -5,6 +5,7 @@
 
 #include "active_profile.h"
 #include "debug_menu.h"
+#include "endgame.h"
 #include "guest_memory.h"
 #include "guest_ptr.h"
 #include "jpt_sync.h"
@@ -950,6 +951,7 @@ static uint64_t u_PeekMessageA(const uint32_t* a, void* u) {
         return 0;
     }
     s_empty_peeks = 0;
+    endgame_key(m.message, m.wparam);
     store_message(a[0], &m);
     return 1;
 }

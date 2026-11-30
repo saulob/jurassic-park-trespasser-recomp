@@ -350,6 +350,30 @@ static void TestReadmeRules() {
     CHECK(ReadReadme(flood + " Move storm.asa into the anim folder.", paths, folders).rules.empty());
 }
 
+static bool Has(const std::vector<std::string>& list, const char* text) { return std::find(list.begin(), list.end(), text) != list.end(); }
+
+static PackageAnalysis AiPackage(const char* ini) {
+    WorldShape shape;
+    shape.terrain = "ai";
+    shape.meshes.push_back({"Crate-00", "Map\\ai\\crate.bmp"});
+    return Analyze({{"ai.scn", Scene("ai")}, {"ai.grf", MakeWorld(shape)}, {"ai-130.pid", Set("ai")}, {"ai-130.swp", "swap"}, {"ai.wtd", "terrain"},
+                    {"fm.ini", "[General]\nStartLevel=ai.scn\n"}, {"trespasser.ini", ini}});
+}
+
+static void TestAiActivities() {
+    const PackageAnalysis jump = AiPackage("[Game]\nEnableAiActivityEx=32768\n");
+    CHECK(jump.ai_activity_ex == 32768u && UseOf(jump, "EnableAiActivityEx") == "built_in" && !Has(jump.required, "CE_EXTENDED_AI"));
+    const PackageAnalysis both = AiPackage("[Game]\nEnableAiActivityEx=40960\n");
+    CHECK(both.ai_activity_ex == 40960u && UseOf(both, "EnableAiActivityEx") == "built_in");
+    const PackageAnalysis other = AiPackage("[Game]\nEnableAiActivityEx=16384\n");
+    CHECK(other.ai_activity_ex == 16384u && UseOf(other, "EnableAiActivityEx") == "required" && Has(other.required, "CE_EXTENDED_AI"));
+    const PackageAnalysis all = AiPackage("[Game]\nEnableAiActivityEx=-1\n");
+    CHECK(all.ai_activity_ex == 0xFFFFFFFFu && UseOf(all, "EnableAiActivityEx") == "required" && Has(all.required, "CE_EXTENDED_AI"));
+    const PackageAnalysis elsewhere = Analyze({{"ai.scn", Scene("ai")}, {"ai.grf", World("ai")}, {"ai.wtd", "terrain"},
+                                               {"fm.ini", "[General]\nStartLevel=ai.scn\nEnableAiActivityEx=32768\n"}});
+    CHECK(elsewhere.ai_activity_ex == 0 && UseOf(elsewhere, "EnableAiActivityEx") == "ineffective");
+}
+
 static void TestFanMissions() {
     const PackageAnalysis sample = Analyze(SampleMission());
     CHECK(sample.layout == "fan_mission" && sample.root == "Sample~HD" && sample.start_level == "Sample~HD/data/Sample~HD.scn" && sample.levels[0].start);
@@ -1552,6 +1576,7 @@ void RunAnalysisTests(const fs::path& scratch, int& checks, int& failures) {
     TestLooseLevels();
     TestAtxFiles();
     TestReadmeRules();
+    TestAiActivities();
     TestFanMissions();
     TestDocumentation();
     TestConfigProblems();

@@ -7457,6 +7457,77 @@
    }
   },
   {
+   "id": "custom-level-endgame",
+   "name": "EndGameDDF: a package's fm.ini names a window file below its menu folder, shown after the win movie and credits; an unused setting changes nothing and a missing or malformed file falls back to the original ending",
+   "owner": "launcher",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "endgame_tests",
+     "file": "tests/endgame_tests.c",
+     "pattern": "EndGameDDF"
+    },
+    {
+     "suite": "custom_level_tests",
+     "file": "tests/custom_level_listing_tests.cpp",
+     "pattern": "InvalidEndGame"
+    },
+    {
+     "suite": "custom_level_tests",
+     "file": "tests/custom_level_listing_tests.cpp",
+     "pattern": "ScriptEndGame"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "endgame_tests",
+      "file": "tests/endgame_tests.c",
+      "pattern": "jpt_endgame_ddf_check"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": []
+   }
+  },
+  {
+   "id": "custom-level-ai-activities",
+   "name": "EnableAiActivityEx bits 13 and 15: ActDie and ActJump as the game's own brain activities, with their rating, physics request and dying vocal; the other extended activities stay a missing feature",
+   "owner": "launcher",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "ai_activities_tests",
+     "file": "tests/ai_activities_tests.c",
+     "pattern": "ActJump"
+    },
+    {
+     "suite": "custom_level_tests",
+     "file": "tests/custom_level_analysis_tests.cpp",
+     "pattern": "TestAiActivities"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "ai_activities_tests",
+      "file": "tests/ai_activities_tests.c",
+      "pattern": "jump_influence|act die|ActDie"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": []
+   }
+  },
+  {
    "id": "custom-level-full-restart",
    "name": "Restart Level of a custom session is a full level cycle: the world purged and the current level loaded whole again through the game's level load, the session kept; the campaign keeps the game's own restart",
    "owner": "lifecycle",

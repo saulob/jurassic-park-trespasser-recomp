@@ -130,6 +130,9 @@ struct PackageAnalysis {
     std::string display_name;
     std::string start_level; // a path of the package
     bool skip_win_movie = false;
+    std::string end_game_ddf;   // fm.ini's EndGameDDF name, empty when it has none
+    bool end_game_used = false; // a level ends the game, or a script signals its completion
+    unsigned ai_activity_ex = 0; // EnableAiActivityEx's bit mask from the package's trespasser.ini
     std::vector<LevelInfo> levels; // the start level first
     std::vector<std::string> readmes;
     std::string readme;

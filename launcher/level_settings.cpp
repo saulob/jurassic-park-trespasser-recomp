@@ -10,7 +10,7 @@
 namespace jpt {
 namespace {
 
-enum class Map { kNone, kBool, kActiveAi, kMegabytes, kThousands, kThousandths, kEngineFile };
+enum class Map { kNone, kBool, kActiveAi, kMegabytes, kThousands, kThousandths, kEngineFile, kAiActivities };
 
 struct Row {
     const char* key;
@@ -44,7 +44,7 @@ constexpr Row kRows[] = {
     {"FOV", SettingUse::kUserChoice, Map::kNone, "", "the player's field of view stays"},
     {"LockHorizFOV", SettingUse::kUserChoice, Map::kNone, "", "the player's field of view stays"},
     {"DisableSimpleLevelRestart", SettingUse::kRequired, Map::kEngineFile, "CE_FULL_RESTART", "General"},
-    {"EnableAiActivityEx", SettingUse::kRequired, Map::kEngineFile, "CE_EXTENDED_AI", "Game"},
+    {"EnableAiActivityEx", SettingUse::kRequired, Map::kAiActivities, "CE_EXTENDED_AI", "Game"},
     {"MaxAiActivateOnRenderDist", SettingUse::kRequired, Map::kEngineFile, "CE_AI_ACTIVATE_DISTANCE", "Game"},
     {"EnableWoodSapParticles", SettingUse::kRequired, Map::kEngineFile, "CE_WOOD_SAP", "Game"},
     {"EndGameDDF", SettingUse::kRequired, Map::kNone, "CE_END_GAME_DDF", ""},
@@ -121,6 +121,21 @@ SettingMeaning Limited(const Row& row, const IniEntry& entry) {
     return meaning;
 }
 
+// Optional AI activities: 13 is ActDie and 15 ActJump, the two the port has. Other bits keep the original warning.
+SettingMeaning AiActivities(const Row& row, SettingFile file, const std::string& path, const IniEntry& entry) {
+    constexpr unsigned long kSupported = (1ul << 13) | (1ul << 15);
+    long value = 0;
+    const size_t slash = path.rfind('/');
+    if (!ParseIniInt(entry.value, value)) return {SettingUse::kInvalid, "", "", "not a bit mask"};
+    if (!value) return {SettingUse::kBuiltIn, "", "", "off, as in the original game"};
+    if (file != SettingFile::kTrespasserIni || !SameText(entry.section, row.note))
+        return {SettingUse::kIneffective, "", "", "Trespasser CE does not read it here"};
+    if (!SameText(slash == std::string::npos ? path : path.substr(slash + 1), "trespasser.ini"))
+        return {SettingUse::kRecommended, "", "", "in a settings file that the player may take over by hand"};
+    if ((static_cast<unsigned long>(value) & ~kSupported) == 0) return {SettingUse::kBuiltIn, "", "", "ActJump and ActDie only"};
+    return {SettingUse::kRequired, row.setting, "", "the other AI activities are not in this port"};
+}
+
 // Trespasser CE reads these in its own settings file alone, trespasser.ini beside the program.
 SettingMeaning OfEngineFile(const Row& row, SettingFile file, const std::string& path, const IniEntry& entry) {
     bool on = false;
@@ -135,6 +150,7 @@ SettingMeaning OfEngineFile(const Row& row, SettingFile file, const std::string&
 
 SettingMeaning Mapped(const Row& row, SettingFile file, const std::string& path, const IniEntry& entry) {
     if (row.map == Map::kEngineFile) return OfEngineFile(row, file, path, entry);
+    if (row.map == Map::kAiActivities) return AiActivities(row, file, path, entry);
     if (row.use == SettingUse::kLimit) return Limited(row, entry);
     SettingMeaning meaning{row.use, row.setting, "", row.note};
     bool on = false;

@@ -10,7 +10,7 @@
  * odd-sized texture only changes how a GPU picture looks; STARS and METEORS layers are not drawn; the settings and files of
  * ATX and Trespasser CE named here are not read. */
 static const char* const k_left_out[] = {
-    "ATX_ACTION_99",   "ATX_JUMPS",          "ATX_PROJECTILES",       "ATX_PLUGIN",       "ATX_SETTINGS",     "CE_END_GAME_DDF",
+    "ATX_ACTION_99",   "ATX_JUMPS",          "ATX_PROJECTILES",       "ATX_PLUGIN",       "ATX_SETTINGS",
     "CE_SCRIPTS",      "CE_SCRIPT_API",      "CE_SCRIPT_FILES",       "CE_EXTENDED_AI",   "CE_AI_ACTIVATE_DISTANCE",
     "CE_WOOD_SAP",     "CE_TEXHW_ODD_SIZE",  "CE_TEXHW_BUMPED",       "CE_SKY_STARS",
 };
@@ -19,6 +19,7 @@ static const char* const k_left_out[] = {
 static const char* const k_unconfirmed_config[] = {
     "config_active_fm_missing", "config_invalid_value", "config_loading_image", "config_mod_path_missing", "config_several_engine_files",
     "config_several_fan_missions", "config_several_tp_mod", "config_tpa_twice", "config_tpa_unusable", "config_twice", "config_unreadable",
+    "config_end_game_ddf_missing", "config_end_game_ddf_invalid",
 };
 
 static const struct {

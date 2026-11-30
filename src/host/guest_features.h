@@ -28,6 +28,8 @@ int active_ai_installed(void);
 void active_ai_summary(void);
 /* ai_vocals.c: Dinosaur and Vocal numbers outside the game's vocal table. */
 void ai_vocals_install(void);
+/* ai_activities.c: ActJump and ActDie, the two extended activities this port has. */
+void ai_activities_summary(void);
 /* Reads past the script mark of a version 26 scene's objects (scene_scripts.c). */
 void scene_scripts_install(void);
 /* The world CE's script API reaches, and the AI's bite and feint for OnActBite (script_engine.c); custom sessions only. */
