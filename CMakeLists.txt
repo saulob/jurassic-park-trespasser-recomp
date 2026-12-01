@@ -894,6 +894,14 @@ target_include_directories(gamepad_tests PRIVATE src/host)
 target_link_libraries(gamepad_tests PRIVATE jpt_common)
 target_compile_options(gamepad_tests PRIVATE /W3)
 target_compile_definitions(gamepad_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+# Keyboard navigation in the game's menus over gamepad_menu.c (headless): ninja -C <build dir> menu_nav_tests
+add_executable(menu_nav_tests EXCLUDE_FROM_ALL tests/menu_nav_tests.c src/host/gamepad_menu.c src/host/gamepad_policy.c
+  src/host/frontend_layout.c)
+target_include_directories(menu_nav_tests PRIVATE src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
+target_link_libraries(menu_nav_tests PRIVATE jpt_common jpt_profile)
+target_compile_options(menu_nav_tests PRIVATE /W3)
+target_compile_definitions(menu_nav_tests PRIVATE _CRT_SECURE_NO_WARNINGS RECOMP_FLAT_MEMORY RECOMP_LOCAL_REGS
+  ${TRESPASSER_X87_MODEL})
 # The [session], [level] and [restart] lines and the restart mode (headless): ninja -C <build dir> level_session_tests
 add_executable(level_session_tests EXCLUDE_FROM_ALL tests/level_session_tests.c)
 target_link_libraries(level_session_tests PRIVATE jpt_common)

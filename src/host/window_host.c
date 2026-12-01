@@ -487,6 +487,7 @@ static void apply_mouse(void) {
 
 static void release_everything(void) {
     release_mouse();
+    gamepad_menu_focus_lost();
     if (GetCapture() == s.game && s.game) ReleaseCapture();
 }
 
@@ -1148,6 +1149,12 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
         action != KEY_HOST_CLOSE && action != KEY_HOST_SHOW_OBJECTIVE && action != KEY_HOST_FRAME_COUNTER &&
         debug_menu_key(msg, wparam, lparam)) {
         if (msg == WM_KEYDOWN && !repeat) log_key(msg, wparam, lparam, "host menu");
+        return 0;
+    }
+    if (action == KEY_TO_GAME && ((lparam >> 16) & 0xFF) != PAD_SCAN_CODE &&
+        gamepad_menu_key_event((unsigned)wparam, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN, repeat,
+                               (GetKeyState(VK_SHIFT) & 0x8000) != 0, GetTickCount())) {
+        if (msg == WM_KEYDOWN && !repeat) log_key(msg, wparam, lparam, "menu navigation");
         return 0;
     }
     if (msg == WM_KEYDOWN || msg == WM_KEYUP) guest_ui_probe(&g);

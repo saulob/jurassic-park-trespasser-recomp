@@ -6,6 +6,7 @@
 #include "active_profile.h"
 #include "debug_menu.h"
 #include "endgame.h"
+#include "gamepad.h"
 #include "guest_memory.h"
 #include "guest_ptr.h"
 #include "jpt_sync.h"
@@ -297,6 +298,9 @@ static void translate_event(const lx_event_t* ev) {
         unsigned msg = ev->down ? (alt || ev->vk == 0x12 ? WM_SYSKEYDOWN : WM_KEYDOWN) : (alt || ev->vk == 0x12 ? WM_SYSKEYUP : WM_KEYUP);
         if (ev->down && !ev->synthetic) lx_gamepad_note_keyboard();
         if (lx_hostkeys_filter(msg, ev->vk, ev->repeat, (s_keys[0x10] & 0x80) != 0, (s_keys[0x11] & 0x80) != 0, alt)) break;
+        if (!ev->synthetic &&
+            gamepad_menu_key_event(ev->vk, ev->down, ev->repeat, (s_keys[0x10] & 0x80) != 0, (uint32_t)jpt_time_ms()))
+            break;
         s_keys[ev->vk & 0xFF] = ev->down ? 0x80 : 0;
         if (ev->down && was_down) lp |= 1u << 30;
         if (!ev->down) lp |= (1u << 30) | (1u << 31);
@@ -351,7 +355,10 @@ static void translate_event(const lx_event_t* ev) {
         if (w) lx_user32_post(target, WM_MOUSEWHEEL, ((uint32_t)(ev->y & 0xFFFF) << 16) | key_state_flags(), mouse_lparam(s_cursor_x, s_cursor_y));
         break;
     case LX_EV_FOCUS:
-        if (!ev->down) open_press_reset(&s_open_press);
+        if (!ev->down) {
+            open_press_reset(&s_open_press);
+            gamepad_menu_focus_lost();
+        }
         lx_mouse_set_focus(ev->down);
         if (w) {
             lx_user32_post(target, WM_ACTIVATEAPP, (uint32_t)ev->down, 0);

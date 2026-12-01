@@ -30,6 +30,29 @@ page lists the ones the game loads (its `KeyMap`), so a remapped key shows up th
 | Rotate wrist | Shift + mouse left + mouse movement |
 | Pause menu | Esc |
 
+### Keyboard in menus
+
+The game's own menus can be used without the mouse. The focus is the same one the gamepad moves: the focused control
+shows its hover picture and the game's pointer sits on it.
+
+| Action | Keys |
+|---|---|
+| Move between controls | Arrow keys, or the keys bound to Run/Walk Forward, Walk Backwards, Sidestep Left and Sidestep Right |
+| Move between eligible controls | Tab / Shift+Tab |
+| Activate | Enter |
+| Activate a focused button or check box | Space |
+| Change a slider | Left / Right on it |
+| Scroll a list | Up / Down past its last visible row |
+| Back or close the dialog | Esc (the game's own behavior) |
+
+Holding a direction repeats after a short delay. Releasing it and pressing it again, or changing direction, works at
+once. Disabled and hidden controls are skipped. The movement keys follow the bindings in Options > Controls, not fixed
+letters.
+
+Arrow keys, Space and Enter keep their text-editing meaning in the Save screen's name box; Tab leaves it. While the
+Controls screen waits for a new binding, every key goes to the game so it can be captured. Using the mouse clears the
+keyboard focus, and the next key starts again from the control under the pointer.
+
 **Mouse sensitivity** (0.25-4.00, default 1.00, key `mouse_sensitivity`) scales the mouse's motion for looking and for
 moving the hand, on both axes alike, as Trespasser CE's `MouseSensX`/`MouseSensY`: the game turns sensitivity x counts
 x 0.005 radians. 1.00 is the original. It is set in the launcher only (Controls > Keyboard & Mouse) and read when the
@@ -213,8 +236,9 @@ The Controls screen is drawn 1.75 times as large as the original, with wider col
 reads whole on one line at full size; its buttons, check box and binding fields work as before with the mouse and the gamepad.
 
 The focused control shows the game's own hover picture, its letters lit a brighter red than the original's dark red
-(with the mouse too), and the game's pointer sits on it. While the gamepad moves the focus no pointer is drawn,
-neither the game's nor the system's; moving the mouse, clicking or pressing a key shows it again where the mouse is.
+(with the mouse too), and the game's pointer sits on it. While the gamepad or the keyboard moves the focus no pointer is
+drawn, neither the game's nor the system's; the mouse bringing it back (24 counts of motion) or a click shows it again
+where the mouse is.
 The right stick's free pointer is shown, since it is then used as a pointer. In Load, A on the selected save loads it. In Save, a new save gets the date and time as its name, which the keyboard can still change. Videos are
 skipped with A, B or Menu.
 

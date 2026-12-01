@@ -15,6 +15,7 @@
     "smacker_ffmpeg_tests",
     "menu_audio_tests",
     "gamepad_tests",
+    "menu_nav_tests",
     "ce_tests",
     "active_ai_tests",
     "endgame_tests",

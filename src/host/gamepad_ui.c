@@ -30,7 +30,7 @@ void gamepad_ui_step(gamepad_ui_t* ui, const gamepad_ui_in_t* in) {
     const gamepad_ui_mode_t mode = guest_ui_probe(&v) ? mode_of(&v) : GUI_NONE;
     if (mode != ui->mode || v.top != ui->top) {
         pad_edges_reset(&ui->edges, in->buttons);
-        if (mode == GUI_MENU) gamepad_menu_reset();
+        if (mode == GUI_MENU && mode != ui->mode) gamepad_menu_reset();
         ui->mode = mode;
         ui->top = v.top;
     }

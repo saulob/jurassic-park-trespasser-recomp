@@ -385,6 +385,21 @@ static void tap(fake_pad_t* p, int control) {
     ui_frame();
 }
 
+static void inject_key(unsigned vk, int down, int repeat) {
+    lx_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = LX_EV_KEY;
+    ev.vk = vk;
+    ev.down = down;
+    ev.repeat = repeat;
+    lx_user32_inject_event(&ev);
+}
+
+static void key_press(unsigned vk) {
+    inject_key(vk, 1, 0);
+    inject_key(vk, 0, 0);
+}
+
 static void test_menu_navigation(fake_pad_t* joystick) {
     char error[256];
     const jpt_game_version_t* v = jpt_game_version_by_id("en-116");
@@ -443,6 +458,51 @@ static void test_menu_navigation(fake_pad_t* joystick) {
         CHECK(lx_gamepad_device() == PAD_DEVICE_KEYBOARD_MOUSE, "a key leaves it with the keyboard and mouse");
         tap(joystick, JPT_PAD_DPAD_DOWN);
         CHECK(lx_gamepad_device() == PAD_DEVICE_GAMEPAD && gamepad_menu_focus() && button_under_cursor() >= 0, "the next pad press takes focus again, on a control");
+    }
+
+    {
+        const uint32_t keymap = jpt_gva_or_canonical(GVAI_0x0066AE78);
+        jpt_key_binding_t map[JPT_KEYMAP_COUNT];
+        int first_key, second_key, before_key;
+        jpt_keymap_default(map);
+        for (int i = 0; i < JPT_KEYMAP_COUNT; i++) {
+            gp_write_u32(keymap + 8u * (uint32_t)i, map[i].vk);
+            gp_write_u32(keymap + 8u * (uint32_t)i + 4, map[i].command);
+        }
+        gamepad_menu_forget_focus();
+        drain(posted, 32);
+        key_press(0x28u);
+        ui_frame();
+        first_key = button_under_cursor();
+        CHECK(lx_gamepad_device() == PAD_DEVICE_KEYBOARD_MOUSE && gamepad_menu_focus() && first_key >= 0,
+              "an arrow key focuses a control like the pad does");
+        n = drain(posted, 32);
+        CHECK(!has(posted, n, WM_KEYDOWN_, 0, 0) && !has(posted, n, 0x101u, 0, 0),
+              "the menu takes the arrow key and the game does not see it");
+        key_press(0x28u);
+        ui_frame();
+        second_key = button_under_cursor();
+        CHECK(second_key == first_key + 1, "a second arrow moves the focus (%d -> %d)", first_key, second_key);
+        key_press('W');
+        ui_frame();
+        CHECK(button_under_cursor() == second_key - 1, "the bound walk-forward key moves back (%d)", button_under_cursor());
+        tap(joystick, JPT_PAD_DPAD_DOWN);
+        CHECK(lx_gamepad_device() == PAD_DEVICE_GAMEPAD && button_under_cursor() == second_key, "the pad follows the keyboard");
+        key_press(0x28u);
+        ui_frame();
+        CHECK(lx_gamepad_device() == PAD_DEVICE_KEYBOARD_MOUSE && button_under_cursor() == second_key + 1,
+              "and the keyboard follows the pad (%d)", button_under_cursor());
+        before_key = button_under_cursor();
+        for (int i = 0; i < 3; i++) ui_frame();
+        CHECK(button_under_cursor() == before_key && gamepad_menu_focus(), "a still mouse leaves the keyboard focus alone");
+        drain(posted, 32);
+        inject_key(0x0Du, 1, 0);
+        inject_key(0x0Du, 1, 1);
+        n = drain(posted, 32);
+        CHECK(has(posted, n, WM_LBUTTONDOWN_, 0, 0) && has(posted, n, WM_LBUTTONUP_, 0, 0),
+              "Enter is one click at the focused control (%d messages)", n);
+        CHECK(!has(posted, n, WM_KEYDOWN_, 0, 0), "and the game does not see the key");
+        inject_key(0x0Du, 0, 0);
     }
 
     gameplay_view();

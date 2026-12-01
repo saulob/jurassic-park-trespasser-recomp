@@ -54,6 +54,18 @@
 #define SAVE_NAME_ID 1004
 #define SAVE_NAME_MAX 21
 
+/* CControlsWnd holds the field being rebound in +0x34 while its next key is awaited. */
+#define CONTROL_WAIT 0x34u
+#define KEYMAP_VA GVA(0x0066AE78)
+
+#define VK_TAB_ 0x09u
+#define VK_RETURN_ 0x0Du
+#define VK_SPACE_ 0x20u
+#define VK_LEFT_ 0x25u
+#define VK_UP_ 0x26u
+#define VK_RIGHT_ 0x27u
+#define VK_DOWN_ 0x28u
+
 #define MAX_TARGETS 96
 #define MAX_LISTS 4
 #define MAX_STEPS 6
@@ -95,6 +107,11 @@ static struct {
     int focus_row, has_focus, auto_focus, fresh;
     pad_nav_dir_t stick_dir;
     pad_repeat_t repeat;
+    pad_repeat_t key_repeat;
+    uint8_t key_down[256];
+    uint8_t key_used[256];
+    uint32_t key_vk;
+    pad_nav_dir_t key_dir;
     step_t steps[MAX_STEPS];
     int step_count, step_at;
     int a_down;
@@ -179,7 +196,8 @@ static int read_controls(uint32_t window, uint32_t* out, unsigned* count) {
     if (!begin || end < begin || (end - begin) % 4 || (end - begin) / 4 > MAX_CONTROLS || !guest_readable(begin, end - begin))
         return 0;
     *count = (end - begin) / 4;
-    for (unsigned i = 0; i < *count; i++) out[i] = ((const uint32_t*)ADDR(begin))[i];
+    for (unsigned i = 0; i < *count; i++)
+        if (!guest_read32(begin + 4u * i, &out[i])) return 0;
     return 1;
 }
 
@@ -412,7 +430,7 @@ static void name_new_save(const scan_t* s, int device_gamepad) {
     type_save_name();
 }
 
-static void activate(const scan_t* s) {
+static void activate(const scan_t* s, int release_now, int type_name) {
     int cur = find_focus(s);
     const target_t* t;
     char text[64];
@@ -430,12 +448,149 @@ static void activate(const scan_t* s) {
         host_post_mouse(HOST_MOUSE_UP);
         return;
     }
-    if (t->kind == T_EDIT && s->window_vt == VT_SAVE_WND && !edit_text(t->control, text, sizeof text)[0]) {
+    if (type_name && t->kind == T_EDIT && s->window_vt == VT_SAVE_WND && !edit_text(t->control, text, sizeof text)[0]) {
         type_save_name();
         return;
     }
     host_post_mouse(HOST_MOUSE_DOWN);
-    M.a_down = 1;
+    if (release_now)
+        host_post_mouse(HOST_MOUSE_UP);
+    else
+        M.a_down = 1;
+}
+
+static void tab_step(const scan_t* s, int back) {
+    int cur = find_focus(s), next;
+    if (s->count <= 0) return;
+    if (cur < 0) {
+        focus_initial(s);
+        return;
+    }
+    next = (cur + (back ? s->count - 1 : 1)) % s->count;
+    set_focus(&s->targets[next]);
+    point_at(centre_x(s->targets[next].rect), centre_y(s->targets[next].rect));
+    if (s->targets[next].kind == T_EDIT) activate(s, 1, 0);
+}
+
+static int edit_context(const scan_t* s) {
+    int cur = find_focus(s), x, y;
+    if (cur >= 0 && s->targets[cur].kind == T_EDIT) return 1;
+    if (!host_game_cursor(&x, &y)) return 0;
+    for (int i = 0; i < s->count; i++)
+        if (s->targets[i].kind == T_EDIT && inside(s->targets[i].rect, x, y)) return 1;
+    return 0;
+}
+
+static int rebind_waiting(const scan_t* s) {
+    return s->window_vt == VT_CONTROLS_WND && (peek32(s->window + CONTROL_WAIT) & 0xFFu) != 0;
+}
+
+static pad_nav_dir_t key_direction(uint32_t vk) {
+    uint32_t command;
+    if (vk == VK_UP_) return PAD_NAV_UP;
+    if (vk == VK_DOWN_) return PAD_NAV_DOWN;
+    if (vk == VK_LEFT_) return PAD_NAV_LEFT;
+    if (vk == VK_RIGHT_) return PAD_NAV_RIGHT;
+    for (int i = 0; i < JPT_KEYMAP_COUNT; i++) {
+        if (peek32(KEYMAP_VA + 8u * (uint32_t)i) != vk) continue;
+        command = peek32(KEYMAP_VA + 8u * (uint32_t)i + 4);
+        switch (command) {
+        case JPT_CMD_RUN:
+        case JPT_CMD_WALK: return PAD_NAV_UP;
+        case JPT_CMD_BACKUP: return PAD_NAV_DOWN;
+        case JPT_CMD_LEFT: return PAD_NAV_LEFT;
+        case JPT_CMD_RIGHT: return PAD_NAV_RIGHT;
+        default: return PAD_NAV_NONE;
+        }
+    }
+    return PAD_NAV_NONE;
+}
+
+static void keyboard_clear(void) {
+    memset(M.key_down, 0, sizeof M.key_down);
+    M.key_vk = 0;
+    M.key_dir = PAD_NAV_NONE;
+    pad_repeat_reset(&M.key_repeat);
+}
+
+static void menu_transition(void) {
+    keyboard_clear();
+    gamepad_menu_reset();
+}
+
+static int menu_prepare(guest_ui_view_t* v, scan_t* s) {
+    if (!guest_ui_probe(v) || (v->ui != GUEST_UI_MENU && v->ui != GUEST_UI_DIALOG)) return 0;
+    if (v->kind == GUEST_WND_LOADER || v->kind == GUEST_WND_VIDEO) return 0;
+    if (!scan_window(v->top, s)) return 0;
+    if (M.window != v->top) {
+        M.window = v->top;
+        menu_transition();
+    }
+    return 1;
+}
+
+int gamepad_menu_key_event(unsigned vk, int down, int repeat, int shift, uint32_t now_ms) {
+    guest_ui_view_t v;
+    scan_t s;
+    pad_nav_dir_t dir;
+    int cur;
+    if (vk >= 256) return 0;
+    if (!down) {
+        M.key_down[vk] = 0;
+        if (!M.key_used[vk]) return 0;
+        M.key_used[vk] = 0;
+        if (M.key_vk == vk) {
+            M.key_vk = 0;
+            M.key_dir = PAD_NAV_NONE;
+            pad_repeat_reset(&M.key_repeat);
+        }
+        return 1;
+    }
+    if (repeat || M.key_used[vk]) return M.key_used[vk] ? 1 : 0;
+    if (host_panel_visible() || overlay_blocks_gameplay()) return 0;
+    if (!menu_prepare(&v, &s) || s.count <= 0) return 0;
+    if (rebind_waiting(&s)) return 0;
+    if (vk == VK_TAB_) {
+        M.key_down[vk] = 1;
+        M.key_used[vk] = 1;
+        tab_step(&s, shift);
+        return 1;
+    }
+    if (edit_context(&s)) return 0;
+    dir = key_direction(vk);
+    if (dir != PAD_NAV_NONE) {
+        M.key_down[vk] = 1;
+        M.key_used[vk] = 1;
+        M.key_vk = vk;
+        M.key_dir = dir;
+        pad_repeat_reset(&M.key_repeat);
+        pad_repeat_update(&M.key_repeat, dir, now_ms);
+        if (find_focus(&s) < 0)
+            focus_initial(&s);
+        else
+            navigate(&s, dir);
+        return 1;
+    }
+    if (vk == VK_RETURN_) {
+        M.key_down[vk] = 1;
+        M.key_used[vk] = 1;
+        if (find_focus(&s) < 0)
+            focus_initial(&s);
+        else if (!M.a_down)
+            activate(&s, 1, 0);
+        return 1;
+    }
+    if (vk == VK_SPACE_) {
+        cur = find_focus(&s);
+        if (cur < 0 || M.a_down) return 0;
+        if (s.targets[cur].kind != T_BUTTON && s.targets[cur].kind != T_CHECK && s.targets[cur].kind != T_HOTSPOT)
+            return 0;
+        M.key_down[vk] = 1;
+        M.key_used[vk] = 1;
+        activate(&s, 1, 0);
+        return 1;
+    }
+    return 0;
 }
 
 static void move_pointer(const pad_state_t* pad, float dt, float deadzone) {
@@ -470,21 +625,25 @@ void gamepad_menu_forget_focus(void) {
     M.has_focus = 0;
     M.auto_focus = 0;
     M.pointer_free = 0;
+    keyboard_clear();
+}
+
+void gamepad_menu_focus_lost(void) {
+    memset(M.key_used, 0, sizeof M.key_used);
+    gamepad_menu_forget_focus();
 }
 
 int gamepad_menu_pointer_free(void) { return M.pointer_free; }
+
+int gamepad_menu_has_focus(void) { return M.has_focus != 0; }
 
 void gamepad_menu_frame(const pad_state_t* pad, uint32_t held, uint32_t pressed, uint32_t released, int device_gamepad,
                         uint32_t now_ms, float dt, float stick_deadzone) {
     guest_ui_view_t v;
     scan_t s;
-    pad_nav_dir_t dir, fire;
+    pad_nav_dir_t dir, fire, key_dir, key_fire;
     int woke = 0;
-    if (!guest_ui_probe(&v) || !scan_window(v.top, &s)) return;
-    if (M.window != v.top) {
-        M.window = v.top;
-        gamepad_menu_reset();
-    }
+    if (!menu_prepare(&v, &s)) return;
     if (M.step_count) {
         run_step();
         return;
@@ -512,11 +671,14 @@ void gamepad_menu_frame(const pad_state_t* pad, uint32_t held, uint32_t pressed,
         M.repeat.next = now_ms + PAD_REPEAT_DELAY_MS;
     }
     fire = pad_repeat_update(&M.repeat, dir, now_ms);
+    key_dir = M.key_vk && M.key_down[M.key_vk & 0xFFu] ? M.key_dir : PAD_NAV_NONE;
+    key_fire = pad_repeat_update(&M.key_repeat, key_dir, now_ms);
     if (woke || M.a_down) return;
     move_pointer(pad, dt, stick_deadzone);
     if (fire != PAD_NAV_NONE) navigate(&s, fire);
+    if (key_fire != PAD_NAV_NONE) navigate(&s, key_fire);
     if (pressed & JPT_PAD_BIT(JPT_PAD_SOUTH)) {
         if (find_focus(&s) < 0 && !M.pointer_free) focus_initial(&s);
-        else activate(&s);
+        else activate(&s, 0, 1);
     }
 }

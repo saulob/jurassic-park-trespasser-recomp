@@ -251,6 +251,9 @@ jpt_linux_test(menu_audio_tests SOURCES tests/menu_audio_tests.c src/host/menu_a
   INCLUDES src/host src/common)
 jpt_linux_test(gamepad_tests SOURCES tests/gamepad_tests.c src/host/gamepad_policy.c src/host/pad_glyphs.c src/host/overlay_policy.c
   LIBS jpt_profile_linux INCLUDES src/host tests)
+jpt_linux_test(menu_nav_tests SOURCES tests/menu_nav_tests.c src/host/gamepad_menu.c src/host/gamepad_policy.c
+  src/host/frontend_layout.c LIBS jpt_profile_linux INCLUDES src/host tests ${PCRECOMP}/runtime/native32
+  ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
 jpt_linux_test(ce_tests SOURCES tests/ce_tests.c src/host/ce_policy.c src/host/ce_effects.c src/host/host_policy.c
   LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(input_context_tests SOURCES tests/input_context_tests.c src/host/guest_ui_model.c src/host/host_policy.c LIBS jpt_profile_linux INCLUDES src/host tests)

@@ -264,6 +264,7 @@ $s = 'Input and controls'
 Add-Exes $s @(
     , @('input_tests', 'mouse and gamepad through the lifted CInput read, frame by frame; invert; relative deltas', 300)
     , @('gamepad_tests', 'controller families, glyphs, bindings, deadzones, hotplug, disconnect and reconnect, menu focus, prompts', 20000)
+    , @('menu_nav_tests', 'keyboard menu navigation over the game''s own controls: repeated and held directions, custom movement bindings, Enter and Space, Tab and Shift+Tab, sliders, list scrolling, save-name editing, Controls rebinding, modal changes and the gamepad beside it', 60)
     , @('fov_mouse_tests', 'field of view 60-110 and Hor+, mouse sensitivity 0.25-4.00 step 0.05, F7/F8/F5 hotkeys, Alt+Tab, Safe Mode', 700)
 )
 Add-Python $s @(, @('test_minimap_controls.py', 'F5 and L3 + R3 toggle the minimap; the Debug Menu is gone'))

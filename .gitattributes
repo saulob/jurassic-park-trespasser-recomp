@@ -14,6 +14,7 @@ config/*.json whitespace=cr-at-eol
 assets/translations/*.interface.txt whitespace=cr-at-eol
 docs/GAME_VERSIONS.md whitespace=cr-at-eol
 src/host/compass_policy.[ch] whitespace=cr-at-eol
+src/host/gamepad.h whitespace=cr-at-eol
 src/host/minimap.[ch] whitespace=cr-at-eol
 src/host/minimap_map.inc whitespace=cr-at-eol
 src/host/ddraw/d3d_translate.[ch] whitespace=cr-at-eol

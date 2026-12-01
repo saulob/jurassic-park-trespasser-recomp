@@ -3352,6 +3352,37 @@
    }
   },
   {
+   "id": "keyboard-menu-navigation",
+   "name": "Keyboard focus in the game's menus: arrows and the bound movement keys, Enter and Space, Tab and Shift+Tab, repeat, sliders, lists, text editing, rebinding, the mouse and the gamepad beside it",
+   "owner": "input",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "menu_nav_tests",
+     "file": "tests/menu_nav_tests.c",
+     "pattern": "test_repeated_and_changed_direction"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": []
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "linux_gamepad_tests",
+      "file": "tests/linux_gamepad_tests.c",
+      "pattern": "an arrow key focuses a control"
+     }
+    ],
+    "runtime": [
+     "keyboard_menu"
+    ]
+   }
+  },
+  {
    "id": "russian-text",
    "name": "Russian (code page 1251) drawn by the host: interface, front end, loading screen, controls card, panels, subtitles",
    "owner": "l10n",

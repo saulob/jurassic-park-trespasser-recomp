@@ -197,7 +197,10 @@ int lx_gamepad_connected(void) { return G.ready && pad_roster_count(&G.roster) >
 const pad_state_t* lx_gamepad_state(void) { return &G.state; }
 pad_device_t lx_gamepad_device(void) { return G.tracker.device; }
 
-int gamepad_menu_focus(void) { return G.ready && G.tracker.device == PAD_DEVICE_GAMEPAD && G.ui.mode == GUI_MENU && !gamepad_menu_pointer_free(); }
+int gamepad_menu_focus(void) {
+    return G.ui.mode == GUI_MENU && !gamepad_menu_pointer_free() &&
+           ((G.ready && G.tracker.device == PAD_DEVICE_GAMEPAD) || gamepad_menu_has_focus());
+}
 
 void gamepad_prompts(gamepad_prompts_t* out) {
     const int active = G.ready ? G.roster.active : -1;
@@ -207,18 +210,27 @@ void gamepad_prompts(gamepad_prompts_t* out) {
     out->settings = &G.cfg;
 }
 
-static void to_keyboard_mouse(int changed) {
+static void leave_pad(int changed) {
     if (!changed) return;
     pad_play_release(&G.play);
-    gamepad_menu_forget_focus();
     G.stats.switches++;
 }
 
-void lx_gamepad_note_keyboard(void) { to_keyboard_mouse(pad_tracker_keyboard(&G.tracker)); }
+void lx_gamepad_note_keyboard(void) { leave_pad(pad_tracker_keyboard(&G.tracker)); }
 
-void lx_gamepad_note_mouse_button(void) { to_keyboard_mouse(pad_tracker_mouse_button(&G.tracker)); }
+void lx_gamepad_note_mouse_button(void) {
+    leave_pad(pad_tracker_mouse_button(&G.tracker));
+    gamepad_menu_forget_focus();
+}
 
-void lx_gamepad_note_mouse_motion(int dx, int dy) { to_keyboard_mouse(pad_tracker_mouse_motion(&G.tracker, dx, dy, (uint32_t)jpt_time_ms())); }
+void lx_gamepad_note_mouse_motion(int dx, int dy) {
+    int changed = pad_tracker_mouse_motion(&G.tracker, dx, dy, (uint32_t)jpt_time_ms());
+    int real = changed || G.tracker.mouse_distance >= PAD_MOUSE_SWITCH_DISTANCE;
+    leave_pad(changed);
+    if (!real) return;
+    if (!changed) G.tracker.mouse_distance = 0;
+    gamepad_menu_forget_focus();
+}
 
 static uint32_t buttons_now(void) { return pad_buttons_with_trigger_hold(&G.state, trigger_deadzone(), G.triggers_held); }
 
@@ -298,9 +310,8 @@ void lx_gamepad_ui_loop(void) {
     gamepad_ui_in_t in;
     const uint64_t now = jpt_counter();
     const double dt = G.last_ui ? seconds_between(G.last_ui, now) : 0.0;
-    if (!G.ready) return;
     G.last_ui = now;
-    lx_gamepad_poll();
+    if (G.ready) lx_gamepad_poll();
     G.chord_fire |= pad_chord_update(&G.chord, MM_PAD_CHORD, G.state.buttons, (uint32_t)jpt_time_ms(), &G.state.buttons);
     in.pad = &G.state;
     in.cfg = &G.cfg;

@@ -120,20 +120,28 @@ static void log_device(void) {
 }
 
 /* Z is a plain hold: a latch left on would never end. */
-static void to_keyboard_mouse(int changed) {
+static void leave_pad(int changed) {
     if (!changed) return;
-    window_host_release_pad_cursor();
-    gamepad_menu_forget_focus();
     pad_play_release(&G.play);
     log_device();
 }
 
-void gamepad_note_keyboard(void) { to_keyboard_mouse(pad_tracker_keyboard(&G.tracker)); }
+void gamepad_note_keyboard(void) { leave_pad(pad_tracker_keyboard(&G.tracker)); }
 
-void gamepad_note_mouse_button(void) { to_keyboard_mouse(pad_tracker_mouse_button(&G.tracker)); }
+void gamepad_note_mouse_button(void) {
+    leave_pad(pad_tracker_mouse_button(&G.tracker));
+    window_host_release_pad_cursor();
+    gamepad_menu_forget_focus();
+}
 
 void gamepad_note_mouse_motion(int dx, int dy) {
-    to_keyboard_mouse(pad_tracker_mouse_motion(&G.tracker, dx, dy, GetTickCount()));
+    int changed = pad_tracker_mouse_motion(&G.tracker, dx, dy, GetTickCount());
+    int real = changed || G.tracker.mouse_distance >= PAD_MOUSE_SWITCH_DISTANCE;
+    leave_pad(changed);
+    if (!real) return;
+    if (!changed) G.tracker.mouse_distance = 0;
+    window_host_release_pad_cursor();
+    gamepad_menu_forget_focus();
 }
 
 static const char* slot_family(int slot) { return jpt_pad_family_name((jpt_pad_family_t)G.roster.slots[slot].family); }
@@ -181,7 +189,11 @@ static void close_pad(SDL_JoystickID id) {
     left = pad_roster_count(&G.roster);
     if (was_active && G.roster.active >= 0)
         host_log("gamepad", "now using the %s controller: %s", slot_family(G.roster.active), G.names[G.roster.active]);
-    if (pad_tracker_pads_left(&G.tracker, left)) to_keyboard_mouse(1);
+    if (pad_tracker_pads_left(&G.tracker, left)) {
+        leave_pad(1);
+        window_host_release_pad_cursor();
+        gamepad_menu_forget_focus();
+    }
     memset(&G.state, 0, sizeof G.state);
 }
 
@@ -427,7 +439,8 @@ void gamepad_video_loop(void) {
 }
 
 int gamepad_menu_focus(void) {
-    return G.tracker.device == PAD_DEVICE_GAMEPAD && G.ui.mode == GUI_MENU && !gamepad_menu_pointer_free();
+    return G.ui.mode == GUI_MENU && !gamepad_menu_pointer_free() &&
+           (G.tracker.device == PAD_DEVICE_GAMEPAD || gamepad_menu_has_focus());
 }
 
 void gamepad_prompts(gamepad_prompts_t* out) {
