@@ -50,6 +50,8 @@ SHADERS = [
     ("UI_FRAG", "ui.frag", "frag"),
     ("LIT_VERT", "lit.vert", "vert"),
     ("LIT_FRAG", "lit.frag", "frag"),
+    ("WATER_COMPOSITE_FRAG", "water_composite.frag", "frag"),
+    ("WATER_MASK_FRAG", "water_mask.frag", "frag"),
 ]
 
 # The same sources built again with a define: (enum, source, stage, define). Their modules need the device features the

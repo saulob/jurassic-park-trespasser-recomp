@@ -171,6 +171,24 @@ const char d3d11_shader_source[] =
     "  float4 c = fixed_color(i, i.specular.a);\n"
     "  return float4(lerp(water_behind(i).rgb, c.rgb, c.a), 1.0);\n"
     "}\n"
+    /* The resolved mask stores coverage-weighted displacement and a water surface ID. */
+    "float4 ps_water_composite(float4 pos : SV_Position) : SV_Target {\n"
+    "  int2 pixel = int2(pos.xy);\n"
+    "  float4 base = scene_behind.Load(int3(pixel, 0));\n"
+    "  float4 mask = water_waves.Load(int3(pixel, 0));\n"
+    "  if (mask.w <= 0.0) return base;\n"
+    "  float2 uv = (pos.xy + mask.xy / mask.w) * fx_water.xy;\n"
+    "  if (any(uv < fx_water3.xy) || any(uv > fx_water3.zw)) return base;\n"
+    "  int2 tap = int2(floor(uv / fx_water.xy - 0.5));\n"
+    "  int2 last = int2(round(1.0 / fx_water.xy)) - 1;\n"
+    "  for (int y = 0; y < 2; ++y) {\n"
+    "    for (int x = 0; x < 2; ++x) {\n"
+    "      float4 sample_mask = water_waves.Load(int3(clamp(tap + int2(x, y), int2(0, 0), last), 0));\n"
+    "      if (sample_mask.w < 0.999 || abs(sample_mask.z - mask.z / mask.w) > 0.001) return base;\n"
+    "    }\n"
+    "  }\n"
+    "  return float4(lerp(base.rgb, scene_behind.Sample(samp_linear, uv).rgb, saturate(mask.w)), base.a);\n"
+    "}\n"
     "AoOut ps_water_ao(PSIn i) {\n"
     "  float4 c = fixed_color(i, i.specular.a), behind = water_behind(i);\n"
     "  return ao_out(float4(lerp(behind.rgb, c.rgb, c.a), 1.0), lerp(behind.a, ao_visibility(i.specular.a), c.a));\n"
@@ -318,6 +336,19 @@ const char d3d11_shader_source[] =
     "  uint3 q = (k * uint3(31, 63, 31) + 127) / 255;\n"
     "  return (q.r << 11) | (q.g << 5) | q.b;\n"
     "}\n"
+    "float4 ps_water_mask(PSIn i) : SV_Target {\n"
+    "  float a = fixed_color(i, i.specular.a).a;\n"
+    "  if (a < 0.0) discard;\n"
+    "  float2 shift = water_waves.Sample(samp_linear, i.uv).rg * fx_water.z *\n"
+    "                 saturate(i.rhw * fx_water2.x) * float2(fx_water.w, 1.0) / fx_water.xy;\n"
+    "  return float4(shift, fx_water2.y, 1.0);\n"
+    "}\n"
+    "float4 ps_mask_fixed(PSIn i) : SV_Target { return float4(0, 0, 0, fixed_color(i, i.specular.a).a); }\n"
+    "float4 ps_mask_lit(PSLit i) : SV_Target { return float4(0, 0, 0, lit_color(i).a); }\n"
+    "float4 ps_mask_sky(PSIn i) : SV_Target { return float4(0, 0, 0, fixed_color(i, sky_fog(i)).a); }\n"
+    "float4 ps_mask_cpu(QuadOut i) : SV_Target { if (ps_copy_cpu(i).a < 0.5) discard; return 0; }\n"
+    "float4 ps_mask_raw(QuadOut i) : SV_Target { if (ps_copy_raw(i).a < 0.5) discard; return 0; }\n"
+    "float4 ps_mask_clear() : SV_Target { return 0; }\n"
     "float4 ps_present(QuadOut i) : SV_Target {\n"
     "  float4 c = saturate(tex0.Sample(samp0, i.uv));\n"
     "  int3 k = int3(round(c.rgb * 255.0));\n"
@@ -333,6 +364,14 @@ const d3d11_shader_entry_t d3d11_shader_entries[D3D11_SHADER_COUNT] = {
     { "vs_poly", "vs_4_0" },   { "ps_poly_texture", "ps_4_0" }, { "ps_poly_bump", "ps_4_0" },
     { "ps_fixed_ao", "ps_4_0" }, { "ps_water_ao", "ps_4_0" }, { "ps_sky_ao", "ps_4_0" },
     { "vs_lit", "vs_4_0" },    { "ps_lit", "ps_4_0" },   { "ps_lit_ao", "ps_4_0" },
+    { "ps_water_composite", "ps_4_0" },
+    { "ps_water_mask", "ps_4_0" },
+    { "ps_mask_fixed", "ps_4_0" },
+    { "ps_mask_lit", "ps_4_0" },
+    { "ps_mask_sky", "ps_4_0" },
+    { "ps_mask_cpu", "ps_4_0" },
+    { "ps_mask_raw", "ps_4_0" },
+    { "ps_mask_clear", "ps_4_0" },
 };
 
 /* Bump-mapped spans of the software renderer (bump_spans.c), one instance per span record: the texel index by the

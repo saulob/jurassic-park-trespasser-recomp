@@ -116,7 +116,7 @@ fx_shift_t* fx_water_shifts(void);
 /* What a draw batch of a water texture does. */
 typedef struct {
     int refract;     /* the refraction shader draws it */
-    int copy_scene;  /* the scene behind is copied first (once a frame) */
+    int copy_scene;  /* the scene behind has changed since the last capture */
     int resolve;     /* the copy is a multisample resolve */
 } fx_water_plan_t;
 fx_water_plan_t fx_water_plan(int running, int available, int blend_over, unsigned long long frame,

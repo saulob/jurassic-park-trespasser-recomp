@@ -187,12 +187,30 @@ typedef struct {
     VkDeviceSize ib_off;
     uint32_t verts;
     uint32_t indices;
+    int water;
+    jpt_vk_pipeline_key_t key;
 } vk_batch_t;
+
+typedef struct {
+    VkPipeline pipe;
+    VkDescriptorSet ds;
+    VkDeviceSize vb_off, ib_off;
+    uint32_t index_count;
+    VkViewport vp;
+    VkRect2D sc;
+    float bias;
+    vk_world_push_t push;
+    int bindless;
+} vk_water_draw_t;
+
+typedef struct {
+    uint32_t cull_mode, fill_mode, z_func, z_enable, topology;
+    VkPipeline pipe;
+} vk_water_mask_pipe_t;
 
 typedef struct {
     VkImageView views[16];
     VkImageView water;
-    VkImageView behind;
     VkDescriptorSet ds;
 } vk_world_ds_entry_t;
 
@@ -214,6 +232,7 @@ struct jpt_vk_renderer_s {
     jpt_render_frame_config_t cfg;
     jpt_vk_frame_geometry_t geom;
     uint32_t active_msaa;
+    VkSampleCountFlagBits water_mask_samples;
     float active_aniso;
     int fullscreen;
 
@@ -240,7 +259,6 @@ struct jpt_vk_renderer_s {
     VkDescriptorSet last_world_ds;
     VkImageView last_world_views[16];
     VkImageView last_water_view;
-    VkImageView last_behind_view;
     vk_world_ds_entry_t world_ds_cache[JPT_VK_WORLD_DS_CACHE];
     VkDescriptorSetLayout ui_dsl;
     VkPipelineLayout ui_pl;
@@ -274,6 +292,12 @@ struct jpt_vk_renderer_s {
     vk_world_push_t world_bound_push;
     uint32_t world_ds_cache_count;
     vk_batch_t batch;
+    vk_water_draw_t* water_draws;
+    uint32_t water_draw_count, water_draw_cap;
+    vk_water_mask_pipe_t water_mask_pipes[16];
+    uint32_t water_mask_pipe_count;
+    jpt_render_rect_t water_invalid[32];
+    uint32_t water_invalid_count;
     jpt_vk_texture_error_t tex_error;
     int collect_timings, timings_wanted, ts_unavailable;
     VkQueryPool ts_pool[JPT_VK_FRAMES_IN_FLIGHT];
@@ -289,6 +313,8 @@ struct jpt_vk_renderer_s {
     VkDescriptorSet ao_blur_h_ds;
     VkDescriptorSet ao_blur_v_ds;
     VkDescriptorSet ao_apply_ds;
+    VkDescriptorSet water_composite_ds;
+    VkDescriptorSet present_water_ds;
 
     /* Samplers */
     VkSampler world_samplers[JPT_VK_WORLD_SAMPLERS]; /* class * 4 + address: mips, point, min point mag linear, min linear mag point, no mips */
@@ -298,6 +324,7 @@ struct jpt_vk_renderer_s {
     /* Render passes */
     VkRenderPass scene_rp_load;
     VkRenderPass scene_rp_clear;
+    VkRenderPass water_mask_rp;
     VkRenderPass resolved_rp_load;
     VkRenderPass r32_rp;
     VkRenderPass r8_rp;
@@ -312,9 +339,16 @@ struct jpt_vk_renderer_s {
     jpt_vk_allocation_t scene_resolved_alloc;
     VkImageView scene_resolved_view;
 
-    VkImage scene_behind;
-    jpt_vk_allocation_t scene_behind_alloc;
-    VkImageView scene_behind_view;
+    VkImage water_mask;
+    jpt_vk_allocation_t water_mask_alloc;
+    VkImageView water_mask_view;
+    VkImage water_mask_resolved;
+    jpt_vk_allocation_t water_mask_resolved_alloc;
+    VkImageView water_mask_resolved_view;
+    VkImage water_output;
+    jpt_vk_allocation_t water_output_alloc;
+    VkImageView water_output_view;
+    VkImageLayout water_output_layout;
 
     VkImage last_img;
     jpt_vk_allocation_t last_alloc;
@@ -330,6 +364,8 @@ struct jpt_vk_renderer_s {
 
     VkFramebuffer scene_fb;
     VkFramebuffer resolved_fb;
+    VkFramebuffer water_mask_fb;
+    VkFramebuffer water_output_fb;
 
     /* AO targets */
     VkImage ao_lin_depth;
@@ -423,6 +459,7 @@ struct jpt_vk_renderer_s {
     VkPipeline ao_generate_pipe;
     VkPipeline ao_blur_pipe;
     VkPipeline ao_apply_pipe;
+    VkPipeline water_composite_pipe;
     VkPipeline overlay_blend_pipe;
     VkPipeline overlay_opaque_pipe;
 
@@ -475,7 +512,9 @@ struct jpt_vk_renderer_s {
     int in_scene_pass;
     int scene_has_draws;
     int scene_has_depth_draws;
-    int scene_behind_copied;
+    int water_mask_enabled;
+    int water_mask_active;
+    int water_composed;
     int scene_resolved_ready;
     VkCommandBuffer cmd;
     VkFramebuffer present_fb;
@@ -550,6 +589,21 @@ static VkSampleCountFlagBits msaa_bits(uint32_t samples) {
     if (samples >= 8) return VK_SAMPLE_COUNT_8_BIT;
     if (samples >= 4) return VK_SAMPLE_COUNT_4_BIT;
     if (samples >= 2) return VK_SAMPLE_COUNT_2_BIT;
+    return VK_SAMPLE_COUNT_1_BIT;
+}
+
+static VkSampleCountFlagBits water_mask_sample_count(const jpt_vk_renderer_t* r, VkSampleCountFlagBits want) {
+    VkSampleCountFlagBits have = want;
+    while (have > VK_SAMPLE_COUNT_1_BIT) {
+        VkImageFormatProperties props;
+        VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if (r->ctx.vk.vkGetPhysicalDeviceImageFormatProperties(
+                r->ctx.physical_device, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, usage,
+                0, &props) == VK_SUCCESS &&
+            (props.sampleCounts & have) != 0)
+            return have;
+        have = (VkSampleCountFlagBits)(have >> 1);
+    }
     return VK_SAMPLE_COUNT_1_BIT;
 }
 
@@ -1068,6 +1122,8 @@ static int create_layouts_and_descriptors(jpt_vk_renderer_t* r) {
     if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->ao_blur_h_ds) != VK_SUCCESS) return 0;
     if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->ao_blur_v_ds) != VK_SUCCESS) return 0;
     if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->ao_apply_ds) != VK_SUCCESS) return 0;
+    if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->water_composite_ds) != VK_SUCCESS) return 0;
+    if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->present_water_ds) != VK_SUCCESS) return 0;
     for (int i = 0; i < JPT_LAYER_COUNT; i++) {
         if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->layers[i].desc_linear) != VK_SUCCESS) return 0;
         if (vk->vkAllocateDescriptorSets(r->ctx.device, &dsai, &r->layers[i].desc_point) != VK_SUCCESS) return 0;
@@ -1149,6 +1205,47 @@ static int create_render_passes(jpt_vk_renderer_t* r) {
         rpci.dependencyCount = 2;
         rpci.pDependencies = deps;
         if (vk->vkCreateRenderPass(r->ctx.device, &rpci, NULL, dst) != VK_SUCCESS) return 0;
+        r->ctx.lifetime.render_passes++;
+    }
+
+    if (r->water_mask_enabled) {
+        VkAttachmentDescription att;
+        VkAttachmentReference cref = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
+        VkSubpassDescription sub;
+        VkSubpassDependency deps[2];
+        VkRenderPassCreateInfo rpci;
+        memset(&att, 0, sizeof att);
+        att.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        att.samples = r->water_mask_samples;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        att.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        att.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        memset(&sub, 0, sizeof sub);
+        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        sub.colorAttachmentCount = 1;
+        sub.pColorAttachments = &cref;
+        memset(deps, 0, sizeof deps);
+        deps[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+        deps[0].dstSubpass = 0;
+        deps[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        deps[0].srcAccessMask = 0;
+        deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        deps[1] = deps[0];
+        deps[1].srcSubpass = 0;
+        deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        memset(&rpci, 0, sizeof rpci);
+        rpci.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        rpci.attachmentCount = 1;
+        rpci.pAttachments = &att;
+        rpci.subpassCount = 1;
+        rpci.pSubpasses = &sub;
+        rpci.dependencyCount = 2;
+        rpci.pDependencies = deps;
+        if (vk->vkCreateRenderPass(r->ctx.device, &rpci, NULL, &r->water_mask_rp) != VK_SUCCESS) return 0;
         r->ctx.lifetime.render_passes++;
     }
 
@@ -1277,6 +1374,8 @@ static void destroy_fb(jpt_vk_renderer_t* r, VkFramebuffer* fb) {
 static void destroy_scene_targets(jpt_vk_renderer_t* r) {
     destroy_fb(r, &r->scene_fb);
     destroy_fb(r, &r->resolved_fb);
+    destroy_fb(r, &r->water_mask_fb);
+    destroy_fb(r, &r->water_output_fb);
     destroy_fb(r, &r->ao_lin_depth_fb);
     destroy_fb(r, &r->ao_raw_fb);
     destroy_fb(r, &r->ao_blur_tmp_fb);
@@ -1294,7 +1393,9 @@ static void destroy_scene_targets(jpt_vk_renderer_t* r) {
     }
     destroy_rt_image(r, &r->scene_color, &r->scene_color_alloc, &r->scene_color_view);
     destroy_rt_image(r, &r->scene_resolved, &r->scene_resolved_alloc, &r->scene_resolved_view);
-    destroy_rt_image(r, &r->scene_behind, &r->scene_behind_alloc, &r->scene_behind_view);
+    destroy_rt_image(r, &r->water_mask, &r->water_mask_alloc, &r->water_mask_view);
+    destroy_rt_image(r, &r->water_mask_resolved, &r->water_mask_resolved_alloc, &r->water_mask_resolved_view);
+    destroy_rt_image(r, &r->water_output, &r->water_output_alloc, &r->water_output_view);
     destroy_rt_image(r, &r->last_img, &r->last_alloc, &r->last_view);
     r->last_valid = 0;
     r->last_layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1376,13 +1477,32 @@ static int create_scene_targets(jpt_vk_renderer_t* r, uint32_t w, uint32_t h) {
                          &r->scene_resolved_view))
         return 0;
 
-    if (!create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
-                         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                         VK_IMAGE_ASPECT_COLOR_BIT, &r->scene_behind, &r->scene_behind_alloc, &r->scene_behind_view))
-        return 0;
-    {
-        pool_init_job_t job = { r->scene_behind, 1, 1 };
-        run_one_shot_cmd(r, record_pool_init, &job, JPT_VK_OS_RESOURCE_INIT);
+    if (r->water_mask_enabled) {
+        VkImageUsageFlags mask_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                       (samples == VK_SAMPLE_COUNT_1_BIT ? VK_IMAGE_USAGE_SAMPLED_BIT
+                                                                         : VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+        if (!create_image_2d(r, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, r->water_mask_samples, mask_usage,
+                             VK_IMAGE_ASPECT_COLOR_BIT, &r->water_mask, &r->water_mask_alloc, &r->water_mask_view))
+            return 0;
+        if (r->water_mask_samples != VK_SAMPLE_COUNT_1_BIT &&
+            !create_image_2d(r, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, VK_SAMPLE_COUNT_1_BIT,
+                             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                             &r->water_mask_resolved, &r->water_mask_resolved_alloc, &r->water_mask_resolved_view))
+            return 0;
+        if (!create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
+                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                             VK_IMAGE_ASPECT_COLOR_BIT, &r->water_output, &r->water_output_alloc, &r->water_output_view))
+            return 0;
+        r->water_output_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        {
+            const uint64_t pixels = (uint64_t)w * (uint64_t)h;
+            const uint64_t mask_samples = (uint64_t)r->water_mask_samples;
+            r->stats.water_aux_bytes =
+                pixels * 8u * mask_samples + (mask_samples > 1u ? pixels * 8u : 0u) + pixels * 4u;
+        }
+    } else {
+        r->stats.water_aux_bytes = 0;
     }
 
     if (!create_image_2d(r, w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
@@ -1428,11 +1548,26 @@ static int create_scene_targets(jpt_vk_renderer_t* r, uint32_t w, uint32_t h) {
     if (vk->vkCreateFramebuffer(r->ctx.device, &fbci, NULL, &r->scene_fb) != VK_SUCCESS) return 0;
     r->ctx.lifetime.framebuffers++;
 
+    if (r->water_mask_enabled) {
+        atts[0] = r->water_mask_view;
+        fbci.renderPass = r->water_mask_rp;
+        fbci.attachmentCount = 1;
+        fbci.pAttachments = atts;
+        if (vk->vkCreateFramebuffer(r->ctx.device, &fbci, NULL, &r->water_mask_fb) != VK_SUCCESS) return 0;
+        r->ctx.lifetime.framebuffers++;
+    }
+
     fbci.renderPass = r->resolved_rp_load;
     fbci.attachmentCount = 1;
     fbci.pAttachments = &r->scene_resolved_view;
     if (vk->vkCreateFramebuffer(r->ctx.device, &fbci, NULL, &r->resolved_fb) != VK_SUCCESS) return 0;
     r->ctx.lifetime.framebuffers++;
+
+    if (r->water_mask_enabled) {
+        fbci.pAttachments = &r->water_output_view;
+        if (vk->vkCreateFramebuffer(r->ctx.device, &fbci, NULL, &r->water_output_fb) != VK_SUCCESS) return 0;
+        r->ctx.lifetime.framebuffers++;
+    }
 
     /* AO targets */
     if (!create_image_2d(r, w, h, VK_FORMAT_R32_SFLOAT, VK_SAMPLE_COUNT_1_BIT,
@@ -1473,6 +1608,14 @@ static int create_scene_targets(jpt_vk_renderer_t* r, uint32_t w, uint32_t h) {
     /* Update post/present descriptor sets */
     update_quad_ds_2(r, r->present_ds, r->scene_resolved_view, r->linear_clamp_sampler, r->gamma_lut_view,
                      r->nearest_clamp_sampler);
+    if (r->water_mask_enabled) {
+        VkImageView mask = r->water_mask_samples != VK_SAMPLE_COUNT_1_BIT ? r->water_mask_resolved_view
+                                                                          : r->water_mask_view;
+        update_quad_ds_2(r, r->present_water_ds, r->water_output_view, r->linear_clamp_sampler, r->gamma_lut_view,
+                         r->nearest_clamp_sampler);
+        update_quad_ds_2(r, r->water_composite_ds, r->scene_resolved_view, r->linear_clamp_sampler, mask,
+                         r->nearest_clamp_sampler);
+    }
     update_quad_ds_1(r, r->ao_prep_ds, r->scene_depth_sample_view, r->nearest_clamp_sampler);
     update_quad_ds_1(r, r->ao_gen_ds, r->ao_lin_depth_view, r->nearest_clamp_sampler);
     update_quad_ds_2(r, r->ao_blur_h_ds, r->ao_raw_view, r->linear_clamp_sampler, r->ao_lin_depth_view,
@@ -1727,7 +1870,7 @@ static VkResult build_world_pipeline(const jpt_vk_renderer_t* r, const jpt_vk_pi
     memset(&cba, 0, sizeof cba);
     cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                          VK_COLOR_COMPONENT_A_BIT;
-    if (key->blend_enable && key->shader_kind != JPT_VK_SHADER_WATER) {
+    if (key->blend_enable) {
         cba.blendEnable = VK_TRUE;
         cba.srcColorBlendFactor = map_blend_factor(key->src_blend);
         cba.dstColorBlendFactor = map_blend_factor(key->dst_blend);
@@ -1835,6 +1978,112 @@ static VkPipeline get_or_create_world_pipeline(jpt_vk_renderer_t* r, const jpt_v
     return publish_world_pipeline(r, free_slot, key, h, pipe);
 }
 
+static VkPipeline get_water_mask_pipeline(jpt_vk_renderer_t* r, const jpt_vk_pipeline_key_t* key) {
+    VkPipelineShaderStageCreateInfo stages[2];
+    VkVertexInputBindingDescription vbind = { 0, (uint32_t)sizeof(vk_gpu_vertex_t), VK_VERTEX_INPUT_RATE_VERTEX };
+    VkVertexInputAttributeDescription vattr[5];
+    VkPipelineVertexInputStateCreateInfo vi;
+    VkPipelineInputAssemblyStateCreateInfo ia;
+    VkPipelineViewportStateCreateInfo vp;
+    VkPipelineRasterizationStateCreateInfo rs;
+    VkPipelineMultisampleStateCreateInfo ms;
+    VkPipelineDepthStencilStateCreateInfo dss;
+    VkPipelineColorBlendAttachmentState cba;
+    VkPipelineColorBlendStateCreateInfo cb;
+    VkDynamicState dyns[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineDynamicStateCreateInfo ds;
+    VkGraphicsPipelineCreateInfo pci;
+    for (uint32_t i = 0; i < r->water_mask_pipe_count; i++) {
+        const vk_water_mask_pipe_t* p = &r->water_mask_pipes[i];
+        if (p->cull_mode == key->cull_mode && p->fill_mode == key->fill_mode && p->z_func == key->z_func &&
+            p->z_enable == key->z_enable && p->topology == key->topology)
+            return p->pipe;
+    }
+    if (r->water_mask_pipe_count == sizeof r->water_mask_pipes / sizeof r->water_mask_pipes[0])
+        return VK_NULL_HANDLE;
+    memset(stages, 0, sizeof stages);
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = r->shaders[JPT_VK_SH_TL_VERT];
+    stages[0].pName = "main";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = r->shaders[JPT_VK_SH_WATER_MASK_FRAG];
+    stages[1].pName = "main";
+    memset(vattr, 0, sizeof vattr);
+    vattr[0].location = 0; vattr[0].format = VK_FORMAT_R32G32B32A32_SFLOAT; vattr[0].offset = (uint32_t)offsetof(vk_gpu_vertex_t, sx);
+    vattr[1].location = 1; vattr[1].format = VK_FORMAT_B8G8R8A8_UNORM; vattr[1].offset = (uint32_t)offsetof(vk_gpu_vertex_t, diffuse);
+    vattr[2].location = 2; vattr[2].format = VK_FORMAT_B8G8R8A8_UNORM; vattr[2].offset = (uint32_t)offsetof(vk_gpu_vertex_t, specular);
+    vattr[3].location = 3; vattr[3].format = VK_FORMAT_R32G32_SFLOAT; vattr[3].offset = (uint32_t)offsetof(vk_gpu_vertex_t, tu);
+    vattr[4].location = 4; vattr[4].format = VK_FORMAT_R32_UINT; vattr[4].offset = (uint32_t)offsetof(vk_gpu_vertex_t, layer);
+    memset(&vi, 0, sizeof vi);
+    vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vi.vertexBindingDescriptionCount = 1;
+    vi.pVertexBindingDescriptions = &vbind;
+    vi.vertexAttributeDescriptionCount = 5;
+    vi.pVertexAttributeDescriptions = vattr;
+    memset(&ia, 0, sizeof ia);
+    ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    ia.topology = map_topology(key->topology);
+    memset(&vp, 0, sizeof vp);
+    vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    vp.viewportCount = 1;
+    vp.scissorCount = 1;
+    memset(&rs, 0, sizeof rs);
+    rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rs.polygonMode = (VkPolygonMode)key->fill_mode;
+    rs.cullMode = map_cull_mode(key->cull_mode);
+    rs.frontFace = VK_FRONT_FACE_CLOCKWISE;
+    rs.lineWidth = 1.0f;
+    memset(&ms, 0, sizeof ms);
+    ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    ms.rasterizationSamples = r->water_mask_samples;
+    memset(&dss, 0, sizeof dss);
+    dss.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    dss.depthTestEnable = VK_FALSE;
+    dss.depthWriteEnable = VK_FALSE;
+    dss.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+    memset(&cba, 0, sizeof cba);
+    cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                         VK_COLOR_COMPONENT_A_BIT;
+    memset(&cb, 0, sizeof cb);
+    cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    cb.attachmentCount = 1;
+    cb.pAttachments = &cba;
+    memset(&ds, 0, sizeof ds);
+    ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    ds.dynamicStateCount = 2;
+    ds.pDynamicStates = dyns;
+    memset(&pci, 0, sizeof pci);
+    pci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pci.stageCount = 2;
+    pci.pStages = stages;
+    pci.pVertexInputState = &vi;
+    pci.pInputAssemblyState = &ia;
+    pci.pViewportState = &vp;
+    pci.pRasterizationState = &rs;
+    pci.pMultisampleState = &ms;
+    pci.pDepthStencilState = &dss;
+    pci.pColorBlendState = &cb;
+    pci.pDynamicState = &ds;
+    pci.layout = r->world_pl;
+    pci.renderPass = r->water_mask_rp;
+    {
+        vk_water_mask_pipe_t* p = &r->water_mask_pipes[r->water_mask_pipe_count];
+        if (r->ctx.vk.vkCreateGraphicsPipelines(r->ctx.device, r->ctx.pipeline_cache, 1, &pci, NULL, &p->pipe) != VK_SUCCESS)
+            return VK_NULL_HANDLE;
+        r->ctx.lifetime.pipelines++;
+        r->stats.pipelines_created++;
+        p->cull_mode = key->cull_mode;
+        p->fill_mode = key->fill_mode;
+        p->z_func = key->z_func;
+        p->z_enable = key->z_enable;
+        p->topology = key->topology;
+        r->water_mask_pipe_count++;
+        return p->pipe;
+    }
+}
+
 /* ---- pipelines remembered between sessions ---- */
 
 static void pipeline_keys_path(const jpt_vk_renderer_t* r, char* out, size_t cap) {
@@ -1850,7 +2099,8 @@ static uint64_t pipeline_keys_fingerprint(const jpt_vk_renderer_t* r) {
 
 /* Only keys this device and the current render passes can build. */
 static int prewarm_usable(const jpt_vk_renderer_t* r, const jpt_vk_pipeline_key_t* k) {
-    const uint8_t pass = (uint8_t)(r->active_msaa > 1 ? JPT_VK_RP_SCENE_MSAA : JPT_VK_RP_SCENE);
+    const uint8_t pass = (uint8_t)((r->active_msaa > 1 ? JPT_VK_RP_SCENE_MSAA : JPT_VK_RP_SCENE) +
+                                   (r->water_mask_enabled ? 4 : 0));
     if (k->sample_count != r->active_msaa || k->renderpass_kind != pass) return 0;
     if (k->fill_mode != VK_POLYGON_MODE_FILL && !r->ctx.gpu.has_fill_non_solid) return 0;
     if (k->shader_kind == JPT_VK_SHADER_WATER && !r->cfg.water_refraction) return 0;
@@ -2177,24 +2427,21 @@ static VkDescriptorSet acquire_world_descriptor_set(jpt_vk_renderer_t* r, const 
     VkResult vr;
     VkDescriptorImageInfo imgs[16];
     VkDescriptorImageInfo water_ii;
-    VkDescriptorImageInfo behind_ii;
+    VkDescriptorImageInfo dummy_ii;
     VkWriteDescriptorSet writes[3];
     double t0;
 
     if (r->last_world_ds != VK_NULL_HANDLE && r->last_water_view == r->water_waves_view &&
-        r->last_behind_view == r->scene_behind_view &&
         memcmp(r->last_world_views, views, sizeof r->last_world_views) == 0) {
         return r->last_world_ds;
     }
 
     for (uint32_t i = 0; i < r->world_ds_cache_count; i++) {
         const vk_world_ds_entry_t* e = &r->world_ds_cache[i];
-        if (e->water == r->water_waves_view && e->behind == r->scene_behind_view &&
-            memcmp(e->views, views, sizeof e->views) == 0) {
+        if (e->water == r->water_waves_view && memcmp(e->views, views, sizeof e->views) == 0) {
             r->last_world_ds = e->ds;
             memcpy(r->last_world_views, views, sizeof r->last_world_views);
             r->last_water_view = r->water_waves_view;
-            r->last_behind_view = r->scene_behind_view;
             r->stats.descriptor_cache_hits++;
             return e->ds;
         }
@@ -2231,10 +2478,6 @@ static VkDescriptorSet acquire_world_descriptor_set(jpt_vk_renderer_t* r, const 
     water_ii.imageView = r->water_waves_view;
     water_ii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-    behind_ii.sampler = r->linear_clamp_sampler;
-    behind_ii.imageView = r->scene_behind_view;
-    behind_ii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
     memset(writes, 0, sizeof writes);
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[0].dstSet = ds;
@@ -2250,23 +2493,24 @@ static VkDescriptorSet acquire_world_descriptor_set(jpt_vk_renderer_t* r, const 
     writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     writes[1].pImageInfo = &water_ii;
 
+    dummy_ii.sampler = r->linear_clamp_sampler;
+    dummy_ii.imageView = r->pools[0].view;
+    dummy_ii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     writes[2].dstSet = ds;
     writes[2].dstBinding = 3;
     writes[2].descriptorCount = 1;
     writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    writes[2].pImageInfo = &behind_ii;
+    writes[2].pImageInfo = &dummy_ii;
 
     r->ctx.vk.vkUpdateDescriptorSets(r->ctx.device, 3, writes, 0, NULL);
     r->last_world_ds = ds;
     memcpy(r->last_world_views, views, sizeof r->last_world_views);
     r->last_water_view = r->water_waves_view;
-    r->last_behind_view = r->scene_behind_view;
     if (r->world_ds_cache_count < JPT_VK_WORLD_DS_CACHE) {
         vk_world_ds_entry_t* e = &r->world_ds_cache[r->world_ds_cache_count++];
         memcpy(e->views, views, sizeof e->views);
         e->water = r->water_waves_view;
-        e->behind = r->scene_behind_view;
         e->ds = ds;
     }
     r->stats.descriptor_updates++;
@@ -2336,6 +2580,7 @@ static int create_tex_pool(jpt_vk_renderer_t* r, int slot, uint32_t w, uint32_t 
 }
 
 static void flush_batch(jpt_vk_renderer_t* r);
+static void add_water_invalidation(jpt_vk_renderer_t* r, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 
 static void init_default_textures(jpt_vk_renderer_t* r) {
     /* Pool 0 slice 0: 1x1 white fallback so all 16 array slots are always valid */
@@ -2486,6 +2731,8 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
     if (!r) return NULL;
 
     r->cfg = desc->cfg;
+    r->water_mask_enabled = desc->cfg.water_refraction != 0;
+    r->water_mask_samples = VK_SAMPLE_COUNT_1_BIT;
     r->collect_timings = r->timings_wanted = desc->collect_timings ? 1 : 0;
     if (!r->cfg.guest_w) r->cfg.guest_w = 640;
     if (!r->cfg.guest_h) r->cfg.guest_h = 480;
@@ -2514,6 +2761,10 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
 
     r->active_msaa = jpt_vk_clamp_msaa(r->cfg.msaa ? r->cfg.msaa : 1u, r->ctx.gpu.msaa_color_counts,
                                        r->ctx.gpu.msaa_depth_counts);
+    r->water_mask_samples = water_mask_sample_count(r, msaa_bits(r->active_msaa));
+    if (r->water_mask_enabled && r->water_mask_samples != msaa_bits(r->active_msaa))
+        jpt_vk_log(&r->ctx, "water mask samples: %ux (scene %ux; RGBA16F attachment limit)",
+                   (unsigned)r->water_mask_samples, r->active_msaa);
     r->active_aniso =
         jpt_vk_clamp_anisotropy(r->cfg.texture_filter, r->ctx.gpu.has_anisotropy, r->ctx.gpu.max_anisotropy);
     jpt_vk_compute_geometry(r->cfg.guest_w, r->cfg.guest_h, r->cfg.internal_w, r->cfg.internal_h, win_w, win_h,
@@ -2562,6 +2813,8 @@ jpt_vk_renderer_t* jpt_vk_renderer_create(const jpt_vk_renderer_desc_t* desc, ch
                               : r->active_msaa > 1          ? JPT_VK_SH_AO_APPLY_MASKED_MSAA_FRAG
                                                             : JPT_VK_SH_AO_APPLY_MASKED_FRAG,
                               2, &r->ao_apply_pipe) ||
+        (r->water_mask_enabled &&
+         !create_quad_pipeline(r, r->resolved_rp_load, JPT_VK_SH_WATER_COMPOSITE_FRAG, 0, &r->water_composite_pipe)) ||
         !create_quad_pipeline_ex(r, r->scene_rp_load, JPT_VK_SH_COPY_CPU_FRAG, 1, msaa_bits(r->active_msaa), 1,
                                  &r->overlay_blend_pipe) ||
         !create_quad_pipeline_ex(r, r->scene_rp_load, JPT_VK_SH_COPY_FRAG, 0, msaa_bits(r->active_msaa), 1,
@@ -2643,6 +2896,12 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
     destroy_pipe(r, &r->ao_generate_pipe);
     destroy_pipe(r, &r->ao_blur_pipe);
     destroy_pipe(r, &r->ao_apply_pipe);
+    destroy_pipe(r, &r->water_composite_pipe);
+    for (uint32_t i = 0; i < r->water_mask_pipe_count; i++) destroy_pipe(r, &r->water_mask_pipes[i].pipe);
+    r->water_mask_pipe_count = 0;
+    free(r->water_draws);
+    r->water_draws = NULL;
+    r->water_draw_cap = r->water_draw_count = 0;
     destroy_pipe(r, &r->overlay_blend_pipe);
     destroy_pipe(r, &r->overlay_opaque_pipe);
     destroy_video_resources(r);
@@ -2707,6 +2966,10 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
     }
     if (r->scene_rp_clear != VK_NULL_HANDLE) {
         vk->vkDestroyRenderPass(r->ctx.device, r->scene_rp_clear, NULL);
+        r->ctx.lifetime.render_passes--;
+    }
+    if (r->water_mask_rp != VK_NULL_HANDLE) {
+        vk->vkDestroyRenderPass(r->ctx.device, r->water_mask_rp, NULL);
         r->ctx.lifetime.render_passes--;
     }
     if (r->resolved_rp_load != VK_NULL_HANDLE) {
@@ -2841,10 +3104,11 @@ void jpt_vk_renderer_stats_add(jpt_vk_renderer_stats_t* total, const jpt_vk_rend
     ADD(scene_readback_pixels);
     ADD(frame_syncs);
     ADD(last_frame_copies);
-    ADD(water_scene_copies);
+    ADD(water_masks);
+    ADD(water_compositions);
+    ADD(water_aux_bytes);
     ADD(msaa_resolves);
     ADD(copy_bytes_history);
-    ADD(copy_bytes_water);
     ADD(copy_bytes_resolve);
     ADD(poly_draws);
     ADD(poly_uploads);
@@ -3409,7 +3673,10 @@ int jpt_vk_renderer_begin_frame(jpt_vk_renderer_t* r) {
     r->batch.view_count = 0;
     r->scene_has_draws = 0;
     r->scene_has_depth_draws = 0;
-    r->scene_behind_copied = 0;
+    r->water_mask_active = 0;
+    r->water_composed = 0;
+    r->water_draw_count = 0;
+    r->water_invalid_count = 0;
     r->scene_resolved_ready = 0;
     r->ts_invalid_frame = 0;
     r->ts_segments = 0;
@@ -3441,7 +3708,7 @@ int jpt_vk_renderer_begin_frame(jpt_vk_renderer_t* r) {
 
 void jpt_vk_renderer_clear(jpt_vk_renderer_t* r, int clear_color, uint32_t argb, int clear_depth, float depth,
                            int clear_stencil, uint32_t stencil) {
-    VkClearAttachment atts[2];
+    VkClearAttachment atts[3];
     uint32_t count = 0;
     VkClearRect rect;
 
@@ -3586,56 +3853,6 @@ void jpt_vk_renderer_set_ao_params(jpt_vk_renderer_t* r, int level, float tan_ha
     r->ao_gameplay = gameplay ? 1 : 0;
 }
 
-static void capture_scene_behind_for_water(jpt_vk_renderer_t* r) {
-    const jpt_vk_loader_t* vk = &r->ctx.vk;
-    VkImageCopy copy;
-    if (r->scene_behind_copied) return;
-    end_scene_pass_for(r, JPT_VK_BREAK_WATER);
-
-    if (r->active_msaa > 1) {
-        VkImageResolve res;
-        cmd_image_barrier(vk, r->cmd, r->scene_color, VK_IMAGE_ASPECT_COLOR_BIT,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
-        cmd_image_barrier(vk, r->cmd, r->scene_behind, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1, 0, 1);
-        memset(&res, 0, sizeof res);
-        res.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        res.srcSubresource.layerCount = 1;
-        res.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        res.dstSubresource.layerCount = 1;
-        res.extent.width = r->rt_w;
-        res.extent.height = r->rt_h;
-        res.extent.depth = 1;
-        vk->vkCmdResolveImage(r->cmd, r->scene_color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->scene_behind,
-                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &res);
-        cmd_image_barrier(vk, r->cmd, r->scene_color, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 1, 0, 1);
-    } else {
-        cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
-        cmd_image_barrier(vk, r->cmd, r->scene_behind, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1, 0, 1);
-        memset(&copy, 0, sizeof copy);
-        copy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        copy.srcSubresource.layerCount = 1;
-        copy.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        copy.dstSubresource.layerCount = 1;
-        copy.extent.width = r->rt_w;
-        copy.extent.height = r->rt_h;
-        copy.extent.depth = 1;
-        vk->vkCmdCopyImage(r->cmd, r->scene_resolved, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->scene_behind,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
-                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 1, 0, 1);
-    }
-    cmd_image_barrier(vk, r->cmd, r->scene_behind, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
-    r->scene_behind_copied = 1;
-    r->stats.water_scene_copies++;
-    r->stats.copy_bytes_water += (uint64_t)r->rt_w * r->rt_h * 4u;
-    ensure_scene_pass(r, 0, NULL, 0.0f, 0);
-}
-
 static const vk_tex_slot_t* lookup_tex_slot(const jpt_vk_renderer_t* r, const jpt_render_state_t* st) {
     if (!st->has_texture || !st->texture_id || !r->textures) return NULL;
     uint32_t idx = (uint32_t)(st->texture_id & 0xFFFFFFFFu);
@@ -3690,6 +3907,31 @@ static int batch_find_view(const vk_batch_t* b, VkImageView v) {
     return -1;
 }
 
+static void record_water_draw(jpt_vk_renderer_t* r, const vk_batch_t* b, VkDescriptorSet ds) {
+    vk_water_draw_t* w;
+    VkPipeline pipe;
+    if (r->water_draw_count == r->water_draw_cap) {
+        uint32_t cap = r->water_draw_cap ? r->water_draw_cap * 2u : 16u;
+        vk_water_draw_t* grown = (vk_water_draw_t*)realloc(r->water_draws, (size_t)cap * sizeof *grown);
+        if (!grown) return;
+        r->water_draws = grown;
+        r->water_draw_cap = cap;
+    }
+    pipe = get_water_mask_pipeline(r, &b->key);
+    if (pipe == VK_NULL_HANDLE) return;
+    w = &r->water_draws[r->water_draw_count++];
+    w->pipe = pipe;
+    w->ds = ds;
+    w->vb_off = b->vb_off;
+    w->ib_off = b->ib_off;
+    w->index_count = b->indices;
+    w->vp = b->vp;
+    w->sc = b->sc;
+    w->bias = b->bias;
+    w->push = b->push;
+    w->bindless = b->bindless;
+}
+
 static void flush_batch(jpt_vk_renderer_t* r) {
     const jpt_vk_loader_t* vk = &r->ctx.vk;
     vk_batch_t* b = &r->batch;
@@ -3740,6 +3982,7 @@ static void flush_batch(jpt_vk_renderer_t* r) {
     vk->vkCmdBindVertexBuffers(r->cmd, 0, 1, &ring->vb_buf, &b->vb_off);
     vk->vkCmdBindIndexBuffer(r->cmd, ring->ib_buf, b->ib_off, VK_INDEX_TYPE_UINT32);
     vk->vkCmdDrawIndexed(r->cmd, b->indices, 1, 0, 0, 0);
+    if (b->water && r->water_mask_enabled) record_water_draw(r, b, ds);
     r->stats.draw_calls_recorded++;
     if (r->collect_timings) r->stats.cpu_draw_ms += now_ms() - t0;
 }
@@ -3885,16 +4128,14 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
     if (r->collect_timings) t0 = now_ms();
     count_draw_state(r, state, prim, index_count);
 
-    if (state->water_mode && r->cfg.water_refraction) {
-        capture_scene_behind_for_water(r);
-        r->stats.water_batches++;
-    }
+    if (state->water_mode && r->cfg.water_refraction) r->stats.water_batches++;
     if (state->sky_mode && r->cfg.enhanced_sky) r->stats.sky_batches++;
 
     ensure_scene_pass(r, 0, NULL, 0.0f, 0);
 
     jpt_vk_pipeline_key_from_state(state, prim, r->active_msaa,
-                                   r->active_msaa > 1 ? JPT_VK_RP_SCENE_MSAA : JPT_VK_RP_SCENE,
+                                   (r->active_msaa > 1 ? JPT_VK_RP_SCENE_MSAA : JPT_VK_RP_SCENE) +
+                                       (r->water_mask_enabled ? 4 : 0),
                                    r->ctx.gpu.has_fill_non_solid, &key);
     if (!r->cfg.water_refraction && key.shader_kind == JPT_VK_SHADER_WATER) key.shader_kind = JPT_VK_SHADER_FIXED;
     if (!r->cfg.enhanced_sky && key.shader_kind == JPT_VK_SHADER_SKY) key.shader_kind = JPT_VK_SHADER_FIXED;
@@ -3951,6 +4192,7 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
     push.fx_sky[3] = r->sky_fog_lo;
     push.fx_extra[0] = r->sky_fog_hi;
     push.fx_extra[1] = 1.0f / r->water_rhw_metre;
+    push.fx_extra[2] = (float)(r->wave_slot + 1u);
     memcpy(push.fx_water3, r->water_vp, sizeof push.fx_water3);
 
     /* Pre-transformed vertices are in render-target pixels: the Direct3D viewport only clips, it never rescales. */
@@ -4038,17 +4280,35 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
         b->vp = vp;
         b->sc = sc;
         b->bias = bias;
+        b->water = key.shader_kind == JPT_VK_SHADER_WATER;
+        b->key = key;
     }
     b->verts += vert_count;
     b->indices += added;
     ring->vb_used = b->vb_off + (VkDeviceSize)b->verts * stride;
     ring->ib_used = b->ib_off + (VkDeviceSize)b->indices * sizeof(uint32_t);
 
+    if (r->water_mask_active && !state->water_mode && !state->z_write && state->alpha_blend) {
+        int32_t x0 = (int32_t)verts[0].sx, y0 = (int32_t)verts[0].sy;
+        int32_t x1 = x0, y1 = y0;
+        for (uint32_t i = 1; i < vert_count; i++) {
+            int32_t x = (int32_t)verts[i].sx, y = (int32_t)verts[i].sy;
+            if (x < x0) x0 = x;
+            if (y < y0) y0 = y;
+            if (x > x1) x1 = x;
+            if (y > y1) y1 = y;
+        }
+        add_water_invalidation(r, x0, y0, x1 + 1, y1 + 1);
+    }
     r->scene_has_draws = 1;
     if (state->z_write) r->scene_has_depth_draws = 1;
     r->stats.draws++;
     if (key.topology == 0) r->stats.triangles += added / 3u;
-    if (key.shader_kind == JPT_VK_SHADER_WATER) r->stats.water_draws++;
+    if (key.shader_kind == JPT_VK_SHADER_WATER) {
+        r->stats.water_draws++;
+        r->stats.water_masks++;
+        r->water_mask_active = 1;
+    }
     if (key.shader_kind == JPT_VK_SHADER_SKY) r->stats.sky_draws++;
     if (key.reserved[0]) r->stats.bindless_draws++;
     if (r->collect_timings) r->stats.cpu_draw_ms += now_ms() - t0;
@@ -4361,12 +4621,29 @@ int jpt_vk_renderer_poly_upload(jpt_vk_renderer_t* r, jpt_vk_poly_pool_t pool, u
     }
 }
 
+static void add_water_invalidation(jpt_vk_renderer_t* r, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    jpt_render_rect_t* rect;
+    if (!r || !r->water_mask_enabled || r->water_invalid_count == sizeof r->water_invalid / sizeof r->water_invalid[0])
+        return;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int32_t)r->rt_w) x1 = (int32_t)r->rt_w;
+    if (y1 > (int32_t)r->rt_h) y1 = (int32_t)r->rt_h;
+    if (x1 <= x0 || y1 <= y0) return;
+    rect = &r->water_invalid[r->water_invalid_count++];
+    rect->x = x0;
+    rect->y = y0;
+    rect->w = x1 - x0;
+    rect->h = y1 - y0;
+}
+
 int jpt_vk_renderer_poly_draw(jpt_vk_renderer_t* r, int bump, const jpt_vk_poly_constants_t* c, unsigned count) {
     const jpt_vk_loader_t* vk;
     vk_frame_rings_t* ring;
     VkViewport vp;
     VkRect2D sc;
     uint32_t dyn_off;
+    int32_t bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
     if (!r || !c || !r->in_frame || count < 3 || count > JPT_VK_POLY_MAX_VERTICES || !r->poly_ready) return 0;
     if (r->poly_ubo_used + r->poly_ubo_stride > JPT_VK_POLY_UBO_RING) {
         r->stats.poly_failures++;
@@ -4397,6 +4674,17 @@ int jpt_vk_renderer_poly_draw(jpt_vk_renderer_t* r, int bump, const jpt_vk_poly_
     vk->vkCmdBindDescriptorSets(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->poly_pl, 0, 1, &r->poly_ds[r->sc.frame_index],
                                 1, &dyn_off);
     vk->vkCmdDraw(r->cmd, (count - 2u) * 3u, 1, 0, 0);
+    if (r->water_mask_enabled) {
+        for (unsigned i = 0; i < count; i++) {
+            const int32_t x = (int32_t)c->xy[i >> 1][(i & 1u) * 2u];
+            const int32_t y = (int32_t)c->xy[i >> 1][(i & 1u) * 2u + 1u];
+            if (!i || x < bx0) bx0 = x;
+            if (!i || y < by0) by0 = y;
+            if (!i || x > bx1) bx1 = x;
+            if (!i || y > by1) by1 = y;
+        }
+        add_water_invalidation(r, bx0, by0, bx1 + 1, by1 + 1);
+    }
     r->scene_has_draws = 1;
     world_ds_invalidate(r);
     r->stats.poly_draws++;
@@ -5021,7 +5309,7 @@ static void draw_quad(jpt_vk_renderer_t* r, VkPipeline pipe, VkDescriptorSet ds,
     vk->vkCmdDraw(r->cmd, 4, 1, 0, 0);
 }
 
-static void run_ao_pass(jpt_vk_renderer_t* r) {
+static void run_ao_pass(jpt_vk_renderer_t* r, VkFramebuffer target_fb) {
     const jpt_vk_loader_t* vk = &r->ctx.vk;
     ao_preset_t preset;
     float tan_x = 0.0f, tan_y = 0.0f;
@@ -5106,7 +5394,7 @@ static void run_ao_pass(jpt_vk_renderer_t* r) {
 
     /* 4. Multiply AO onto resolved scene color */
     rpbi.renderPass = r->resolved_rp_load;
-    rpbi.framebuffer = r->resolved_fb;
+    rpbi.framebuffer = target_fb;
     vk->vkCmdBeginRenderPass(r->cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
     draw_quad(r, r->ao_apply_pipe, r->ao_apply_ds, &push, 0, 0, r->rt_w, r->rt_h);
     vk->vkCmdEndRenderPass(r->cmd);
@@ -5193,6 +5481,13 @@ int jpt_vk_renderer_flush_overlays(jpt_vk_renderer_t* r, uint32_t legacy_w, uint
             draw_quad(r, r->ov_opaque[i] ? r->overlay_opaque_pipe : r->overlay_blend_pipe,
                       r->ov_opaque[i] ? r->overlay_ds_linear : r->overlay_ds_point, &push, 0, 0, r->rt_w, r->rt_h);
             r->scene_has_draws = 1;
+            if (r->water_mask_enabled && legacy_w && legacy_h) {
+                const int32_t x0 = (int32_t)((int64_t)box->x * r->rt_w / legacy_w);
+                const int32_t y0 = (int32_t)((int64_t)box->y * r->rt_h / legacy_h);
+                const int32_t x1 = (int32_t)(((int64_t)box->x + box->w) * r->rt_w + legacy_w - 1) / legacy_w;
+                const int32_t y1 = (int32_t)(((int64_t)box->y + box->h) * r->rt_h + legacy_h - 1) / legacy_h;
+                add_water_invalidation(r, x0, y0, x1, y1);
+            }
             r->stats.overlays_drawn++;
         }
         free(r->ov_rgba[i]);
@@ -5374,9 +5669,10 @@ int jpt_vk_renderer_read_scene_rgb565(jpt_vk_renderer_t* r, const jpt_render_rec
         job.src = r->active_msaa > 1 ? r->scene_color : r->scene_resolved;
         job.src_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         job.src_restore = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        job.resolve_to = r->active_msaa > 1 ? r->scene_behind : VK_NULL_HANDLE;
+        job.resolve_to = r->active_msaa > 1 ? r->scene_resolved : VK_NULL_HANDLE;
+        if (job.resolve_to != VK_NULL_HANDLE) job.src_restore = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     } else {
-        job.src = r->scene_resolved;
+        job.src = r->water_composed ? r->water_output : r->scene_resolved;
         job.src_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         job.src_restore = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
@@ -5465,9 +5761,10 @@ int jpt_vk_renderer_read_scene_rects_rgb565(jpt_vk_renderer_t* r, const jpt_rend
         job.src = r->active_msaa > 1 ? r->scene_color : r->scene_resolved;
         job.src_layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         job.src_restore = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        job.resolve_to = r->active_msaa > 1 ? r->scene_behind : VK_NULL_HANDLE;
+        job.resolve_to = r->active_msaa > 1 ? r->scene_resolved : VK_NULL_HANDLE;
+        if (job.resolve_to != VK_NULL_HANDLE) job.src_restore = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     } else {
-        job.src = r->scene_resolved;
+        job.src = r->water_composed ? r->water_output : r->scene_resolved;
         job.src_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         job.src_restore = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
@@ -5960,12 +6257,113 @@ static void record_ui(jpt_vk_renderer_t* r, const jpt_render_rect_t* area) {
     if (r->collect_timings) r->stats.cpu_ui_ms += now_ms() - t0;
 }
 
-static void record_last_frame_copy(jpt_vk_renderer_t* r) {
+static void run_water_composition(jpt_vk_renderer_t* r) {
+    const jpt_vk_loader_t* vk = &r->ctx.vk;
+    VkRenderPassBeginInfo rpbi;
+    VkClearValue clears[2];
+    vk_frame_rings_t* ring;
+    if (!r->water_mask_enabled || !r->water_mask_active || r->water_composite_pipe == VK_NULL_HANDLE ||
+        r->water_mask_fb == VK_NULL_HANDLE || !r->water_draw_count) {
+        return;
+    }
+
+    memset(&rpbi, 0, sizeof rpbi);
+    rpbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    rpbi.renderPass = r->water_mask_rp;
+    rpbi.framebuffer = r->water_mask_fb;
+    rpbi.renderArea.extent.width = r->rt_w;
+    rpbi.renderArea.extent.height = r->rt_h;
+    memset(clears, 0, sizeof clears);
+    rpbi.clearValueCount = 1;
+    rpbi.pClearValues = clears;
+    vk->vkCmdBeginRenderPass(r->cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+    ring = &r->rings[r->sc.frame_index];
+    for (uint32_t i = 0; i < r->water_draw_count; i++) {
+        const vk_water_draw_t* w = &r->water_draws[i];
+        r->world_bound_valid = 0;
+        vk->vkCmdBindPipeline(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, w->pipe);
+        vk->vkCmdSetViewport(r->cmd, 0, 1, &w->vp);
+        vk->vkCmdSetScissor(r->cmd, 0, 1, &w->sc);
+        vk->vkCmdBindDescriptorSets(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->world_pl, 0, 1, &w->ds, 0, NULL);
+        vk->vkCmdPushConstants(r->cmd, r->world_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               sizeof w->push, &w->push);
+        vk->vkCmdBindVertexBuffers(r->cmd, 0, 1, &ring->vb_buf, &w->vb_off);
+        vk->vkCmdBindIndexBuffer(r->cmd, ring->ib_buf, w->ib_off, VK_INDEX_TYPE_UINT32);
+        vk->vkCmdDrawIndexed(r->cmd, w->index_count, 1, 0, 0, 0);
+    }
+    for (uint32_t i = 0; i < r->water_invalid_count; i++) {
+        VkClearAttachment att;
+        VkClearRect cr;
+        memset(&att, 0, sizeof att);
+        memset(&cr, 0, sizeof cr);
+        att.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        att.colorAttachment = 0;
+        cr.rect.offset.x = r->water_invalid[i].x;
+        cr.rect.offset.y = r->water_invalid[i].y;
+        cr.rect.extent.width = (uint32_t)r->water_invalid[i].w;
+        cr.rect.extent.height = (uint32_t)r->water_invalid[i].h;
+        cr.layerCount = 1;
+        vk->vkCmdClearAttachments(r->cmd, 1, &att, 1, &cr);
+    }
+    vk->vkCmdEndRenderPass(r->cmd);
+
+    if (r->water_mask_samples != VK_SAMPLE_COUNT_1_BIT) {
+        VkImageResolve res;
+        cmd_image_barrier(vk, r->cmd, r->water_mask, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
+        cmd_image_barrier(vk, r->cmd, r->water_mask_resolved, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1, 0, 1);
+        memset(&res, 0, sizeof res);
+        res.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        res.srcSubresource.layerCount = 1;
+        res.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        res.dstSubresource.layerCount = 1;
+        res.extent.width = r->rt_w;
+        res.extent.height = r->rt_h;
+        res.extent.depth = 1;
+        vk->vkCmdResolveImage(r->cmd, r->water_mask, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->water_mask_resolved,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &res);
+        cmd_image_barrier(vk, r->cmd, r->water_mask_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
+                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+    } else {
+        cmd_image_barrier(vk, r->cmd, r->water_mask, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+    }
+    cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+    if (r->water_output_layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+        cmd_image_barrier(vk, r->cmd, r->water_output, VK_IMAGE_ASPECT_COLOR_BIT, r->water_output_layout,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 1, 0, 1);
+
+    {
+        vk_quad_push_t push;
+        memset(&rpbi, 0, sizeof rpbi);
+        rpbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        rpbi.renderPass = r->resolved_rp_load;
+        rpbi.framebuffer = r->water_output_fb;
+        rpbi.renderArea.extent.width = r->rt_w;
+        rpbi.renderArea.extent.height = r->rt_h;
+        vk->vkCmdBeginRenderPass(r->cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+        memset(&push, 0, sizeof push);
+        push.pass_rect[0] = push.pass_rect[1] = -1.0f;
+        push.pass_rect[2] = push.pass_rect[3] = 1.0f;
+        push.pass_uv[2] = push.pass_uv[3] = 1.0f;
+        push.pass_color[0] = 1.0f / (float)r->rt_w;
+        push.pass_color[1] = 1.0f / (float)r->rt_h;
+        memcpy(push.pass_params, r->water_vp, sizeof push.pass_params);
+        draw_quad(r, r->water_composite_pipe, r->water_composite_ds, &push, 0, 0, r->rt_w, r->rt_h);
+        vk->vkCmdEndRenderPass(r->cmd);
+    }
+    r->water_composed = 1;
+    r->stats.water_compositions++;
+}
+
+static void record_last_frame_copy(jpt_vk_renderer_t* r, VkImage image) {
     const jpt_vk_loader_t* vk = &r->ctx.vk;
     VkImageCopy copy;
-    if (r->last_img == VK_NULL_HANDLE) return;
-    cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
+    if (r->last_img == VK_NULL_HANDLE || image == VK_NULL_HANDLE) return;
+    cmd_image_barrier(vk, r->cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
     cmd_image_barrier(vk, r->cmd, r->last_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1, 0, 1);
     memset(&copy, 0, sizeof copy);
@@ -5976,11 +6374,11 @@ static void record_last_frame_copy(jpt_vk_renderer_t* r) {
     copy.extent.width = r->rt_w;
     copy.extent.height = r->rt_h;
     copy.extent.depth = 1;
-    vk->vkCmdCopyImage(r->cmd, r->scene_resolved, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->last_img,
+    vk->vkCmdCopyImage(r->cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, r->last_img,
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     cmd_image_barrier(vk, r->cmd, r->last_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 1, 0, 1);
-    cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    cmd_image_barrier(vk, r->cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, 1, 0, 1);
     r->last_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     r->last_valid = 1;
@@ -6090,6 +6488,9 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
     vk_quad_push_t push;
     jpt_vk_sc_action_t act;
     int any_internal = 0;
+    VkImage post_image;
+    VkFramebuffer post_fb;
+    VkDescriptorSet present_set;
 
     if (!r || !r->in_frame) return 0;
     vk = &r->ctx.vk;
@@ -6119,13 +6520,18 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
         r->stats.copy_bytes_resolve += (uint64_t)r->rt_w * r->rt_h * 4u;
     }
 
+    run_water_composition(r);
+    post_image = r->water_composed ? r->water_output : r->scene_resolved;
+    post_fb = r->water_composed ? r->water_output_fb : r->resolved_fb;
+    present_set = r->water_composed ? r->present_water_ds : r->present_ds;
+
     if (r->collect_timings && !r->ts_invalid_frame) write_timestamp(r, 2);
     for (size_t k = 0; k < sizeof k_layer_order / sizeof k_layer_order[0]; k++) {
         const vk_layer_tex_t* l = &r->layers[k_layer_order[k]];
         if (l->active && !l->native_res) any_internal = 1;
     }
-    if (!any_internal) record_last_frame_copy(r);
-    run_ao_pass(r);
+    if (!any_internal) record_last_frame_copy(r, post_image);
+    run_ao_pass(r, post_fb);
     if (r->collect_timings && !r->ts_invalid_frame) write_timestamp(r, 3);
 
     /* Internal-resolution layers composited onto resolved scene */
@@ -6134,7 +6540,7 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
             memset(&rpbi, 0, sizeof rpbi);
             rpbi.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
             rpbi.renderPass = r->resolved_rp_load;
-            rpbi.framebuffer = r->resolved_fb;
+            rpbi.framebuffer = post_fb;
             rpbi.renderArea.extent.width = r->rt_w;
             rpbi.renderArea.extent.height = r->rt_h;
             vk->vkCmdBeginRenderPass(r->cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
@@ -6160,7 +6566,7 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
                 }
             }
             vk->vkCmdEndRenderPass(r->cmd);
-            record_last_frame_copy(r);
+            record_last_frame_copy(r, post_image);
         }
     }
 
@@ -6170,9 +6576,10 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
         r->gamma_dirty = 0;
     }
 
-    /* Transition resolved scene for final presentation sampling */
-    cmd_image_barrier(vk, r->cmd, r->scene_resolved, VK_IMAGE_ASPECT_COLOR_BIT,
+    /* Transition the composed scene for final presentation sampling */
+    cmd_image_barrier(vk, r->cmd, post_image, VK_IMAGE_ASPECT_COLOR_BIT,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, 1, 0, 1);
+    if (r->water_composed) r->water_output_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     r->scene_resolved_ready = 1;
 
     if (r->collect_timings && !r->ts_invalid_frame) write_timestamp(r, 4);
@@ -6203,7 +6610,7 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
     jpt_vk_compute_geometry(r->cfg.guest_w, r->cfg.guest_h, r->rt_w, r->rt_h, r->present_extent.width,
                             r->present_extent.height, r->cfg.stretch, &r->geom);
 
-    draw_quad(r, r->present_pipe, r->present_ds, &push, (uint32_t)r->geom.present_rect.x,
+    draw_quad(r, r->present_pipe, present_set, &push, (uint32_t)r->geom.present_rect.x,
               (uint32_t)r->geom.present_rect.y, r->geom.present_rect.w, r->geom.present_rect.h);
     if (r->video_active) record_video_final(r);
 
@@ -6280,7 +6687,7 @@ int jpt_vk_renderer_readback_rgba(jpt_vk_renderer_t* r, uint8_t* dst_rgba, uint3
         VkBuffer dst;
         uint32_t w, h;
     } rb_job_t;
-    rb_job_t job = { r->scene_resolved, staging, r->rt_w, r->rt_h };
+    rb_job_t job = { r->water_composed ? r->water_output : r->scene_resolved, staging, r->rt_w, r->rt_h };
 
     /* Reuse one-shot helper via a local static-like dispatch */
     {

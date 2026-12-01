@@ -152,7 +152,7 @@ static struct {
     int stretch;
     int aspect;
     int ao_level;
-    fx_switch_t fx_water;
+    int water_refraction;
     fx_switch_t fx_sky;
     float sky_constants[5];
     int sky_usable;
@@ -566,7 +566,7 @@ static int ensure_vk_renderer(HWND game_window, uint32_t legacy_w, uint32_t lega
         desc.cfg.texture_filter = V.filter_cfg;
         desc.cfg.max_anisotropy = V.anisotropy ? V.anisotropy : 1u;
         desc.cfg.ao_level = V.ao_level;
-        desc.cfg.water_refraction = V.fx_water.setting;
+        desc.cfg.water_refraction = V.water_refraction;
         desc.cfg.enhanced_sky = V.fx_sky.setting;
 
         V.vk = jpt_vk_renderer_create(&desc, err, sizeof err);
@@ -1426,9 +1426,9 @@ static void vk_win_configure_ao(int level) {
 }
 
 static void vk_win_configure_effects(int water_refraction, int enhanced_sky) {
-    fx_switch_start(&V.fx_water, water_refraction);
+    V.water_refraction = water_refraction != 0;
     fx_switch_start(&V.fx_sky, enhanced_sky);
-    host_log("video", "water refraction: %s (Vulkan)", V.fx_water.setting ? "on" : "off");
+    host_log("video", "water refraction: %s (Vulkan)", V.water_refraction ? "on" : "off");
     host_log("video", "enhanced sky: %s (Vulkan)", V.fx_sky.setting ? "on" : "off");
 }
 
@@ -1545,12 +1545,11 @@ static void feed_frame_metrics(void) {
     fm_count(FM_READBACKS, grew(now.scene_readbacks, prev.scene_readbacks) + grew(now.last_frame_readbacks, prev.last_frame_readbacks));
     fm_count(FM_READBACK_BYTES, grew(now.scene_readback_pixels, prev.scene_readback_pixels) * 2u);
     fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies) +
-                            grew(now.water_scene_copies, prev.water_scene_copies) + grew(now.msaa_resolves, prev.msaa_resolves));
+                            grew(now.msaa_resolves, prev.msaa_resolves));
     fm_count(FM_COPY_BYTES, grew(now.copy_bytes_history, prev.copy_bytes_history) +
-                                grew(now.copy_bytes_water, prev.copy_bytes_water) +
                                 grew(now.copy_bytes_resolve, prev.copy_bytes_resolve));
     fm_count(FM_COPY_HISTORY_BYTES, grew(now.copy_bytes_history, prev.copy_bytes_history));
-    fm_count(FM_COPY_WATER_BYTES, grew(now.copy_bytes_water, prev.copy_bytes_water));
+    fm_count(FM_COPY_WATER_BYTES, 0);
     fm_count(FM_COPY_RESOLVE_BYTES, grew(now.copy_bytes_resolve, prev.copy_bytes_resolve));
     fm_count(FM_PIPELINE_HITS, grew(now.pipeline_cache_hits, prev.pipeline_cache_hits));
     fm_count(FM_PIPELINE_MISSES, grew(now.pipelines_created, prev.pipelines_created));
@@ -2915,7 +2914,7 @@ static HRESULT vk_win_draw_untimed(d3d_device_t* dev, int type, DWORD fvf, const
         V.sky_batches++;
     }
 
-    if (!st.sky_mode && V.fx_water.running && dev->texture && st.alpha_blend &&
+    if (!st.sky_mode && V.water_refraction && dev->texture && st.alpha_blend &&
         st.src_blend == D3DBLEND_SRCALPHA && st.dst_blend == D3DBLEND_INVSRCALPHA) {
         const fx_water_link_t* link = fx_water_link(dev->texture);
         if (link && link->width > 0 && link->height > 0) {
@@ -3894,7 +3893,7 @@ int vk_win_test_enable_headless(uint32_t width, uint32_t height) {
 
 void vk_win_test_set_stats(int on) { V.stats_on = on ? 1 : 0; }
 void vk_win_test_set_effects(int water_refraction, int enhanced_sky, int ao_level) {
-    fx_switch_start(&V.fx_water, water_refraction);
+    V.water_refraction = water_refraction != 0;
     fx_switch_start(&V.fx_sky, enhanced_sky);
     V.ao_level = ao_level;
 }

@@ -124,9 +124,11 @@ typedef struct {
     uint64_t scene_readback_pixels;
     uint64_t frame_syncs;
     uint64_t last_frame_copies;
-    uint64_t water_scene_copies;
+    uint64_t water_masks;
+    uint64_t water_compositions;
+    uint64_t water_aux_bytes;
     uint64_t msaa_resolves;
-    uint64_t copy_bytes_history, copy_bytes_water, copy_bytes_resolve;
+    uint64_t copy_bytes_history, copy_bytes_resolve;
     uint64_t poly_draws;
     uint64_t poly_uploads;
     uint64_t poly_upload_bytes;

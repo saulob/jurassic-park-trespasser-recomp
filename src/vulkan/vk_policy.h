@@ -47,7 +47,9 @@ typedef enum {
     JPT_VK_RP_SCENE = 0,
     JPT_VK_RP_SCENE_MSAA = 1,
     JPT_VK_RP_PRESENT = 2,
-    JPT_VK_RP_POST = 3
+    JPT_VK_RP_POST = 3,
+    JPT_VK_RP_SCENE_WATER = 4,
+    JPT_VK_RP_SCENE_MSAA_WATER = 5
 } jpt_vk_rp_kind_t;
 
 typedef struct {

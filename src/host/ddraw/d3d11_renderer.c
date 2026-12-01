@@ -146,6 +146,12 @@ struct d3dr_target {
     dd_surface_t* surface;
     UINT legacy_w, legacy_h, width, height, samples;
     unsigned generation;
+    ID3D11Texture2D *water_mask, *water_resolved, *water_output;
+    ID3D11RenderTargetView *water_mask_rtv, *water_output_rtv;
+    ID3D11ShaderResourceView *water_mask_srv, *water_output_srv;
+    unsigned water_generation;
+    size_t water_bytes;
+    int water_active;
     ID3D11Texture2D* color;
     ID3D11RenderTargetView* rtv;
     ID3D11Texture2D* single;
@@ -401,16 +407,12 @@ static struct {
     d3dr_target_t* text_target;
     /* Water refraction and Enhanced sky (ce_effects.h). Their resources live from first use to the device's end. */
     struct {
-        fx_switch_t water, sky;
-        int water_failed, sky_drawing, sky_usable;
+        fx_switch_t sky;
+        int water_setting, water_failed, sky_drawing, sky_usable;
         unsigned water_linked, water_reported;
         float sky_constants[5];
         ID3D11Buffer* cb;
-        ID3D11Texture2D* scene;
-        ID3D11ShaderResourceView* scene_srv;
-        UINT scene_w, scene_h;
-        unsigned long long copied_frame;
-        int copied_valid;
+        ID3D11BlendState *mask_erase, *mask_attenuate;
         struct {
             dd_surface_t* surface;
             ID3D11Texture2D* tex;
@@ -420,7 +422,7 @@ static struct {
         } waves[FX_WAVE_TEXTURES];
         const dd_surface_t* values_of;
         float* wave_values;
-        size_t wave_capacity;
+        size_t wave_capacity, water_bytes;
         unsigned long long copies, resolves, water_batches, sky_batches;
     } fx;
     /* Ambient occlusion: while marking, the stencil holds 0 where a depth-writing draw made the pixel and 1 where the
@@ -565,9 +567,9 @@ static void d3d11_be_configure_ao(int level) {
 
 static void d3d11_be_configure_effects(int water_refraction, int enhanced_sky) {
     const char* scope = R.requested ? "" : " (hardware renderer only: the Software renderer draws water and sky as the original)";
-    fx_switch_start(&R.fx.water, water_refraction);
+    R.fx.water_setting = water_refraction != 0;
     fx_switch_start(&R.fx.sky, enhanced_sky);
-    host_log("video", "water refraction: %s%s", R.fx.water.setting ? "on" : "off", scope);
+    host_log("video", "water refraction: %s%s", R.fx.water_setting ? "on" : "off", scope);
     host_log("video", "enhanced sky: %s%s", R.fx.sky.setting ? "on" : "off", scope);
 }
 
@@ -1462,7 +1464,21 @@ static d3dr_texture_t* adopt_parked(const dd_surface_t* s, int format, UINT leve
     return NULL;
 }
 
+static void release_water_targets(d3dr_target_t* t) {
+    SAFE_RELEASE(t->water_mask_srv);
+    SAFE_RELEASE(t->water_output_srv);
+    SAFE_RELEASE(t->water_mask_rtv);
+    SAFE_RELEASE(t->water_output_rtv);
+    SAFE_RELEASE(t->water_mask);
+    SAFE_RELEASE(t->water_resolved);
+    SAFE_RELEASE(t->water_output);
+    R.fx.water_bytes -= t->water_bytes;
+    t->water_bytes = 0;
+    t->water_active = 0;
+}
+
 static void release_target_resources(d3dr_target_t* t) {
+    release_water_targets(t);
     SAFE_RELEASE(t->rtv);
     SAFE_RELEASE(t->color);
     SAFE_RELEASE(t->single_srv);
@@ -1704,7 +1720,6 @@ static void d3d11_be_detach(d3d_device_t* dev) {
     R.bound.valid = 0;
     R.draw_cb_valid = 0;
     R.frame_cb_valid = 0;
-    R.fx.copied_valid = 0;
     R.batch_tex = NULL;
     if (!t) return;
     if (t->surface && target_usable(t)) {
@@ -1878,8 +1893,9 @@ static HRESULT map_for_read(ID3D11Texture2D* staging, D3D11_MAPPED_SUBRESOURCE* 
  * pixels the CPU composited; the pixel calibration keeps the filtered edges it measures. Mapping waits
  * for the GPU, which is what makes reading the target expensive. Only the box is packed: nothing else
  * of the packed target is copied out. */
-static int map_target(d3dr_target_t* t, int filtered, const d3dt_rect_t* box, D3D11_MAPPED_SUBRESOURCE* m) {
-    ID3D11ShaderResourceView* srv = resolved_view(t);
+static int map_target(d3dr_target_t* t, int filtered, const d3dt_rect_t* box, D3D11_MAPPED_SUBRESOURCE* m,
+                      ID3D11ShaderResourceView* srv) {
+    if (!srv) srv = resolved_view(t);
     D3D11_BOX region = { (UINT)box->left, (UINT)box->top, 0, (UINT)box->right, (UINT)box->bottom, 1 };
     D3D11_RECT packed = { box->left, box->top, box->right, box->bottom };
     ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->packed_rtv, NULL);
@@ -1945,7 +1961,7 @@ static void readback(d3dr_target_t* t, readback_reason_t reason, const d3dt_rect
         fm_count(FM_READBACKS_AVOIDED, 1);
         return;
     }
-    if (!map_target(t, filtered, &box, &m)) return;
+    if (!map_target(t, filtered, &box, &m, NULL)) return;
     fm_count(FM_READBACK_WANTED_BYTES, overlap_pixels(&box, asked ? asked : &all) * 2u);
     t->lazy = 0;
     if (box.left || box.top || box.right != all.right || box.bottom != all.bottom)
@@ -1979,8 +1995,9 @@ static void copy_front(d3dr_target_t* t) {
     R.perf.front_copies++;
 }
 
-/* While ambient occlusion marks, the CPU's pixels are marked in the stencil, so text, subtitles and CPU-drawn polygons
- * are never darkened by the depth behind them. */
+static int water_mask_live(const d3dr_target_t* t);
+
+/* Mark CPU pixels in the stencil so ambient occlusion uses no underlying depth for them. */
 static void draw_picture_box(d3dr_target_t* t, const d3dt_rect_t* box, int opaque) {
     float w = (float)t->legacy_w, h = (float)t->legacy_h;
     float rect[4] = { box->left / w * 2.0f - 1.0f, 1.0f - box->top / h * 2.0f, box->right / w * 2.0f - 1.0f,
@@ -1993,6 +2010,13 @@ static void draw_picture_box(d3dr_target_t* t, const d3dt_rect_t* box, int opaqu
     draw_pass(R.ps[mark ? D3D11_SHADER_PS_COPY_CPU : D3D11_SHADER_PS_COPY], t->picture_srv,
               opaque ? R.linear_clamp : R.point_clamp, opaque ? R.blend_none : R.blend_overlay, mark ? R.ao.cpu : NULL,
               t->width, t->height, NULL);
+    if (water_mask_live(t)) {
+        ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->water_mask_rtv, NULL);
+        draw_pass(R.ps[opaque ? D3D11_SHADER_PS_MASK_CLEAR : D3D11_SHADER_PS_MASK_CPU],
+                  t->picture_srv, opaque ? R.linear_clamp : R.point_clamp, R.ao.blend_opaque, NULL,
+                  t->width, t->height, NULL);
+        ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->rtv, mark ? t->dsv : NULL);
+    }
     unbind_views();
 }
 
@@ -2184,11 +2208,12 @@ static ID3D11BlendState* blend_for(const d3d_device_t* dev) {
     return *slot ? *slot : R.blend_none;
 }
 
-static ID3D11DepthStencilState* depth_for(const d3d_device_t* dev, int has_depth) {
+static ID3D11DepthStencilState* depth_for(const d3d_device_t* dev, int has_depth, int read_only) {
     int enable = has_depth && dev->render[D3DRENDERSTATE_ZENABLE] != D3DZB_FALSE;
-    int write = dev->render[D3DRENDERSTATE_ZWRITEENABLE] != 0;
+    int write = !read_only && dev->render[D3DRENDERSTATE_ZWRITEENABLE] != 0;
+    int mark = !read_only && R.ao.marking;
     int func = d3dt_compare(dev->render[D3DRENDERSTATE_ZFUNC]);
-    ID3D11DepthStencilState** slot = R.ao.marking ? &R.ao.depth[enable][write][func] : &R.depth[enable][write][func];
+    ID3D11DepthStencilState** slot = mark ? &R.ao.depth[enable][write][func] : &R.depth[enable][write][func];
     state_lookup(!*slot);
     if (!*slot) {
         D3D11_DEPTH_STENCIL_DESC d;
@@ -2196,7 +2221,7 @@ static ID3D11DepthStencilState* depth_for(const d3d_device_t* dev, int has_depth
         d.DepthEnable = enable;
         d.DepthWriteMask = write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
         d.DepthFunc = func ? (D3D11_COMPARISON_FUNC)func : D3D11_COMPARISON_LESS_EQUAL;
-        if (R.ao.marking) stencil_writes(&d, enable && write ? D3D11_STENCIL_OP_ZERO : D3D11_STENCIL_OP_INCR_SAT);
+        if (mark) stencil_writes(&d, enable && write ? D3D11_STENCIL_OP_ZERO : D3D11_STENCIL_OP_INCR_SAT);
         ID3D11Device_CreateDepthStencilState(R.dev, &d, slot);
     }
     return *slot;
@@ -2847,7 +2872,7 @@ static void bind_draw_states(d3d_device_t* dev, d3dr_target_t* t, int has_depth,
     ID3D11DepthStencilView* dsv = has_depth || R.ao.marking ? t->dsv : NULL;
     ID3D11RasterizerState* raster = raster_for(dev, t->samples > 1);
     ID3D11BlendState* blend = blend_for(dev);
-    ID3D11DepthStencilState* depth = depth_for(dev, has_depth);
+    ID3D11DepthStencilState* depth = depth_for(dev, has_depth, 0);
     ID3D11PixelShader* ps = fixed_shader();
     float factor[4] = { 0, 0, 0, 0 };
     if (R.bound_epoch != d3d11rt_epoch()) {
@@ -2928,10 +2953,8 @@ static void fx_release_wave(int i) {
 
 static void fx_release(void) {
     SAFE_RELEASE(R.fx.cb);
-    SAFE_RELEASE(R.fx.scene_srv);
-    SAFE_RELEASE(R.fx.scene);
-    R.fx.scene_w = R.fx.scene_h = 0;
-    R.fx.copied_valid = 0;
+    SAFE_RELEASE(R.fx.mask_erase);
+    SAFE_RELEASE(R.fx.mask_attenuate);
     for (int i = 0; i < FX_WAVE_TEXTURES; i++) fx_release_wave(i);
 }
 
@@ -2942,7 +2965,6 @@ static void d3d11_be_level_loaded(unsigned generation) {
     d3d11rt_acquire(JPT_RQ_BARRIER_EXTERNAL); /* a queued frame must not outlive the resources it refers to */
     R.world_generation = generation;
     rejected = flush_stale_parked();
-    R.fx.copied_valid = 0;
     R.last_valid = 0;
     for (int i = 0; i < FX_WAVE_TEXTURES; i++) fx_release_wave(i);
     host_log("graphics", "world %u (%s): %u cached textures from an earlier world rejected; last picture invalidated",
@@ -2957,6 +2979,10 @@ void d3d11_be_test_texture_cache(unsigned* parked, unsigned* reused, unsigned* r
     if (rejected_device) *rejected_device = (unsigned)s_tex_cache.rejected_device;
 }
 
+unsigned long long d3d11_be_test_water_copies(void) { return R.fx.copies; }
+
+size_t d3d11_be_test_water_bytes(void) { return R.fx.water_bytes; }
+
 static int water_unavailable(const char* why) {
     if (!R.fx.water_failed)
         host_log("video", "water refraction unavailable (%s): water is drawn as before for this session", why);
@@ -2968,7 +2994,7 @@ static int water_unavailable(const char* why) {
 static int draw_effect(const d3d_device_t* dev) {
     const DWORD* r = dev->render;
     if (R.fx.sky_drawing) return R.fx.sky.running && R.fx.sky_usable ? EFFECT_SKY : EFFECT_NONE;
-    if (!R.fx.water.running || R.fx.water_failed || !dev->texture || !r[D3DRENDERSTATE_ALPHABLENDENABLE] ||
+    if (!R.fx.water_setting || R.fx.water_failed || !dev->texture || !r[D3DRENDERSTATE_ALPHABLENDENABLE] ||
         r[D3DRENDERSTATE_SRCBLEND] != D3DBLEND_SRCALPHA || r[D3DRENDERSTATE_DESTBLEND] != D3DBLEND_INVSRCALPHA)
         return EFFECT_NONE;
     return fx_water_link(dev->texture) ? EFFECT_WATER : EFFECT_NONE;
@@ -2989,24 +3015,38 @@ static int fx_constants_ready(void) {
     return R.fx.cb != NULL;
 }
 
-static int scene_copy_ready(const d3dr_target_t* t) {
-    if (R.fx.scene && R.fx.scene_w == t->width && R.fx.scene_h == t->height) return 1;
-    SAFE_RELEASE(R.fx.scene_srv);
-    SAFE_RELEASE(R.fx.scene);
-    R.fx.copied_valid = 0;
-    R.fx.scene = make_texture(t->width, t->height, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_USAGE_DEFAULT,
-                              D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
-    if (!R.fx.scene ||
-        FAILED(ID3D11Device_CreateShaderResourceView(R.dev, (ID3D11Resource*)R.fx.scene, NULL, &R.fx.scene_srv))) {
-        SAFE_RELEASE(R.fx.scene);
+static int water_mask_live(const d3dr_target_t* t) {
+    return t->water_active && t->water_generation == R.world_generation;
+}
+
+static size_t water_target_bytes(UINT width, UINT height, UINT samples) {
+    size_t pixels = (size_t)width * height;
+    return pixels * (8u * samples + (samples > 1 ? 8u : 0u) + 4u);
+}
+
+static int water_targets_ready(d3dr_target_t* t) {
+    const DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if (t->water_mask) return 1;
+    t->water_mask = make_texture(t->width, t->height, format, t->samples, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_RENDER_TARGET | (t->samples == 1 ? D3D11_BIND_SHADER_RESOURCE : 0), 0, 1, 0);
+    if (t->samples > 1)
+        t->water_resolved = make_texture(t->width, t->height, format, 1, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
+    t->water_output = make_texture(t->width, t->height, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_USAGE_DEFAULT,
+                                   D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 1, 0);
+    ID3D11Texture2D* mask = t->samples == 1 ? t->water_mask : t->water_resolved;
+    if (!mask || !t->water_mask || !t->water_output ||
+        FAILED(ID3D11Device_CreateRenderTargetView(R.dev, (ID3D11Resource*)t->water_mask, NULL, &t->water_mask_rtv)) ||
+        FAILED(ID3D11Device_CreateRenderTargetView(R.dev, (ID3D11Resource*)t->water_output, NULL, &t->water_output_rtv)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(R.dev, (ID3D11Resource*)mask, NULL, &t->water_mask_srv)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(R.dev, (ID3D11Resource*)t->water_output, NULL, &t->water_output_srv))) {
+        release_water_targets(t);
         return 0;
     }
-    R.fx.scene_w = t->width;
-    R.fx.scene_h = t->height;
+    t->water_bytes = water_target_bytes(t->width, t->height, t->samples);
+    R.fx.water_bytes += t->water_bytes;
     return 1;
 }
 
-/* The wave differences of one water texture, refreshed when water_rows ran since. */
 static ID3D11ShaderResourceView* wave_view(dd_surface_t* s) {
     int at = -1, free_at = -1;
     size_t bytes = (size_t)s->width * s->height * 8;
@@ -3104,34 +3144,22 @@ static void water_numbers(const d3dr_target_t* t, const fx_water_link_t* link) {
     }
 }
 
-/* The scene behind the water is copied (resolved under MSAA) at the frame's first water batch, as CE does. */
-static int water_ready(d3dr_target_t* t, dd_surface_t* s, const D3D11_RECT* viewport, ID3D11ShaderResourceView** views) {
-    fx_water_plan_t plan = fx_water_plan(R.fx.water.running, !R.fx.water_failed, 1, R.frames_hw, R.fx.copied_frame,
-                                         R.fx.copied_valid, t->samples);
+static int water_ready(d3dr_target_t* t, dd_surface_t* s, const D3D11_RECT* viewport,
+                       ID3D11ShaderResourceView** views) {
     float constants[20] = { 0 };
-    if (!plan.refract) return 0;
-    if (!fx_constants_ready()) return water_unavailable("its constant buffer could not be created");
-    if (!scene_copy_ready(t)) return water_unavailable("the scene copy could not be created");
+    if (R.fx.water_failed) return 0;
+    if (!fx_constants_ready() || !water_targets_ready(t)) return water_unavailable("deferred targets are unavailable");
     views[0] = wave_view(s);
     if (!views[0]) return 0;
     water_numbers(t, fx_water_link(s));
-    plan = fx_water_plan(1, 1, 1, R.frames_hw, R.fx.copied_frame, R.fx.copied_valid, t->samples);
-    if (plan.copy_scene) {
-        int64_t copy_start = ticks();
-        if (plan.resolve) {
-            ID3D11DeviceContext_ResolveSubresource(RCTX, (ID3D11Resource*)R.fx.scene, 0, (ID3D11Resource*)t->color, 0,
-                                                   DXGI_FORMAT_B8G8R8A8_UNORM);
-            R.fx.resolves++;
-        } else {
-            ID3D11DeviceContext_CopyResource(RCTX, (ID3D11Resource*)R.fx.scene, (ID3D11Resource*)t->color);
-        }
-        count_copy(t->width, t->height, FM_COPY_WATER_BYTES);
-        R.fx.copies++;
-        perf_stat_add(&R.detail.water_cpu, elapsed_ms(copy_start));
-        R.fx.copied_frame = R.frames_hw;
-        R.fx.copied_valid = 1;
+    if (!water_mask_live(t)) {
+        const float zero[4] = { 0 };
+        ID3D11DeviceContext_ClearRenderTargetView(RCTX, t->water_mask_rtv, zero);
+        t->water_active = 1;
+        t->water_generation = R.world_generation;
     }
-    views[1] = R.fx.scene_srv;
+    for (int slot = 0; slot < FX_WAVE_TEXTURES; slot++)
+        if (R.fx.waves[slot].surface == s) constants[13] = (float)(slot + 1);
     constants[0] = 1.0f / (float)t->width;
     constants[1] = 1.0f / (float)t->height;
     constants[2] = FX_WATER_STRENGTH;
@@ -3195,6 +3223,38 @@ static void draw_lit(UINT vb_offset, UINT lit_offset, UINT ib_offset) {
     ID3D11DeviceContext_IASetInputLayout(RCTX, R.layout);
     ID3D11DeviceContext_VSSetShader(RCTX, R.vs_tl, NULL, 0);
     R.bound.vb = NULL;
+}
+
+static void record_water_mask(d3d_device_t* dev, d3dr_target_t* t, int has_depth, int effect,
+                              ID3D11ShaderResourceView* const* views, UINT vb, UINT lit, UINT ib) {
+    if (!water_mask_live(t)) return;
+    const DWORD* render = dev->render;
+    const float factor[4] = { 0 };
+    const int over = render[D3DRENDERSTATE_ALPHABLENDENABLE] &&
+                     render[D3DRENDERSTATE_SRCBLEND] == D3DBLEND_SRCALPHA &&
+                     render[D3DRENDERSTATE_DESTBLEND] == D3DBLEND_INVSRCALPHA;
+    const int shader = effect == EFFECT_WATER ? D3D11_SHADER_PS_WATER_MASK :
+                       effect == EFFECT_LIT ? D3D11_SHADER_PS_MASK_LIT :
+                       effect == EFFECT_SKY ? D3D11_SHADER_PS_MASK_SKY : D3D11_SHADER_PS_MASK_FIXED;
+    if (effect != EFFECT_WATER && !R.fx.mask_erase) {
+        R.fx.mask_erase = make_blend(1, D3D11_BLEND_ZERO, D3D11_BLEND_ZERO, D3D11_BLEND_ZERO, D3D11_BLEND_ZERO,
+                                     D3D11_COLOR_WRITE_ENABLE_ALL);
+        R.fx.mask_attenuate = make_blend(1, D3D11_BLEND_ZERO, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ZERO,
+                                          D3D11_BLEND_INV_SRC_ALPHA, D3D11_COLOR_WRITE_ENABLE_ALL);
+    }
+    ID3D11BlendState* blend = effect == EFFECT_WATER ? R.ao.blend_opaque : over ? R.fx.mask_attenuate : R.fx.mask_erase;
+    if (!blend) { t->water_active = 0; return; }
+    ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->water_mask_rtv, R.bound.dsv);
+    ID3D11DeviceContext_OMSetDepthStencilState(RCTX, depth_for(dev, has_depth, 1), 0);
+    ID3D11DeviceContext_OMSetBlendState(RCTX, blend, factor, 0xFFFFFFFF);
+    if (effect == EFFECT_WATER || effect == EFFECT_SKY) effect_bind(effect, views);
+    ID3D11DeviceContext_PSSetShader(RCTX, R.ps[shader], NULL, 0);
+    if (effect == EFFECT_LIT) draw_lit(vb, lit, ib);
+    else ID3D11DeviceContext_DrawIndexed(RCTX, R.nindices, ib / 4u, (INT)(vb / sizeof(tl_vertex_t)));
+    ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->rtv, R.bound.dsv);
+    ID3D11DeviceContext_OMSetDepthStencilState(RCTX, R.bound.depth, 0);
+    ID3D11DeviceContext_OMSetBlendState(RCTX, R.bound.blend, factor, 0xFFFFFFFF);
+    effect_unbind(effect);
 }
 
 static void end_batch(void) {
@@ -3295,6 +3355,8 @@ static void flush(void) {
     if (effect == EFFECT_SKY && !sky_ready()) effect = EFFECT_NONE;
     bind_draw_states(dev, t, has_depth, sampled ? samplers : NULL, &vp, &scissor);
     note_batch_break(&dc, effect);
+    record_water_mask(dev, t, has_depth, effect, effect_views, vb_offset, lit_offset, ib_offset);
+    if (effect == EFFECT_WATER) effect = EFFECT_NONE;
     if (effect) effect_bind(effect, effect_views);
     if (effect == EFFECT_LIT) draw_lit(vb_offset, lit_offset, ib_offset);
     else ID3D11DeviceContext_DrawIndexed(RCTX, R.nindices, ib_offset / 4u, (INT)(vb_offset / stride));
@@ -3547,6 +3609,14 @@ static void clear_rect(d3dr_target_t* t, const d3dt_rect_t* r, DWORD flags, D3DC
     int target = (flags & D3DCLEAR_TARGET) != 0, depth = (flags & D3DCLEAR_ZBUFFER) != 0;
     int mark = R.ao.marking && target && !depth; /* a colour fill over a scene keeps no depth of its own */
     if (R.ao.marking) rgba[3] = 0.0f;
+    if (target) {
+        if (full) t->water_active = 0;
+        else if (water_mask_live(t)) {
+            ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->water_mask_rtv, NULL);
+            set_pass(k_full_rect, NULL, NULL, 0.0f);
+            draw_pass(R.ps[D3D11_SHADER_PS_MASK_CLEAR], NULL, NULL, R.ao.blend_opaque, NULL, t->width, t->height, &scissor);
+        }
+    }
     if (full) {
         if (target) ID3D11DeviceContext_ClearRenderTargetView(RCTX, t->rtv, rgba);
         if (depth) ID3D11DeviceContext_ClearDepthStencilView(RCTX, t->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, z, 0);
@@ -3780,6 +3850,11 @@ static void draw_raw_box(d3dr_target_t* t, const d3dt_rect_t* box) {
     ID3D11DeviceContext_PSSetShaderResources(RCTX, 20, 1, &t->raw_srv);
     draw_pass(R.ps[D3D11_SHADER_PS_COPY_RAW], NULL, NULL, R.blend_overlay, mark ? R.ao.cpu : NULL, t->width, t->height,
               NULL);
+    if (water_mask_live(t)) {
+        ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->water_mask_rtv, NULL);
+        draw_pass(R.ps[D3D11_SHADER_PS_MASK_RAW], NULL, NULL, R.ao.blend_opaque, NULL, t->width, t->height, NULL);
+        ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->rtv, mark ? t->dsv : NULL);
+    }
     ID3D11DeviceContext_PSSetShaderResources(RCTX, 20, 1, &none);
     unbind_views();
 }
@@ -3820,7 +3895,7 @@ static void readback_region(d3dr_target_t* t, const d3dt_rect_t* r) {
     dd_surface_t* s = t->surface;
     int64_t start = ticks(), mapped;
     size_t pixels = (size_t)(r->right - r->left) * (size_t)(r->bottom - r->top);
-    if (!target_usable(t) || d3dt_rect_empty(r) || !map_target(t, 0, r, &m)) return;
+    if (!target_usable(t) || d3dt_rect_empty(r) || !map_target(t, 0, r, &m, NULL)) return;
     mapped = ticks();
     tsync_fill_unwritten(s->bits, s->pitch, t->reference, t->legacy_w, r,
                          (const uint16_t*)((const BYTE*)m.pData + (size_t)r->top * m.RowPitch) + r->left,
@@ -4247,6 +4322,14 @@ static int d3d11_be_texture_polygon(void* surface_iface, const gpu_texture_polyg
     ID3D11DeviceContext_OMSetBlendState(RCTX, R.blend_none, factor, 0xFFFFFFFF);
     ID3D11DeviceContext_OMSetDepthStencilState(RCTX, mark ? R.ao.cpu : NULL, 0);
     ID3D11DeviceContext_Draw(RCTX, (p->count - 2u) * 3u, 0);
+    if (water_mask_live(t)) {
+        ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->water_mask_rtv, NULL);
+        ID3D11DeviceContext_OMSetDepthStencilState(RCTX, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(RCTX, R.ps[D3D11_SHADER_PS_MASK_CLEAR], NULL, 0);
+        ID3D11DeviceContext_OMSetBlendState(RCTX, R.ao.blend_opaque, factor, 0xFFFFFFFF);
+        ID3D11DeviceContext_Draw(RCTX, (p->count - 2u) * 3u, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->rtv, mark ? t->dsv : NULL);
+    }
     ID3D11DeviceContext_PSSetShaderResources(RCTX, 21, 2, none);
     if (p->kind == GPU_POLYGON_BUMP) ID3D11DeviceContext_PSSetShaderResources(RCTX, 23, 2, none);
     gpu_box_add(t, &drawn);
@@ -4476,6 +4559,7 @@ static int d3d11_be_draw_still_picture(void* surface, const uint16_t* bits, long
     if (!target_ready(t)) return 0;
     gpu_write(t);
     if (!upload_still(bits, pitch, w, h)) return 0;
+    t->water_active = 0;
     ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->rtv, NULL);
     R.bound.valid = 0;
     set_pass(rect, k_full_uv, NULL, 0.0f);
@@ -4849,14 +4933,14 @@ static void gpu_span_end(void) {
 
 /* The 3D picture is on the back buffer, the game's UI layer and the host's overlays are not yet: only the scene is
  * darkened, and only where its stencil is open. */
-static void apply_ambient_occlusion(d3dr_target_t* t, ID3D11RenderTargetView* rtv) {
+static void apply_ambient_occlusion(d3dr_target_t* t, ID3D11RenderTargetView* rtv, ID3D11ShaderResourceView* color) {
     assao_scene_t scene;
     int64_t start;
     int timed;
     memset(&scene, 0, sizeof scene);
     scene.depth = t->depth_srv;
     scene.stencil = t->stencil_srv;
-    scene.color = t->single_srv;
+    scene.color = color;
     memcpy(scene.fog, t->ao_fog, sizeof scene.fog);
     scene.width = t->width;
     scene.height = t->height;
@@ -4925,7 +5009,7 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     R.bound.valid = 0;
     set_pass(k_full_rect, k_full_uv, NULL, 0.0f);
     draw_pass(R.ps[D3D11_SHADER_PS_PRESENT], srv, sampler, R.blend_none, NULL, width, height, NULL);
-    if (R.ao.frame) apply_ambient_occlusion(R.ao.frame, rtv);
+    if (R.ao.frame) apply_ambient_occlusion(R.ao.frame, rtv, srv);
     if (plan.draw_frontend_hd) {
         if (!draw_frontend(width, height) && pin.has_ui_layer) draw_ui_layer(width, height);
     } else if (plan.draw_ui_layer) {
@@ -4946,7 +5030,52 @@ static int present_view(HWND window, ID3D11ShaderResourceView* srv, UINT width, 
     return presented;
 }
 
-static void keep_last_frame(d3dr_target_t* t) {
+static ID3D11ShaderResourceView* compose_water(d3dr_target_t* t) {
+    if (!R.fx.water_setting || !water_mask_live(t)) {
+        if (water_mask_live(t)) t->water_active = 0;
+        return resolved_view(t);
+    }
+    float constants[20] = { 1.0f / (float)t->width, 1.0f / (float)t->height };
+    ID3D11ShaderResourceView* views[2] = { t->water_mask_srv, NULL }, *none[2] = { NULL, NULL };
+    ID3D11DeviceContext_OMSetRenderTargets(RCTX, 0, NULL, NULL);
+    views[1] = resolved_view(t);
+    if (t->samples > 1) {
+        ID3D11DeviceContext_ResolveSubresource(RCTX, (ID3D11Resource*)t->water_resolved, 0,
+                                               (ID3D11Resource*)t->water_mask, 0, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        fm_count(FM_COPIES, 1);
+        fm_count(FM_COPY_BYTES, (uint64_t)t->width * t->height * 8u);
+        fm_count(FM_COPY_WATER_BYTES, (uint64_t)t->width * t->height * 8u);
+        R.fx.resolves++;
+    }
+    R.fx.copies++;
+    fx_water_scene_bounds(0, 0, (int)t->width, (int)t->height, (int)t->width, (int)t->height, constants + 16);
+    update_constants(R.fx.cb, constants, sizeof constants);
+    ID3D11DeviceContext_PSSetConstantBuffers(RCTX, 3, 1, &R.fx.cb);
+    ID3D11DeviceContext_PSSetShaderResources(RCTX, 18, 2, views);
+    ID3D11DeviceContext_PSSetSamplers(RCTX, 5, 1, &R.linear_clamp);
+    ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &t->water_output_rtv, NULL);
+    set_pass(k_full_rect, k_full_uv, NULL, 0.0f);
+    draw_pass(R.ps[D3D11_SHADER_PS_WATER_COMPOSITE], NULL, NULL, R.ao.blend_opaque, NULL, t->width, t->height, NULL);
+    ID3D11DeviceContext_PSSetShaderResources(RCTX, 18, 2, none);
+    ID3D11DeviceContext_OMSetRenderTargets(RCTX, 0, NULL, NULL);
+    t->water_active = 0;
+    return t->water_output_srv;
+}
+
+int d3d11_be_test_composed_row(d3d_device_t* dev, UINT y, uint16_t* row) {
+    d3dr_target_t* t = dev->backend;
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (!t || y >= t->legacy_h) return 0;
+    const d3dt_rect_t box = { 0, (long)y, (long)t->legacy_w, (long)y + 1 };
+    const int exact = t->sync.exact;
+    apply_sync(t, tsync_present(&t->sync), NULL, READBACK_OTHER, exact);
+    if (!map_target(t, 0, &box, &mapped, compose_water(t))) return 0;
+    memcpy(row, (const BYTE*)mapped.pData + (size_t)y * mapped.RowPitch, (size_t)t->legacy_w * sizeof *row);
+    ID3D11DeviceContext_Unmap(RCTX, (ID3D11Resource*)t->staging, 0);
+    return 1;
+}
+
+static void keep_last_frame(d3dr_target_t* t, ID3D11Texture2D* picture) {
     if (!R.last_frame || R.last_w != t->width || R.last_h != t->height) {
         SAFE_RELEASE(R.last_frame_srv);
         SAFE_RELEASE(R.last_frame);
@@ -4960,7 +5089,7 @@ static void keep_last_frame(d3dr_target_t* t) {
         R.last_w = t->width;
         R.last_h = t->height;
     }
-    ID3D11DeviceContext_CopyResource(RCTX, (ID3D11Resource*)R.last_frame, (ID3D11Resource*)t->single);
+    ID3D11DeviceContext_CopyResource(RCTX, (ID3D11Resource*)R.last_frame, (ID3D11Resource*)picture);
     count_copy(t->width, t->height, FM_COPY_HISTORY_BYTES);
     R.last_legacy_w = t->legacy_w;
     R.last_legacy_h = t->legacy_h;
@@ -5606,17 +5735,19 @@ static int d3d11_be_flip(dd_surface_t* front, int vsync) {
     if (R.batch_dev == t->device) flush_for(FLUSH_FRAME);
     exact = t->sync.exact;
     acts = tsync_present(&t->sync);
+    t->frame_started = 0;
     if (!tsync_presents_gpu(&t->sync)) {
         /* The CPU copy is the picture: DirectDraw presents the buffer this Flip brings to the front. */
         front->front_from_gpu = 0;
+        t->water_active = 0;
         t->ao_scene = 0;
         return 0;
     }
     apply_sync(t, acts, NULL, READBACK_OTHER, exact);
-    resolved_view(t);
-    keep_last_frame(t);
+    ID3D11ShaderResourceView* picture = compose_water(t);
+    keep_last_frame(t, picture == t->water_output_srv ? t->water_output : t->single);
     R.ao.frame = ao_frame_for(t) ? t : NULL;
-    present_view(d->window, t->single_srv, t->width, t->height, R.point_clamp, &d->gamma, vsync,
+    present_view(d->window, picture, t->width, t->height, R.point_clamp, &d->gamma, vsync,
                  front->display_generation);
     R.ao.frame = NULL;
     t->ao_scene = 0;
@@ -5624,7 +5755,6 @@ static int d3d11_be_flip(dd_surface_t* front, int vsync) {
     d->gamma_changed = 0;
     front->front_from_gpu = !(t->sync.valid & TSYNC_CPU);
     tsync_flipped(&t->sync);
-    t->frame_started = 0;
     memset(&t->dirty, 0, sizeof t->dirty);
     t->dirty_captured = 0;
     selfmod_now = selfmod_entries();

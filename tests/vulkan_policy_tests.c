@@ -732,6 +732,18 @@ static void VKAPI_CALL fake_formats(VkPhysicalDevice d, VkFormat f, VkFormatProp
     memset(out, 0, sizeof *out);
     out->optimalTilingFeatures = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
 }
+static VkResult VKAPI_CALL fake_image_format(VkPhysicalDevice d, VkFormat f, VkImageType t, VkImageTiling ti,
+                                             VkImageUsageFlags u, VkImageCreateFlags c,
+                                             VkImageFormatProperties* out) {
+    (void)d, (void)f, (void)t, (void)ti, (void)u, (void)c;
+    memset(out, 0, sizeof *out);
+    out->sampleCounts = VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_2_BIT | VK_SAMPLE_COUNT_4_BIT | VK_SAMPLE_COUNT_8_BIT;
+    out->maxExtent.width = out->maxExtent.height = 16384;
+    out->maxExtent.depth = 1;
+    out->maxArrayLayers = 2048;
+    out->maxMipLevels = 15;
+    return VK_SUCCESS;
+}
 static VkResult VKAPI_CALL fake_device_exts(VkPhysicalDevice d, const char* layer, uint32_t* count, VkExtensionProperties* out) {
     (void)d, (void)layer, (void)out;
     return *count = 0, VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -763,6 +775,7 @@ static PFN_vkVoidFunction VKAPI_CALL fake_proc(VkInstance instance, const char* 
         { "vkGetPhysicalDeviceMemoryProperties", (PFN_vkVoidFunction)fake_memory },
         { "vkGetPhysicalDeviceQueueFamilyProperties", (PFN_vkVoidFunction)fake_queues },
         { "vkGetPhysicalDeviceFormatProperties", (PFN_vkVoidFunction)fake_formats },
+        { "vkGetPhysicalDeviceImageFormatProperties", (PFN_vkVoidFunction)fake_image_format },
         { "vkEnumerateDeviceExtensionProperties", (PFN_vkVoidFunction)fake_device_exts },
         { "vkCreateDevice", (PFN_vkVoidFunction)fake_create_device },
         { "vkGetDeviceProcAddr", (PFN_vkVoidFunction)fake_device_proc },
@@ -805,7 +818,8 @@ static void test_launcher_probe_failures(void) {
     static const char* const k_instance_functions[] = {
         "vkDestroyInstance", "vkEnumeratePhysicalDevices", "vkGetPhysicalDeviceProperties", "vkGetPhysicalDeviceFeatures",
         "vkGetPhysicalDeviceMemoryProperties", "vkGetPhysicalDeviceQueueFamilyProperties", "vkGetPhysicalDeviceFormatProperties",
-        "vkEnumerateDeviceExtensionProperties", "vkCreateDevice", "vkGetDeviceProcAddr",
+        "vkGetPhysicalDeviceImageFormatProperties", "vkEnumerateDeviceExtensionProperties", "vkCreateDevice",
+        "vkGetDeviceProcAddr",
     };
     jpt_vk_probe_result_t r;
 

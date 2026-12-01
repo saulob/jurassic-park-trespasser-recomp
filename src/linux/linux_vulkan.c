@@ -209,7 +209,7 @@ int lx_vk_attach_window(struct SDL_Window* window, uint32_t width, uint32_t heig
     desc.cfg.msaa = g_vk.cfg.msaa ? g_vk.cfg.msaa : 1u;
     desc.cfg.texture_filter = g_vk.cfg.texture_filter;
     desc.cfg.ao_level = g_vk.cfg.ambient_occlusion;
-    desc.cfg.water_refraction = g_vk.cfg.water_refraction;
+    desc.cfg.water_refraction = lx_d3d_water_enabled();
     desc.cfg.enhanced_sky = g_vk.cfg.enhanced_sky;
     desc.cfg.fov_degrees = g_vk.cfg.fov;
 
@@ -283,7 +283,7 @@ static void convert_lx_frame_rgba(const lx_frame_t* f) {
 
 static int open_frame(void) {
     if (!g_vk.renderer || jpt_vk_renderer_is_device_lost(g_vk.renderer)) return 0;
-    if (!g_vk.scene_begun) g_vk.scene_begun = jpt_vk_renderer_begin_frame(g_vk.renderer);
+    if (!g_vk.scene_begun && jpt_vk_renderer_begin_frame(g_vk.renderer)) g_vk.scene_begun = 1;
     return g_vk.scene_begun;
 }
 
@@ -308,13 +308,11 @@ static void feed_frame_metrics(void) {
     fm_count(FM_TEXTURE_MISSES, grew(now.textures_created, prev.textures_created));
     fm_count(FM_READBACKS, grew(now.scene_readbacks, prev.scene_readbacks) + grew(now.last_frame_readbacks, prev.last_frame_readbacks));
     fm_count(FM_READBACK_BYTES, grew(now.scene_readback_pixels, prev.scene_readback_pixels) * 2u);
-    fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies) +
-                            grew(now.water_scene_copies, prev.water_scene_copies) + grew(now.msaa_resolves, prev.msaa_resolves));
+    fm_count(FM_COPIES, grew(now.last_frame_copies, prev.last_frame_copies) + grew(now.msaa_resolves, prev.msaa_resolves));
     fm_count(FM_COPY_BYTES, grew(now.copy_bytes_history, prev.copy_bytes_history) +
-                                grew(now.copy_bytes_water, prev.copy_bytes_water) +
                                 grew(now.copy_bytes_resolve, prev.copy_bytes_resolve));
     fm_count(FM_COPY_HISTORY_BYTES, grew(now.copy_bytes_history, prev.copy_bytes_history));
-    fm_count(FM_COPY_WATER_BYTES, grew(now.copy_bytes_water, prev.copy_bytes_water));
+    fm_count(FM_COPY_WATER_BYTES, 0);
     fm_count(FM_COPY_RESOLVE_BYTES, grew(now.copy_bytes_resolve, prev.copy_bytes_resolve));
     fm_count(FM_PIPELINE_HITS, grew(now.pipeline_cache_hits, prev.pipeline_cache_hits));
     fm_count(FM_PIPELINE_MISSES, grew(now.pipelines_created, prev.pipelines_created));

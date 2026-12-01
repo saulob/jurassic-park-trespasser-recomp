@@ -289,7 +289,7 @@ $s = 'Graphics'
 Add-Exes $s @(
     , @('ao_tests', 'ambient occlusion levels, configuration and the ASSAO pass on a WARP device', 150)
     , @('ao_fog_tests', 'ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device: levels, vegetation, sky, translucency, gamma, MSAA, resize, device recreation, level transitions (BE to IT and back, same-level reload, 8x, focus loss, threading) and threaded rendering against the guest thread pixel for pixel', 300)
-    , @('ce_gpu_tests', 'water refraction and enhanced sky shaders on a WARP device', 50)
+    , @('ce_gpu_tests', 'water refraction, deferred composition pixels and enhanced sky on a WARP device', 50)
     , @('video_tests', 'HD video presentation and GPU passes on a WARP device', 300)
     , @('video_focus_tests', 'video focus and pause policy', 20)
     , @('water_tests', 'host water, occlusion, polygon and bump kernels against the lifted functions, byte for byte', 0, @{ QuickArguments = @('--quick') })
@@ -301,7 +301,7 @@ Add-Exes $s @(
 
 $s = 'Gameplay, CE and Patch 1.1'
 Add-Exes $s @(
-    , @('ce_tests', 'Trespasser CE features: dual stow, quick save and load, object detail, sky, refraction, footsteps, legacy disk check', 500)
+    , @('ce_tests', 'Trespasser CE features: dual stow, quick save and load, object detail, sky, water refraction frame state, footsteps, legacy disk check', 500)
     , @('active_ai_tests', 'Active AI Original 3 and Enhanced 6, pool protection', 80)
     , @('patch117_tests', 'official Patch 1.1: policy, level fingerprints, terrain tolerances, bAddChild, jump, hand, box-box, LZ interception', 800)
     , @('endgame_tests', 'EndGameDDF: the fm.ini name, the menu path and the window file the game reads', 25)
@@ -406,11 +406,11 @@ Add-Suite $s 'check' 'bug report worker' 'server\trespasser-bug-reports: its own
 $s = 'Vulkan renderer'
 Add-Exes $s @(
     , @('vulkan_policy_tests', 'Vulkan 1.2 policy: renderer/auto backend, GPU selection & stable IDs, capability fallbacks, present mode, swapchain stress, pipeline key canonicalization, barriers, geometry, SPIR-V bundle', 40)
-    , @('vulkan_render_tests', 'Vulkan 1.2 headless offscreen parity fixtures: textures, alpha test, alpha blend, fog, Z-overlap, water refraction, enhanced sky, AO, readback, the last presented frame kept for the pause, GPU time of frames that submitted early, 0-leak resource lifetime', 20)
+    , @('vulkan_render_tests', 'Vulkan 1.2 headless offscreen parity fixtures: textures, alpha test, alpha blend, fog, Z-overlap, deferred water coverage and one composition after interfering draws at 1x/4x/8x, 60 water batches, launcher setting on and off, target recreation, enhanced sky, AO, readback, the last presented frame kept for the pause, GPU time of frames that submitted early, 0-leak resource lifetime', 20)
     , @('vulkan_dispatch_tests', 'Windows runtime Vulkan backend factory dispatch: requested/chosen/active semantics, explicit Vulkan no-silent-fallback, D3D11 guard, Vulkan/D3D11/Software/Auto vtable wiring', 10)
     , @('vulkan_runtime_tests', 'Windows Vulkan backend driven with the game''s Direct3D 6 sequence into an offscreen target: textures, texture-blend parity with the Direct3D reference, viewport, cull, depth, fog, dirty tracking, software polygons composited and read back, the pause background kept from the last presented frame, GPU perspective and bump polygons pixel for pixel, generated mipmap chains, the CPU time accounting and the backend overhead per draw; draws without textures, pipelines or draw calls fail', 40)
     , @('video_vulkan_tests', 'Vulkan video passes against the Direct3D 11 passes on shared synthetic frames (the images video_tests wrote): conversion and palette, smoothing, deblocking, newgame line reconstruction, stray row, side glow and the final Catmull-Rom filter, each within two levels and each failing without its stage; no validation errors', 40)
-    , @('renderer_benchmark_d3d11_tests', 'Direct3D 11 backend on the shared synthetic Direct3D 6 command stream, offscreen: warm-up then 240 sampled frames', 200)
+    , @('renderer_benchmark_d3d11_tests', 'Direct3D 11 backend offscreen: 240 sampled frames, deferred water refraction from production draws, CPU and GPU geometry writes, launcher setting on and off, shared edges across 60 water batches, MSAA and auxiliary memory', 200)
     , @('renderer_benchmark_vulkan_tests', 'Vulkan backend on the same stream, offscreen: warm-up then 240 sampled frames, submit and flip timed apart', 200)
 )
 Add-Python $s @(, @('test_vulkan_shaders.py', 'Vulkan 1.2 GLSL 450 shader sources, SPIR-V header/entry-point validation, bundle SHA-256 and glslangValidator/spirv-val parity'))

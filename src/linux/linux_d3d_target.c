@@ -57,7 +57,7 @@ static uint64_t s_overrides[JPT_TEXHW_FILES_MAX][JPT_TEXHW_CLASSES];
 static lx_d3d_stats_t s_stats;
 static unsigned s_generation;
 static int s_front_from_gpu = -1;
-static int s_water_on, s_sky_on, s_ao_level;
+static int s_sky_on, s_ao_level, s_water_on = 1;
 static int s_sky_drawing, s_sky_usable, s_sky_layers, s_water_lock;
 static float s_sky[5];
 static int (*s_scene_shown)(void);
@@ -127,6 +127,8 @@ void lx_d3d_configure_effects(int water_refraction, int enhanced_sky, int ao_lev
     s_ao_level = ao_level;
     lx_log("video", "water refraction: %s, enhanced sky: %s (Vulkan)", s_water_on ? "on" : "off", s_sky_on ? "on" : "off");
 }
+
+int lx_d3d_water_enabled(void) { return s_water_on; }
 
 void lx_d3d_set_view(int (*scene_shown)(void), float (*tan_half_height)(void)) {
     s_scene_shown = scene_shown;

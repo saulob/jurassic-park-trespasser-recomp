@@ -2262,7 +2262,7 @@
   },
   {
    "id": "vulkan-water-refraction",
-   "name": "Vulkan Water Refraction pass with scene_behind capture and wave displacement",
+   "name": "Vulkan Water Refraction with deferred coverage and composition",
    "owner": "render",
    "scope": "global",
    "requirement": "none",
@@ -2273,7 +2273,52 @@
      {
       "suite": "vulkan_render_tests",
       "file": "tests/vulkan_render_tests.c",
-      "pattern": "stats\\.water_draws >= 1"
+      "pattern": "intervening submerged geometry survives later water"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "test_water_capture_feedback"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "water setting off keeps the original path"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "60 water batches recorded"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "one composition for 60 batches"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "water targets: one composition after resize"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "water lifetime"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "water auxiliary memory"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "GPU polygon occludes later water"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "CPU overlay occludes later water"
      }
     ]
    },
@@ -2284,6 +2329,36 @@
       "suite": "vulkan_render_tests",
       "file": "tests/vulkan_render_tests.c",
       "pattern": "stats\\.water_draws >= 1"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "test_water_capture_feedback"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "water setting off keeps the original path"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "one composition for 60 batches"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "water targets: one composition after resize"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "GPU polygon occludes later water"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "CPU overlay occludes later water"
      }
     ],
     "runtime": [
@@ -2453,7 +2528,7 @@
   },
   {
    "id": "water-refraction",
-   "name": "Water Refraction: the renderer pass, the wave link and the host water kernels",
+   "name": "Water Refraction: scene composition, launcher setting, wave link and water kernels",
    "owner": "render",
    "scope": "global",
    "requirement": "none",
@@ -2462,9 +2537,39 @@
     "status": "PASS",
     "evidence": [
      {
+      "suite": "renderer_benchmark_d3d11_tests",
+      "file": "tests/renderer_benchmark.c",
+      "pattern": "interleaved water preserves scene color"
+     },
+     {
+      "suite": "renderer_benchmark_d3d11_tests",
+      "file": "tests/renderer_benchmark.c",
+      "pattern": "d3d11_be_test_composed_row"
+     },
+     {
+      "suite": "renderer_benchmark_d3d11_tests",
+      "file": "tests/renderer_benchmark.c",
+      "pattern": "water_geometry_writes"
+     },
+     {
+      "suite": "renderer_benchmark_d3d11_tests",
+      "file": "tests/renderer_benchmark.c",
+      "pattern": "water_setting"
+     },
+     {
+      "suite": "renderer_benchmark_d3d11_tests",
+      "file": "tests/renderer_benchmark.c",
+      "pattern": "water auxiliary memory"
+     },
+     {
       "suite": "ce_gpu_tests",
       "file": "tests/ce_gpu_tests.c",
       "pattern": "(?i)water"
+     },
+     {
+      "suite": "ce_gpu_tests",
+      "file": "tests/ce_gpu_tests.c",
+      "pattern": "deferred_water_tests"
      },
      {
       "suite": "water_tests",

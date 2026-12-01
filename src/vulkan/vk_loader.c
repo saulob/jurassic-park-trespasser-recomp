@@ -110,6 +110,7 @@ int jpt_vk_loader_load_instance(jpt_vk_loader_t* l, VkInstance instance, char* e
     LOAD_INST(instance, vkGetPhysicalDeviceMemoryProperties2);
     LOAD_INST(instance, vkGetPhysicalDeviceQueueFamilyProperties);
     LOAD_INST(instance, vkGetPhysicalDeviceFormatProperties);
+    LOAD_INST(instance, vkGetPhysicalDeviceImageFormatProperties);
     LOAD_INST(instance, vkEnumerateDeviceExtensionProperties);
     LOAD_INST(instance, vkCreateDevice);
     LOAD_INST(instance, vkGetDeviceProcAddr);
@@ -130,7 +131,8 @@ int jpt_vk_loader_load_instance(jpt_vk_loader_t* l, VkInstance instance, char* e
     if (!l->vkDestroyInstance || !l->vkEnumeratePhysicalDevices || !l->vkGetPhysicalDeviceProperties ||
         !l->vkGetPhysicalDeviceFeatures || !l->vkGetPhysicalDeviceMemoryProperties ||
         !l->vkGetPhysicalDeviceQueueFamilyProperties || !l->vkGetPhysicalDeviceFormatProperties ||
-        !l->vkEnumerateDeviceExtensionProperties || !l->vkCreateDevice || !l->vkGetDeviceProcAddr) {
+        !l->vkGetPhysicalDeviceImageFormatProperties || !l->vkEnumerateDeviceExtensionProperties ||
+        !l->vkCreateDevice || !l->vkGetDeviceProcAddr) {
         set_err(err, err_cap, "Vulkan instance missing core entry points");
         return 0;
     }

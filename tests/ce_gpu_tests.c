@@ -475,6 +475,57 @@ static void ao_tests(ID3DBlob* vs_code, ID3D11VertexShader* vs, ID3D11PixelShade
     ID3D11Texture2D_Release(target);
 }
 
+static void deferred_water_tests(ID3DBlob* vs_code, ID3D11VertexShader* vs, ID3D11SamplerState* linear) {
+    static uint32_t scene[SIZE * SIZE];
+    static float mask[SIZE * SIZE][4];
+    float fx[20] = { 1.0f / SIZE, 1.0f / SIZE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, FULL_BOUNDS };
+    uint32_t cb[8] = { 0 };
+    ID3D11RenderTargetView* rtv = NULL;
+    ID3D11PixelShader* ps = NULL;
+    ID3DBlob* code = build("ps_water_composite", "ps_4_0");
+    CHECK(code != NULL, "deferred water shader compiles");
+    if (!code) return;
+    HRESULT hr = ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &ps);
+    ID3D10Blob_Release(code);
+    CHECK(SUCCEEDED(hr), "deferred water shader created");
+    if (!ps) return;
+    for (int y = 0; y < SIZE; y++) {
+        for (int x = 0; x < SIZE; x++) {
+            int at = y * SIZE + x;
+            unsigned red = (unsigned)x * 4u;
+            scene[at] = 0xFF000000u | red << 16;
+            float coverage = x < 4 || x >= 56 || (x == 40 && y == 32) ? 0.0f : x == 20 ? 0.5f : 1.0f;
+            mask[at][0] = (y < 32 ? 4.0f : 8.0f) * coverage;
+            mask[at][2] = (x >= 50 ? 2.0f : 1.0f) * coverage;
+            mask[at][3] = coverage;
+        }
+    }
+    ID3D11Texture2D* source = texture(SIZE, SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_BIND_SHADER_RESOURCE, scene, SIZE * 4);
+    ID3D11Texture2D* coverage = texture(SIZE, SIZE, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, D3D11_BIND_SHADER_RESOURCE, mask, SIZE * 16);
+    ID3D11Texture2D* target = texture(SIZE, SIZE, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_BIND_RENDER_TARGET, NULL, 0);
+    ID3D11ShaderResourceView *source_view = view(source), *mask_view = view(coverage);
+    ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource*)target, NULL, &rtv);
+    CHECK(source_view && mask_view && rtv, "deferred water input and output surfaces");
+    if (source_view && mask_view && rtv) {
+        draw(rtv, vs_code, vs, ps, 0, 0, 0, 1, cb, fx, mask_view, source_view, linear);
+        CHECK(close_to(pixel(target, 12, 30), 64, 0, 0), "deferred water samples an immutable scene");
+        CHECK(close_to(pixel(target, 12, 31), 64, 0, 0), "adjacent pixels share the same source");
+        CHECK(close_to(pixel(target, 16, 32), 96, 0, 0), "deferred water follows animated displacement");
+        CHECK(close_to(pixel(target, 20, 30), 88, 0, 0), "deferred water weights resolved coverage");
+        CHECK(close_to(pixel(target, 32, 32), 128, 0, 0), "deferred water rejects an occluded destination tap");
+        CHECK(close_to(pixel(target, 40, 32), 160, 0, 0), "deferred water preserves foreground pixels");
+        CHECK(close_to(pixel(target, 54, 30), 216, 0, 0), "deferred water rejects samples across the shoreline");
+        CHECK(close_to(pixel(target, 46, 30), 184, 0, 0), "deferred water rejects samples from a different water surface");
+    }
+    if (rtv) ID3D11RenderTargetView_Release(rtv);
+    if (mask_view) ID3D11ShaderResourceView_Release(mask_view);
+    if (source_view) ID3D11ShaderResourceView_Release(source_view);
+    if (target) ID3D11Texture2D_Release(target);
+    if (coverage) ID3D11Texture2D_Release(coverage);
+    if (source) ID3D11Texture2D_Release(source);
+    ID3D11PixelShader_Release(ps);
+}
+
 int main(void) {
     HMODULE dll = LoadLibraryA("d3dcompiler_47.dll");
     D3D_FEATURE_LEVEL level;
@@ -592,6 +643,7 @@ int main(void) {
         ID3D11Texture2D_Release(target);
     }
     composition_tests(vs_code, vs, water, fixed, linear);
+    deferred_water_tests(vs_code, vs, linear);
     edge_tests(vs_code, vs, water);
     {
         ID3D11PixelShader* const plain[3] = { fixed, water, sky };

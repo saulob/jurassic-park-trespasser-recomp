@@ -85,6 +85,7 @@ void lx_d3d_flipped(int front, const int* chain, unsigned count);
 
 /* The launcher's effects. */
 void lx_d3d_configure_effects(int water_refraction, int enhanced_sky, int ao_level);
+int lx_d3d_water_enabled(void);
 void lx_d3d_sky_begin(const float sky[5]);
 void lx_d3d_sky_end(void);
 /* The next draw is the layers of the custom sky instead. */

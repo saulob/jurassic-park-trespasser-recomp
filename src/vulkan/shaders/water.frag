@@ -15,8 +15,6 @@ layout(push_constant) uniform Push {
 
 layout(set = 0, binding = 0) uniform texture2DArray world_tex[16];
 layout(set = 0, binding = 1) uniform sampler world_samp[5];
-layout(set = 0, binding = 2) uniform sampler2D water_waves;
-layout(set = 0, binding = 3) uniform sampler2D scene_behind;
 
 layout(location = 0) in vec4 in_diffuse;
 layout(location = 1) in vec4 in_specular;
@@ -118,13 +116,5 @@ void main() {
     if ((flags & F_FOG) != 0u) c.rgb = mix(pc.fog_color.rgb, c.rgb, clamp(in_specular.a, 0.0, 1.0));
     c = clamp(c, 0.0, 1.0);
 
-    vec2 waves = texture(water_waves, in_uv).rg;
-    vec2 shift = waves * pc.fx_water.z * clamp(in_rhw * pc.fx_extra.y, 0.0, 1.0) * vec2(pc.fx_water.w, 1.0);
-    vec2 base = gl_FragCoord.xy * pc.fx_water.xy;
-    vec2 room = vec2(
-        shift.x > 0.0 ? (pc.fx_water3.z - base.x) / shift.x : (shift.x < 0.0 ? (pc.fx_water3.x - base.x) / shift.x : 1.0),
-        shift.y > 0.0 ? (pc.fx_water3.w - base.y) / shift.y : (shift.y < 0.0 ? (pc.fx_water3.y - base.y) / shift.y : 1.0)
-    );
-    vec3 behind = texture(scene_behind, base + shift * clamp(min(room.x, room.y), 0.0, 1.0)).rgb;
-    out_color = vec4(mix(behind, c.rgb, c.a), 1.0);
+    out_color = c;
 }

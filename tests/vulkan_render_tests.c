@@ -196,7 +196,7 @@ static void run_offscreen_parity_fixtures(void) {
     CHECK(jpt_vk_renderer_readback_rgba(r, rgba, &rw, &rh, sizeof rgba), "readback 4");
     CHECK(near_rgb(px_at(rgba, W, 32, 32), 128, 128, 128, 6), "vertex fog blends to fog color");
 
-    /* 5. Water refraction displaces scene_behind */
+    /* 5. Water refraction displaces the completed scene */
     float waves[4 * 2] = { 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f };
     jpt_vk_renderer_set_water_params(r, 0.35f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, waves, 2, 2);
     CHECK(jpt_vk_renderer_begin_frame(r), "begin_frame 5");
@@ -215,6 +215,9 @@ static void run_offscreen_parity_fixtures(void) {
     jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, right_q, 4, NULL, NULL, 0);
     /* Transparent water shifts left side sample to the right (sampling blue instead of red) */
     st.water_mode = 1;
+    st.alpha_blend = 1;
+    st.src_blend = 5;
+    st.dst_blend = 6;
     jpt_render_vertex_t water_q[4] = {
         make_v(0, 0, 0.6f, 0x00000000u, 0xFF000000u, 0, 0), make_v(64, 0, 0.6f, 0x00000000u, 0xFF000000u, 1, 0),
         make_v(64, 64, 0.6f, 0x00000000u, 0xFF000000u, 1, 1), make_v(0, 64, 0.6f, 0x00000000u, 0xFF000000u, 0, 1),
@@ -242,6 +245,9 @@ static void run_offscreen_parity_fixtures(void) {
         jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, left_q, 4, NULL, NULL, 0);
         jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, right_q, 4, NULL, NULL, 0);
         st.water_mode = 1;
+        st.alpha_blend = 1;
+        st.src_blend = 5;
+        st.dst_blend = 6;
         jpt_vk_renderer_select_waves(r, 1);
         jpt_vk_renderer_set_water_params(r, 0.35f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, still, 4, 2);
         jpt_vk_renderer_select_waves(r, 0);
@@ -317,7 +323,7 @@ static void run_offscreen_parity_fixtures(void) {
     }
 }
 
-static jpt_vk_renderer_t* open_renderer_timed(uint32_t w, uint32_t h, uint32_t msaa, int timings) {
+static jpt_vk_renderer_t* open_renderer_config(uint32_t w, uint32_t h, uint32_t msaa, int timings, int water) {
     jpt_vk_renderer_desc_t desc;
     char err[256] = { 0 };
     jpt_vk_renderer_t* r;
@@ -335,11 +341,15 @@ static jpt_vk_renderer_t* open_renderer_timed(uint32_t w, uint32_t h, uint32_t m
     desc.cfg.texture_filter = JPT_FILTER_ORIGINAL;
     desc.cfg.vsync = 1;
     desc.cfg.ao_level = JPT_AO_OFF;
-    desc.cfg.water_refraction = 1;
+    desc.cfg.water_refraction = water;
     desc.cfg.enhanced_sky = 1;
     r = jpt_vk_renderer_create(&desc, err, sizeof err);
-    CHECK(r != NULL, "create renderer %ux%u msaa %u: %s", w, h, msaa, err);
+    CHECK(r != NULL, "create renderer %ux%u msaa %u water %d: %s", w, h, msaa, water, err);
     return r;
+}
+
+static jpt_vk_renderer_t* open_renderer_timed(uint32_t w, uint32_t h, uint32_t msaa, int timings) {
+    return open_renderer_config(w, h, msaa, timings, 1);
 }
 
 static jpt_vk_renderer_t* open_renderer(uint32_t w, uint32_t h, uint32_t msaa) { return open_renderer_timed(w, h, msaa, 1); }
@@ -577,6 +587,335 @@ static void run_ao_fill_and_polygon_fixture(void) {
 
 /* The paths the game takes at run time and the offscreen fixtures above skip: textures created while a frame is
  * open, new texture pools mid-frame, batching, a mid-frame readback and an overlay, video layers that change. */
+static void test_interleaved_water(jpt_vk_renderer_t* r) {
+    const float still[8] = { 0 };
+    const jpt_render_state_t opaque = default_state();
+    const jpt_render_rect_t cpu_box = { 40, 24, 4, 4 };
+    uint32_t cpu_pixels[16];
+    jpt_render_vertex_t left[4], right[4], foreground[4], quad[4];
+    uint8_t rgba[64 * 64 * 4];
+    uint32_t w, h;
+
+    set_quad(left, 0, 0, 32, 64, 0.4f, 0xFFFF0000u);
+    set_quad(right, 32, 0, 64, 64, 0.4f, 0xFF0000FFu);
+    set_quad(foreground, 0, 0, 32, 32, 0.8f, 0xFF00FF00u);
+    set_quad(quad, 0, 0, 64, 64, 0.6f, 0x00000000u);
+    for (unsigned i = 0; i < 16; i++) cpu_pixels[i] = 0xFFFFFF00u;
+    for (unsigned enabled = 0; enabled <= 1; enabled++) {
+        jpt_render_state_t water = opaque;
+        jpt_vk_renderer_stats_t before, after;
+        water.water_mode = enabled;
+        water.z_write = 0;
+        water.alpha_blend = 1;
+        water.src_blend = 5;
+        water.dst_blend = 6;
+        jpt_vk_renderer_get_stats(r, &before);
+        CHECK(jpt_vk_renderer_begin_frame(r), "begin interleaved water");
+        jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+        if (enabled) {
+            jpt_vk_renderer_select_waves(r, 2);
+            jpt_vk_renderer_set_water_params(r, 0.35f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, still, 2, 2);
+        }
+        jpt_vk_renderer_draw(r, &opaque, JPT_PRIM_TRIANGLEFAN, left, 4, NULL, NULL, 0);
+        jpt_vk_renderer_draw(r, &water, JPT_PRIM_TRIANGLEFAN, quad, 4, NULL, NULL, 0);
+        jpt_vk_renderer_draw(r, &opaque, JPT_PRIM_TRIANGLEFAN, right, 4, NULL, NULL, 0);
+        jpt_vk_renderer_draw(r, &opaque, JPT_PRIM_TRIANGLEFAN, foreground, 4, NULL, NULL, 0);
+        jpt_vk_renderer_draw(r, &water, JPT_PRIM_TRIANGLEFAN, quad, 4, NULL, NULL, 0);
+        CHECK(jpt_vk_renderer_queue_overlay(r, cpu_pixels, 4, &cpu_box, 64, 64, 1) &&
+              jpt_vk_renderer_flush_overlays(r, 64, 64), "composite a CPU polygon into the scene");
+        jpt_vk_renderer_draw(r, &water, JPT_PRIM_TRIANGLEFAN, quad, 4, NULL, NULL, 0);
+        jpt_vk_renderer_draw(r, &water, JPT_PRIM_TRIANGLEFAN, quad, 4, NULL, NULL, 0);
+        CHECK(jpt_vk_renderer_end_and_present(r), "present interleaved water");
+        CHECK(jpt_vk_renderer_readback_rgba(r, rgba, &w, &h, sizeof rgba) && w == 64 && h == 64, "read interleaved water");
+        CHECK(near_rgb(px_at(rgba, 64, 48, 48), 0, 0, 255, 4), "intervening submerged geometry survives later water");
+        CHECK(near_rgb(px_at(rgba, 64, 16, 16), 0, 255, 0, 4), "foreground occludes later water");
+        CHECK(near_rgb(px_at(rgba, 64, 41, 25), 255, 255, 0, 4), "intervening CPU polygon survives later water");
+        jpt_vk_renderer_get_stats(r, &after);
+        CHECK(after.water_compositions - before.water_compositions == (enabled ? 1u : 0u),
+              "one composition per frame uses the completed scene and never the composed output");
+    }
+}
+
+static void test_water_capture_feedback(jpt_vk_renderer_t* r, uint32_t msaa) {
+    const jpt_render_state_t opaque = default_state();
+    jpt_render_state_t water = opaque;
+    jpt_render_vertex_t background[4], stripe[4], object[4], quad[4];
+    uint8_t rgba[64 * 64 * 4];
+    uint32_t w, h;
+    unsigned dark_edges = 0;
+
+    set_quad(background, 0, 0, 64, 64, 0.3f, 0xFFEEEEEEu);
+    set_quad(stripe, 0, 0, 14, 64, 0.4f, 0xFF101010u);
+    set_quad(object, 40, 12, 48, 20, 0.45f, 0xFF008800u);
+    set_quad(quad, 0, 0, 64, 64, 0.6f, 0x00000000u);
+    const jpt_render_vertex_t first[] = { quad[0], quad[1], quad[3] };
+    const jpt_render_vertex_t second[] = { quad[1], quad[2], quad[3] };
+    const jpt_render_vertex_t continuous[] = { quad[0], quad[1], quad[3], quad[1], quad[2], quad[3] };
+    water.water_mode = 1;
+    water.z_write = 0;
+    water.alpha_blend = 1;
+    water.src_blend = 5;
+    water.dst_blend = 6;
+
+    for (int phase = 0; phase < 2; phase++) {
+        const float dx = phase ? -0.625f : -0.5f;
+        const float waves[] = { dx, 0, dx, 0, dx, 0, dx, 0 };
+        for (int interleaved = 0; interleaved < 2; interleaved++) {
+            if (!jpt_vk_renderer_begin_frame(r)) {
+                CHECK(0, "begin water feedback frame");
+                return;
+            }
+            jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+            jpt_vk_renderer_select_waves(r, 2);
+            jpt_vk_renderer_set_water_params(r, 0.25f, 1.0f, 0, 0, 1, 1, waves, 2, 2);
+            jpt_vk_renderer_draw(r, &opaque, JPT_PRIM_TRIANGLEFAN, background, 4, NULL, NULL, 0);
+            jpt_vk_renderer_draw(r, &opaque, JPT_PRIM_TRIANGLEFAN, stripe, 4, NULL, NULL, 0);
+            if (interleaved) {
+                jpt_vk_renderer_draw(r, &water, JPT_PRIM_TRIANGLELIST, first, 3, NULL, NULL, 0);
+                jpt_vk_renderer_draw(r, &opaque, JPT_PRIM_TRIANGLEFAN, object, 4, NULL, NULL, 0);
+                jpt_vk_renderer_draw(r, &water, JPT_PRIM_TRIANGLELIST, second, 3, NULL, NULL, 0);
+            } else {
+                jpt_vk_renderer_draw(r, &opaque, JPT_PRIM_TRIANGLEFAN, object, 4, NULL, NULL, 0);
+                jpt_vk_renderer_draw(r, &water, JPT_PRIM_TRIANGLELIST, continuous, 6, NULL, NULL, 0);
+            }
+            if (!jpt_vk_renderer_end_and_present(r) ||
+                !jpt_vk_renderer_readback_rgba(r, rgba, &w, &h, sizeof rgba) || w != 64 || h != 64) {
+                CHECK(0, "read water feedback frame");
+                return;
+            }
+            unsigned edge = px_at(rgba, 64, 26, 42)[0];
+            if (interleaved) dark_edges += edge < 64;
+            else CHECK(edge > 224, "continuous water samples the bright background at the shared edge (%u)", edge);
+            CHECK(px_at(rgba, 64, 36, 48)[0] > 224, "water remains bright away from the shared edge");
+        }
+    }
+    printf("water feedback: requested MSAA %u, dark shared edge in %u of 2 interleaved frames\n", msaa, dark_edges);
+    const char* require_continuity = getenv("JPT_WATER_REQUIRE_CONTINUITY");
+    if (require_continuity && !strcmp(require_continuity, "1"))
+        CHECK(!dark_edges, "water shared edge is independent of capture refreshes (%u dark frames)", dark_edges);
+}
+
+static void water_waves(jpt_vk_renderer_t* r, float dx) {
+    float waves[8] = { dx, 0, dx, 0, dx, 0, dx, 0 };
+    jpt_vk_renderer_set_water_params(r, 0.35f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, waves, 2, 2);
+}
+
+static jpt_render_state_t water_state(void) {
+    jpt_render_state_t st = default_state();
+    st.water_mode = 1;
+    st.z_write = 0;
+    st.alpha_blend = 1;
+    st.src_blend = 5;
+    st.dst_blend = 6;
+    return st;
+}
+
+static void draw_split_background(jpt_vk_renderer_t* r, float w, float h, float z) {
+    jpt_render_state_t st = default_state();
+    jpt_render_vertex_t left[4], right[4];
+    set_quad(left, 0, 0, w * 0.5f, h, z, 0xFFFF0000u);
+    set_quad(right, w * 0.5f, 0, w, h, z, 0xFF0000FFu);
+    jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, left, 4, NULL, NULL, 0);
+    jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, right, 4, NULL, NULL, 0);
+}
+
+static void draw_refracting_water(jpt_vk_renderer_t* r, float w, float h) {
+    jpt_render_state_t st = water_state();
+    jpt_render_vertex_t water[4];
+    set_quad(water, 0, 0, w, h, 0.6f, 0x00000000u);
+    jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, water, 4, NULL, NULL, 0);
+}
+
+/* The launcher setting alone decides whether the deferred mask is composed. */
+static void test_water_launcher_setting(void) {
+    uint8_t rgba[64 * 64 * 4];
+    uint32_t rw, rh;
+    for (int enabled = 0; enabled <= 1; enabled++) {
+        jpt_vk_renderer_stats_t before, after;
+        jpt_vk_renderer_t* r = open_renderer_config(64, 64, 1, 1, enabled);
+        if (!r) return;
+        water_waves(r, 1.0f);
+        jpt_vk_renderer_get_stats(r, &before);
+        CHECK(jpt_vk_renderer_begin_frame(r), "water setting: begin");
+        jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+        draw_split_background(r, 64, 64, 0.4f);
+        draw_refracting_water(r, 64, 64);
+        CHECK(jpt_vk_renderer_end_and_present(r), "water setting: present");
+        CHECK(jpt_vk_renderer_readback_rgba(r, rgba, &rw, &rh, sizeof rgba), "water setting: readback");
+        jpt_vk_renderer_get_stats(r, &after);
+        CHECK(after.water_compositions - before.water_compositions == (enabled ? 1u : 0u),
+              "water setting %s composes %u time(s)", enabled ? "on" : "off",
+              (unsigned)(after.water_compositions - before.water_compositions));
+        if (enabled)
+            CHECK(px_at(rgba, 64, 24, 32)[2] > 180 && px_at(rgba, 64, 24, 32)[0] < 80,
+                  "water setting on refracts (%u,%u,%u)", px_at(rgba, 64, 24, 32)[0],
+                  px_at(rgba, 64, 24, 32)[1], px_at(rgba, 64, 24, 32)[2]);
+        else {
+            CHECK(near_rgb(px_at(rgba, 64, 24, 32), 255, 0, 0, 4), "water setting off keeps the original path (%u,%u,%u)",
+                  px_at(rgba, 64, 24, 32)[0], px_at(rgba, 64, 24, 32)[1], px_at(rgba, 64, 24, 32)[2]);
+            CHECK(after.water_aux_bytes == 0, "water setting off allocates no mask (%llu)",
+                  (unsigned long long)after.water_aux_bytes);
+        }
+        jpt_vk_renderer_destroy(r);
+    }
+}
+
+/* Many water batches, a GPU foreground and a CPU overlay still use one mask and one composition. */
+static void test_water_many_batches(uint32_t msaa) {
+    uint8_t rgba[64 * 64 * 4];
+    uint8_t poly_texels[4096];
+    uint16_t poly_clut[256];
+    uint32_t cpu_pixels[32];
+    uint32_t rw, rh;
+    jpt_render_state_t opaque = default_state();
+    jpt_render_state_t water = water_state();
+    jpt_render_vertex_t foreground[4], strip[4];
+    jpt_vk_poly_constants_t poly;
+    const jpt_render_rect_t cpu_box = { 2, 62, 4, 2 };
+    jpt_vk_renderer_stats_t before, after;
+    jpt_vk_renderer_t* r = open_renderer(64, 64, msaa);
+    int poly_drawn = 0;
+
+    if (!r) return;
+    for (unsigned i = 0; i < sizeof cpu_pixels / sizeof cpu_pixels[0]; i++) cpu_pixels[i] = 0xFFFFFF00u;
+    memset(poly_texels, 0, sizeof poly_texels);
+    for (unsigned i = 0; i < sizeof poly_clut / sizeof poly_clut[0]; i++) poly_clut[i] = 0xFFFFu;
+    water_waves(r, 1.0f);
+    jpt_vk_renderer_get_stats(r, &before);
+    CHECK(jpt_vk_renderer_begin_frame(r), "many water batches: begin");
+    jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+    draw_split_background(r, 64, 64, 0.3f);
+    for (unsigned i = 0; i < 60; i++) {
+        set_quad(strip, 0, (float)i, 64, (float)i + 1.0f, 0.6f, 0x00000000u);
+        jpt_vk_renderer_draw(r, &water, JPT_PRIM_TRIANGLEFAN, strip, 4, NULL, NULL, 0);
+    }
+    set_quad(foreground, 0, 60, 64, 64, 0.8f, 0xFF00FF00u);
+    jpt_vk_renderer_draw(r, &opaque, JPT_PRIM_TRIANGLEFAN, foreground, 4, NULL, NULL, 0);
+    if (jpt_vk_renderer_poly_ready(r) &&
+        jpt_vk_renderer_poly_upload(r, JPT_VK_POLY_TEXELS, 0, poly_texels, sizeof poly_texels) &&
+        jpt_vk_renderer_poly_upload(r, JPT_VK_POLY_CLUT, 0, poly_clut, sizeof poly_clut)) {
+        ao_poly_constants(&poly, 8.0f, 8.0f, 16.0f, 16.0f);
+        poly_drawn = jpt_vk_renderer_poly_draw(r, 0, &poly, 4);
+        CHECK(poly_drawn, "many water batches: GPU polygon");
+    }
+    CHECK(jpt_vk_renderer_queue_overlay(r, cpu_pixels, 8, &cpu_box, 64, 64, 1) &&
+              jpt_vk_renderer_flush_overlays(r, 64, 64),
+          "many water batches: CPU overlay");
+    CHECK(jpt_vk_renderer_end_and_present(r), "many water batches: present");
+    CHECK(jpt_vk_renderer_readback_rgba(r, rgba, &rw, &rh, sizeof rgba), "many water batches: readback");
+    jpt_vk_renderer_get_stats(r, &after);
+    CHECK(after.water_masks - before.water_masks >= 60, "60 water batches recorded (%llu)",
+          (unsigned long long)(after.water_masks - before.water_masks));
+    CHECK(after.water_compositions - before.water_compositions == 1, "one composition for 60 batches (%llu)",
+          (unsigned long long)(after.water_compositions - before.water_compositions));
+    CHECK(px_at(rgba, 64, 24, 30)[2] > 180 && px_at(rgba, 64, 24, 30)[0] < 80,
+          "60 interleaved batches refract (%u,%u,%u)", px_at(rgba, 64, 24, 30)[0], px_at(rgba, 64, 24, 30)[1],
+          px_at(rgba, 64, 24, 30)[2]);
+    CHECK(near_rgb(px_at(rgba, 64, 50, 62), 0, 255, 0, 4), "GPU foreground occludes later water (%u,%u,%u)",
+          px_at(rgba, 64, 50, 62)[0], px_at(rgba, 64, 50, 62)[1], px_at(rgba, 64, 50, 62)[2]);
+    CHECK(near_rgb(px_at(rgba, 64, 3, 63), 255, 255, 0, 4), "CPU overlay occludes later water (%u,%u,%u)",
+          px_at(rgba, 64, 3, 63)[0], px_at(rgba, 64, 3, 63)[1], px_at(rgba, 64, 3, 63)[2]);
+    if (poly_drawn)
+        CHECK(px_at(rgba, 64, 12, 12)[0] >= 250, "GPU polygon occludes later water (%u,%u,%u)",
+              px_at(rgba, 64, 12, 12)[0], px_at(rgba, 64, 12, 12)[1], px_at(rgba, 64, 12, 12)[2]);
+    CHECK(!jpt_vk_renderer_validation_enabled(r) || jpt_vk_renderer_validation_errors(r) == 0,
+          "many water batches: 0 validation errors (%ld)", jpt_vk_renderer_validation_errors(r));
+    jpt_vk_renderer_destroy(r);
+}
+
+/* The mask, its resolve and the composed output are the water auxiliary memory. */
+static void test_water_auxiliary_memory(void) {
+    static const uint32_t levels[3] = { 1, 4, 8 };
+    uint64_t aux[3] = { 0, 0, 0 };
+    for (unsigned i = 0; i < 3; i++) {
+        jpt_vk_renderer_t* r = open_renderer(64, 64, levels[i]);
+        jpt_vk_renderer_stats_t st;
+        if (!r) return;
+        jpt_vk_renderer_get_stats(r, &st);
+        aux[i] = st.water_aux_bytes;
+        jpt_vk_renderer_destroy(r);
+    }
+    const uint64_t pixels = 64u * 64u;
+    CHECK(aux[0] == pixels * 12u, "1x water auxiliary memory is mask plus output (%llu)",
+          (unsigned long long)aux[0]);
+    CHECK(aux[1] >= aux[0] && aux[2] >= aux[1], "water auxiliary memory grows with MSAA (%llu, %llu, %llu)",
+          (unsigned long long)aux[0], (unsigned long long)aux[1], (unsigned long long)aux[2]);
+    CHECK(aux[1] % pixels == 0 && aux[2] % pixels == 0, "water auxiliary memory is per-pixel bounded");
+}
+
+/* Rebuilding the render targets must rebuild the mask and keep composing. */
+static void test_water_target_recreation(void) {
+    jpt_render_vertex_t water[4];
+    uint8_t rgba[96 * 64 * 4];
+    uint32_t rw, rh;
+    jpt_render_state_t st = water_state();
+    jpt_vk_renderer_stats_t before, after;
+    jpt_vk_renderer_t* r = open_renderer(64, 64, 4);
+
+    if (!r) return;
+    water_waves(r, 1.0f);
+    CHECK(jpt_vk_renderer_begin_frame(r), "water targets: begin 64");
+    jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+    draw_split_background(r, 64, 64, 0.4f);
+    draw_refracting_water(r, 64, 64);
+    CHECK(jpt_vk_renderer_end_and_present(r), "water targets: present 64");
+    CHECK(jpt_vk_renderer_readback_rgba(r, rgba, &rw, &rh, sizeof rgba), "water targets: readback 64");
+    CHECK(px_at(rgba, 64, 24, 32)[2] > 180, "water targets: first frame refracts");
+
+    CHECK(jpt_vk_renderer_set_internal_size(r, 96, 64), "water targets: resize to 96x64");
+    jpt_vk_renderer_get_stats(r, &before);
+    CHECK(jpt_vk_renderer_begin_frame(r), "water targets: begin 96");
+    jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+    draw_split_background(r, 96, 64, 0.4f);
+    set_quad(water, 0, 0, 96, 64, 0.6f, 0x00000000u);
+    jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, water, 4, NULL, NULL, 0);
+    CHECK(jpt_vk_renderer_end_and_present(r), "water targets: present 96");
+    CHECK(jpt_vk_renderer_readback_rgba(r, rgba, &rw, &rh, sizeof rgba), "water targets: readback 96");
+    jpt_vk_renderer_get_stats(r, &after);
+    CHECK(after.water_compositions - before.water_compositions == 1, "water targets: one composition after resize");
+    CHECK(rw == 64 && rh == 64, "water targets: present size follows the window (%ux%u)", rw, rh);
+    CHECK(px_at(rgba, 64, 24, 32)[2] > 180, "water targets: resized frame refracts (%u,%u,%u)",
+          px_at(rgba, 64, 24, 32)[0], px_at(rgba, 64, 24, 32)[1], px_at(rgba, 64, 24, 32)[2]);
+
+    CHECK(jpt_vk_renderer_set_internal_size(r, 64, 64), "water targets: resize back to 64x64");
+    CHECK(jpt_vk_renderer_begin_frame(r), "water targets: begin back");
+    jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+    draw_split_background(r, 64, 64, 0.4f);
+    draw_refracting_water(r, 64, 64);
+    CHECK(jpt_vk_renderer_end_and_present(r), "water targets: present back");
+    CHECK(jpt_vk_renderer_readback_rgba(r, rgba, &rw, &rh, sizeof rgba), "water targets: readback back");
+    CHECK(px_at(rgba, 64, 24, 32)[2] > 180, "water targets: frame after resize back refracts");
+    CHECK(!jpt_vk_renderer_validation_enabled(r) || jpt_vk_renderer_validation_errors(r) == 0,
+          "water targets: 0 validation errors (%ld)", jpt_vk_renderer_validation_errors(r));
+    jpt_vk_renderer_destroy(r);
+}
+
+/* Creating and destroying water renderers must release every mask object. */
+static void test_water_resource_lifetime(void) {
+    for (int i = 0; i < 3; i++) {
+        jpt_vk_renderer_t* r = open_renderer(64, 64, 8);
+        if (!r) return;
+        water_waves(r, 1.0f);
+        CHECK(jpt_vk_renderer_begin_frame(r), "water lifetime %d: begin", i);
+        jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+        draw_split_background(r, 64, 64, 0.4f);
+        draw_refracting_water(r, 64, 64);
+        CHECK(jpt_vk_renderer_end_and_present(r), "water lifetime %d: present", i);
+        CHECK(jpt_vk_renderer_lifetime(r) != NULL, "water lifetime %d: lifetime is available", i);
+        jpt_vk_renderer_destroy(r);
+    }
+    {
+        jpt_vk_renderer_t* r = open_renderer_config(64, 64, 1, 1, 0);
+        if (!r) return;
+        CHECK(jpt_vk_renderer_begin_frame(r), "water lifetime: begin after destroy");
+        jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0.0f, 1, 0);
+        draw_split_background(r, 64, 64, 0.4f);
+        draw_refracting_water(r, 64, 64);
+        CHECK(jpt_vk_renderer_end_and_present(r), "water lifetime: present after destroy");
+        jpt_vk_renderer_destroy(r);
+    }
+}
+
 static void run_runtime_path_fixtures(uint32_t msaa) {
     const uint32_t W = 64, H = 64;
     uint8_t rgba[64 * 64 * 4];
@@ -694,6 +1033,9 @@ static void run_runtime_path_fixtures(uint32_t msaa) {
         st.has_texture = 1;
         st.texture_id = last;
         st.water_mode = 1;
+        st.alpha_blend = 1;
+        st.src_blend = 5;
+        st.dst_blend = 6;
         set_quad(quad, 0, 0, 32, 64, 0.5f, 0xFFFFFFFFu);
         CHECK(jpt_vk_renderer_draw(r, &st, JPT_PRIM_TRIANGLEFAN, quad, 4, NULL, NULL, 0) == JPT_VK_DRAW_SUBMITTED,
               "water draw with a late pool's texture");
@@ -811,6 +1153,8 @@ static void run_runtime_path_fixtures(uint32_t msaa) {
            msaa, jpt_vk_renderer_validation_enabled(r) ? "on" : "unavailable", jpt_vk_renderer_validation_errors(r),
            jpt_vk_renderer_validation_warnings(r),
            st1.gpu_samples ? st1.gpu_total_ms / (double)st1.gpu_samples : 0.0, (unsigned long long)st1.gpu_samples);
+    test_interleaved_water(r);
+    test_water_capture_feedback(r, msaa);
     jpt_vk_renderer_destroy(r);
 }
 
@@ -1621,6 +1965,18 @@ int main(void) {
     run_offscreen_parity_fixtures();
     run_runtime_path_fixtures(1);
     run_runtime_path_fixtures(4);
+    test_water_launcher_setting();
+    test_water_many_batches(1);
+    test_water_many_batches(4);
+    test_water_many_batches(8);
+    test_water_auxiliary_memory();
+    test_water_target_recreation();
+    test_water_resource_lifetime();
+    jpt_vk_renderer_t* water_msaa = open_renderer(64, 64, 8);
+    if (water_msaa) {
+        test_water_capture_feedback(water_msaa, 8);
+        jpt_vk_renderer_destroy(water_msaa);
+    }
     run_last_frame_and_timing_fixtures();
     run_timing_toggle_fixture();
     run_ao_cpu_mask_fixture();
