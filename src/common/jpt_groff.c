@@ -470,6 +470,7 @@ static void add_script(jpt_groff_report_t* report, const char* class_name, const
 static void describe_scripts(const jpt_groff_t* g, const record_t* values, const char* name, jpt_groff_report_t* report) {
     add_script(report, text_property(g, values, NAME_SCRIPT), name, 0);
     if (!values || values->type != VALUE_OBJECT) return;
+    if (whole(g, values, NAME_ACTION) == 99) add_script(report, text_property(g, values, NAME_SCRIPT_AT), name, 1);
     for (uint32_t i = 0; i < values->child_count; i++) {
         const record_t* child = record_of(g, rd(values->v.children + (size_t)i * 8));
         if (child && child->type == VALUE_OBJECT && child->name == NAME_TRIGGER_ACTION && whole(g, child, NAME_ACTION) == 99)

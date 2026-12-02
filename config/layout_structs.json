@@ -1734,6 +1734,15 @@
     "script_engine.c"
    ],
    "class": "CRaster"
+  },
+  {
+   "names": [
+    "CONTROL_WAIT"
+   ],
+   "files": [
+    "gamepad_menu.c"
+   ],
+   "class": "CControlsWnd"
   }
  ],
  "sets": {

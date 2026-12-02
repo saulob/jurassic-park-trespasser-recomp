@@ -64,6 +64,7 @@
 #define GUN_AMMO 0x6Cu
 #define VF_DEAD 0x1FCu /* CAnimate::bDead: its hit points at or below zero */
 #define NAME_MAX 256u
+#define RECENT_ENTRIES 16u
 #define RASTER_WIDTH 0x08u
 #define RASTER_HEIGHT 0x0Cu
 #define SINPUT_ROTATE_X 0x04u
@@ -94,7 +95,44 @@ static struct {
     int bypass_transition; /* the host starts a queued transition: its wrapper must not ask the scripts again */
     uint32_t user_vk[JPT_SCRIPT_USER_KEYS];
     uint32_t held, hit;
+    int depth;         /* script code running, nested entries counted */
+    guest_regs_t regs; /* the game's registers when the outermost entry began */
+    struct {
+        char owner[40], callback[28];
+        uint32_t func; /* the lifted function it ran inside */
+        int depth;
+    } recent[RECENT_ENTRIES];
+    unsigned entries;
 } S;
+
+/* Scripts run inside game functions (the input read returns its SInput in eax, a bite and the player's movement go on after
+ * them): what their natives' calls into the game leave in the registers must not reach the function they interrupted. */
+static void script_enter(void* user, const char* owner, const char* callback) {
+    const unsigned k = S.entries++ % RECENT_ENTRIES;
+    (void)user;
+    snprintf(S.recent[k].owner, sizeof S.recent[k].owner, "%s", owner ? owner : "");
+    snprintf(S.recent[k].callback, sizeof S.recent[k].callback, "%s", callback ? callback : "");
+    S.recent[k].func = g_cur_func;
+    S.recent[k].depth = S.depth;
+    if (S.depth++ == 0) guest_regs_save(&S.regs);
+}
+
+int script_engine_recent(char* out, int cap) {
+    int used = 0;
+    if (!S.entries || cap <= 0) return 0;
+    used += snprintf(out, (size_t)cap, "  script code %s; last script entries (newest first):\n", S.depth ? "running" : "not running");
+    for (unsigned i = 1; i <= RECENT_ENTRIES && i <= S.entries && used < cap; i++) {
+        const unsigned k = (S.entries - i) % RECENT_ENTRIES;
+        used += snprintf(out + used, (size_t)(cap - used), "    %*s%s %s inside sub_%08X\n", 2 * S.recent[k].depth, "", S.recent[k].owner,
+                         S.recent[k].callback, S.recent[k].func);
+    }
+    return used < cap ? used : cap - 1;
+}
+
+static void script_leave(void* user) {
+    (void)user;
+    if (S.depth > 0 && --S.depth == 0) guest_regs_restore(&S.regs);
+}
 
 static uint32_t instance_of(uint32_t handle) {
     uint32_t world, instance = 0;
@@ -212,6 +250,11 @@ static uint32_t inventory_object(void* user, uint32_t handle, int slot) {
     if (!instance || slot < 0 || slot > 1 || !guest_read32(instance + PLAYER_BELT + 4u * (uint32_t)slot, &object)) return 0;
     item = handle_of(object);
     return item && instance_of(item) ? item : 0;
+}
+
+static int groff_transform(void* user, const char* name, float position[3], float euler[3], float* scale) {
+    (void)user;
+    return level_actions_groff_transform(name, position, euler, scale);
 }
 
 static int physics_active(void* user, uint32_t handle, int on) {
@@ -555,6 +598,8 @@ static void jump_voice(void) {
 
 void script_engine_install(void) {
     if (!jpt_custom_level_active()) return;
+    S.engine.enter = script_enter;
+    S.engine.leave = script_leave;
     S.engine.native_type = native_type;
     S.engine.find = find;
     S.engine.placement = placement;
@@ -580,6 +625,7 @@ void script_engine_install(void) {
     S.engine.game_completed = game_completed;
     S.engine.physics_active = physics_active;
     S.engine.inventory_object = inventory_object;
+    S.engine.groff_transform = groff_transform;
     jpt_level_scripts_set_engine(&S.engine);
     if (!guest_override_install(BITE_ACT, bite_act, &S.bite) || !guest_override_install(FEINT_ACT, feint_act, &S.feint))
         host_log("custom-level", "warning: the AI's bite and feint actions could not be hooked: OnActBite is not called");

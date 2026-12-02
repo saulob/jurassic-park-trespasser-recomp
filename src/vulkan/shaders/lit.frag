@@ -31,6 +31,7 @@ const uint F_TEX_ALPHA = 2u;
 const uint F_KEY_TEST = 4u;
 const uint F_ALPHA_TEST = 8u;
 const uint F_FOG = 16u;
+const uint F_BLEND_CLEAR = 2048u;
 
 #ifdef JPT_BINDLESS
 /* Bindless layer word: slice in bits 0-10, the texture's descriptor index in bits 11-19 and 29-31. */
@@ -477,6 +478,7 @@ vec4 lit_color() {
     c.rgb = mix(over, mix(in_dark.rgb, in_full.rgb, shown), t.rgb);
     c.a = ((tf & F_TEX_ALPHA) != 0u) ? t.a : in_dark.a;
     if (((flags & F_ALPHA_TEST) != 0u) && !alpha_pass(c.a)) discard;
+    if (((flags & F_BLEND_CLEAR) != 0u) && c.a < 0.5 / 255.0) discard;
     if ((flags & F_FOG) != 0u) c.rgb = mix(pc.fog_color.rgb, c.rgb, clamp(in_full.a, 0.0, 1.0));
     return clamp(c, 0.0, 1.0);
 }

@@ -31,6 +31,7 @@ const uint F_TEX_ALPHA = 2u;
 const uint F_KEY_TEST = 4u;
 const uint F_ALPHA_TEST = 8u;
 const uint F_FOG = 16u;
+const uint F_BLEND_CLEAR = 2048u;
 const uint F_SPECULAR = 32u;
 const uint F_FLAT = 64u;
 const uint F_DEBUG_TEXTURE = 128u;
@@ -494,6 +495,7 @@ vec4 fixed_color(float fog) {
 
     if ((flags & F_SPECULAR) != 0u) c.rgb += s;
     if (((flags & F_ALPHA_TEST) != 0u) && !alpha_pass(c.a)) discard;
+    if (((flags & F_BLEND_CLEAR) != 0u) && c.a < 0.5 / 255.0) discard;
     if ((flags & F_FOG) != 0u) c.rgb = mix(pc.fog_color.rgb, c.rgb, clamp(fog, 0.0, 1.0));
     return clamp(c, 0.0, 1.0);
 }

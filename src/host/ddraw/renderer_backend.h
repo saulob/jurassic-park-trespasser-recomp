@@ -130,6 +130,8 @@ int renderer_backend_startup(void);
 void renderer_backend_reset_for_test(int suppress_assert);
 
 const jpt_win_renderer_state_t* renderer_backend_state(void);
+/* DEBUG_SAULO: the render census's hooks on every draw, flip and level load (src/host/render_census.c). */
+void renderer_backend_set_census(void (*draw)(const d3d_device_t*, DWORD, const void*, DWORD), void (*flip)(void), void (*level)(void));
 jpt_renderer_t renderer_backend_requested(void);
 jpt_renderer_t renderer_backend_chosen(void);
 jpt_renderer_t renderer_backend_active(void);

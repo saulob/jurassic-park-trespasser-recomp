@@ -115,6 +115,7 @@ public:
         ReadLevels();
         ReadFmIni();
         ReadAtxFiles();
+        ReadAtxRain();
         FinishLevels();
         ReadSettings();
         FindDependencies();
@@ -826,6 +827,43 @@ private:
         if (files.empty() || !ReadText(files[0], kIniLimit, text)) return false;
         const IniFile ini = ParseIni(text);
         return std::any_of(ini.entries.begin(), ini.entries.end(), [key](const IniEntry& e) { return SameText(e.key, key) && std::atoi(e.value.c_str()) != 0; });
+    }
+
+    // GetPrivateProfileInt and ATX's float reader over one section: the first entry of the key, else the default.
+    static double IniNumber(const IniFile& ini, const char* section, const char* key, double fallback, bool whole) {
+        for (const IniEntry& e : ini.entries)
+            if (SameText(e.section, section) && SameText(e.key, key)) return whole ? static_cast<double>(std::strtol(e.value.c_str(), nullptr, 10)) : std::strtod(e.value.c_str(), nullptr);
+        return fallback;
+    }
+
+    void ReadAtxRain() {
+        std::string text, path;
+        const std::vector<std::string> configs = FilesNamed("ATXconfig.ini");
+        if (!configs.empty() && ReadText(configs[0], kIniLimit, text)) {
+            const IniFile ini = ParseIni(text);
+            const bool section = std::any_of(ini.entries.begin(), ini.entries.end(), [](const IniEntry& e) { return SameText(e.section, "RainEffect"); });
+            static constexpr struct {
+                const char* key;
+                double fallback;
+                bool whole;
+            } kRain[] = {{"FeatureEnabled", 0, true},       {"ToggledOn", 0, true},           {"DefaultRadius", 30, false},
+                         {"DefaultMaxCeiling", 15, false},  {"DefaultMinCeiling", 13, false}, {"DefaultDropInterval", 100, true},
+                         {"DefaultDropsPerGroup", 200, true}, {"DefaultThreshold", 0.5, false}, {"DefaultParam7", 0.5, false}};
+            for (const auto& k : kRain)
+                if (section) a_.rain.push_back(IniNumber(ini, "RainEffect", k.key, k.fallback, k.whole));
+        }
+        if (AtxFile("RNE/default.ini", path) != Lookup::kFound || !ReadText(path, kIniLimit, text)) return;
+        const IniFile ini = ParseIni(text);
+        const auto whole = [&ini](const char* key) { return static_cast<long>(IniNumber(ini, "CParticles", key, 0, true)); };
+        double type = 2;
+        if (whole("Solid")) type = 0;
+        if (whole("Dust")) type = 1;
+        const double colour = static_cast<double>((whole("R") << 16 & 0xFF0000) | (whole("G") << 8 & 0xFF00) | (whole("B") & 0xFF));
+        a_.rain_particles = {type, colour, static_cast<double>(whole("UnknownFloat") & 1), static_cast<double>(whole("Log") & 1), static_cast<double>(whole("Priority")),
+                             IniNumber(ini, "CParticles", "UnknownFloat", 0.25, false)};
+        static constexpr const char* kQualities[] = {"Number", "UnknownEuler", "Size", "Length", "Velocity", "Lifespan", "StuckGravity", "Gravity", "Spread", "Threshold"};
+        for (const char* section : {"CParticlesMin", "CParticlesMax"})
+            for (const char* key : kQualities) a_.rain_particles.push_back(IniNumber(ini, section, key, 0, false));
     }
 
     // The rules of the game that a package's own ATXconfig.ini changes; a value is as ATX has it without the file.

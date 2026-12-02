@@ -79,9 +79,17 @@ struct ApiEntry {
     unsigned scopes;   // handlers: kScope* of the script kinds the port calls it on
     const char* capability;
 };
-inline constexpr unsigned kScopeGame = 1, kScopeLevel = 2, kScopeInstance = 4;
+inline constexpr unsigned kScopeGame = 1, kScopeLevel = 2, kScopeInstance = 4, kScopeAction = 8;
 const std::vector<ApiEntry>& Api();
-// A CE name some entry of the registry implements (handlers excluded).
+// A CE name some entry of the registry implements (handlers excluded), or one of CE's ESymbolType constants.
 bool IsImplemented(const std::string& name);
+
+// The engine's symbol index of a CE ESymbolType constant name, or -1; the T-Script property name of a symbol index, or NULL.
+int SymbolConstant(const std::string& name);
+const char* SymbolName(int index);
+// The symbol index of a T-Script property name (exact case), or -1.
+int SymbolIndex(const std::string& property);
+size_t SymbolConstantCount();
+const char* SymbolConstantAt(size_t index, int* value);
 
 } // namespace jpt::script

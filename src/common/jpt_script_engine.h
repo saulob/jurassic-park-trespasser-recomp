@@ -21,6 +21,10 @@ typedef struct {
 
 typedef struct jpt_script_engine {
     void* user;
+    /* Around every entry into script code, nested ones included: the host may be inside a game function whose own registers the
+     * natives' calls into the game must leave as they were. Either may be NULL. */
+    void (*enter)(void* user, const char* owner, const char* callback);
+    void (*leave)(void* user);
     /* CE's native class name of the object (CInstance, CAnimal, CPlayer, ...), or NULL when the world has no such object. */
     const char* (*native_type)(void* user, uint32_t handle);
     /* The unique handle of a named object of the world, 0 when there is none. */
@@ -68,6 +72,9 @@ typedef struct jpt_script_engine {
     int (*physics_active)(void* user, uint32_t handle, int on);
     /* The object in a player's inventory slot (0 belt, 1 back), 0 for none. */
     uint32_t (*inventory_object)(void* user, uint32_t player, int slot);
+    /* The transform a world file of the level being loaded stores for the first object of that name: position, rotation about
+     * X, Y and Z in radians, scale. 0 when there is none. */
+    int (*groff_transform)(void* user, const char* name, float position[3], float euler[3], float* scale);
 } jpt_script_engine;
 
 /* The text overlay's format bits CE's TEXT_FORMAT_* name; the others are the overlay's own state. */

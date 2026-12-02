@@ -40,6 +40,9 @@ void jpt_texhw_reset(void);
 typedef void (*jpt_texhw_log_fn)(const char* line);
 void jpt_texhw_set_log(jpt_texhw_log_fn log);
 
+/* DEBUG_SAULO: a world texture's file name by the engine's key, for the render census; NULL when not read this session. */
+const char* jpt_texhw_texture_name(uint32_t hash);
+
 #ifdef __cplusplus
 }
 #endif

@@ -79,20 +79,11 @@ static float now(void) { return MEMF(MEM32(AI_SYSTEM) + 0x3178u); }
 static uint32_t brain(void) { return MEM32(MEM32(AI_SYSTEM) + BRAIN_CURRENT); }
 static uint32_t owner(void) { return MEM32(brain() + BRAIN_OWNER); }
 
-/* A guest call from inside this module keeps the caller's registers: the lifted brain loop still holds its own. */
-static int call_keep(uint32_t va, uint32_t self, const uint32_t* args, int count, uint32_t* result) {
-    const uint32_t eax = g_eax, ebx = g_ebx, esi = g_esi, edi = g_edi, ebp = g_ebp;
-    const uint32_t fk = g_flag_k, fa = g_flag_a, fb = g_flag_b, fcf = g_flag_cf;
-    const int ok = guest_call(va, self, args, count, 0, result);
-    g_eax = eax, g_ebx = ebx, g_esi = esi, g_edi = edi, g_ebp = ebp;
-    g_flag_k = fk, g_flag_a = fa, g_flag_b = fb, g_flag_cf = fcf;
-    return ok;
-}
 
 static int call_virtual(uint32_t self, uint32_t slot, const uint32_t* args, int count, uint32_t* result) {
     uint32_t vtable, fn;
     if (!self || !guest_read32(self, &vtable) || !guest_read32(vtable + slot, &fn) || !fn) return 0;
-    return call_keep(fn, self, args, count, result);
+    return guest_call_keep(fn, self, args, count, result);
 }
 
 static int dead(uint32_t object) {
@@ -275,7 +266,7 @@ static void die_act(void) {
     const uint32_t args[2] = {MEM32(g_esp + 4u), MEM32(g_esp + 8u)};
     if (!(MEM32(act + ACT_FLAGS) & FLAG_CHOSEN_LAST))
         MEMF(act + ACT_HEAD_COCK) = ((float)rand() / (float)RAND_MAX - 0.5f) * PI_F * 0.5f;
-    if (A.vocal_act) call_keep(A.vocal_act, act, args, 2, NULL);
+    if (A.vocal_act) guest_call_keep(A.vocal_act, act, args, 2, NULL);
     GUEST_RETURN_STDCALL(2);
 }
 
@@ -323,7 +314,7 @@ static int prepare(uint32_t b) {
 
 static int install(uint32_t b, uint32_t object, uint32_t slot) {
     MEM32(b + ACTIVITIES + slot) = object;
-    return call_keep(A.add_objectless, b, &object, 1, NULL);
+    return guest_call_keep(A.add_objectless, b, &object, 1, NULL);
 }
 
 void ai_activities_brain_hook(void) {

@@ -52,6 +52,17 @@ void jpt_script_session_add_level_file(jpt_script_session* s, const char* scene,
 
 /* A level begins to load (scene: its file name). state: the script block of the save being loaded, or NULL. */
 void jpt_script_level_begin(jpt_script_session* s, const char* scene, jpt_script_begin why, const uint8_t* state, size_t size);
+/* An ActionType 99 the level's load makes (CE's CScriptedAction): an instance of class_name, owner naming it in saves, made when the
+ * load returns, given its properties in OnScriptInit(trigger) and then OnPostLoad. An id above 0, or 0 when the level has no VM. */
+int jpt_script_level_add_action(jpt_script_session* s, const char* class_name, const char* owner, unsigned trigger, const jpt_script_prop* props,
+                                int count);
+/* The world file's own properties of an object, which its instance script's constructor reads with GetProp* (CE 0x00543B80). */
+void jpt_script_level_add_instance_props(jpt_script_session* s, const char* object, const jpt_script_prop* props, int count);
+/* The trigger fired it: Run(), at once or, before its script exists, right after the scripts' OnScriptInit. */
+void jpt_script_level_run_action(jpt_script_session* s, int id);
+/* GetDuration(): the seconds a sequence of actions waits after it; 0 without it, when it fails or returns no finite number of 0 or
+ * more (CE's CScriptedAction duration, 0x006127E0). */
+float jpt_script_level_action_duration(jpt_script_session* s, int id);
 /* The game's load returned; ok: the level is there. */
 void jpt_script_level_ready(jpt_script_session* s, int ok);
 /* The simulation moved on by seconds. */

@@ -301,21 +301,37 @@ static uint32_t drawn_raster(uint32_t polygon, uint32_t texture) {
     return MEM32(texture + TEXTURE_MIPS + 4u * (count > 1 ? mip : 0));
 }
 
+static texhw_tag_report_fn s_report;
+
+void texhw_set_tag_report(texhw_tag_report_fn report) { s_report = report; }
+
+static void report_tag(uint32_t hash, uint32_t iface, uint32_t draw, int outcome, int id) {
+    if (s_report) s_report(hash, iface, draw, outcome, id);
+}
+
 static void tag_polygon(uint32_t polygon, texhw_tag_fn tag) {
     const uint32_t texture = MEM32(polygon + POLYGON_TEXTURE), draw = MEM32(polygon + POLYGON_DRAW);
-    uint32_t hash, raster, linked, iface;
-    int id;
-    if (!texture || draw < DRAW_FIRST || draw > DRAW_LAST) return;
-    hash = MEM32(texture + TEXTURE_HASH);
-    if ((id = jpt_texhw_find(hash)) == 0 || !owns(hash, texture)) return;
-    raster = drawn_raster(polygon, texture);
-    if (!raster || raster == NULL_RASTER) return;
-    linked = MEM32(raster + RASTER_LINKED);
-    if (!linked || linked == NULL_RASTER || (iface = MEM32(linked + RASTER_D3D_TEXTURE)) == 0) return;
-    if (MEM32(raster + RASTER_WIDTH) != MEM32(linked + RASTER_WIDTH) || MEM32(raster + RASTER_HEIGHT) != MEM32(linked + RASTER_HEIGHT)) {
-        if (!s_padded_logged++) host_log("custom-level", "texhw: a texture whose sides are not powers of two keeps the level's own picture");
+    uint32_t hash, raster, linked, iface = 0;
+    int id = 0, outcome = TEXHW_TAG_OK;
+    if (!texture) {
+        report_tag(0, 0, draw, TEXHW_TAG_NO_TEXTURE, 0);
         return;
     }
+    hash = MEM32(texture + TEXTURE_HASH);
+    raster = drawn_raster(polygon, texture);
+    linked = raster && raster != NULL_RASTER ? MEM32(raster + RASTER_LINKED) : 0;
+    if (linked && linked != NULL_RASTER) iface = MEM32(linked + RASTER_D3D_TEXTURE);
+    if (draw < DRAW_FIRST || draw > DRAW_LAST) outcome = TEXHW_TAG_CLASS;
+    else if ((id = jpt_texhw_find(hash)) == 0) outcome = TEXHW_TAG_NO_OVERRIDE;
+    else if (!owns(hash, texture)) outcome = TEXHW_TAG_NOT_OWNER;
+    else if (!raster || raster == NULL_RASTER) outcome = TEXHW_TAG_NO_RASTER;
+    else if (!linked || linked == NULL_RASTER || iface == 0) outcome = TEXHW_TAG_NOT_LINKED;
+    else if (MEM32(raster + RASTER_WIDTH) != MEM32(linked + RASTER_WIDTH) || MEM32(raster + RASTER_HEIGHT) != MEM32(linked + RASTER_HEIGHT)) {
+        outcome = TEXHW_TAG_SIZE;
+        if (!s_padded_logged++) host_log("custom-level", "texhw: a texture whose sides are not powers of two keeps the level's own picture");
+    }
+    report_tag(hash, iface, draw, outcome, id);
+    if (outcome != TEXHW_TAG_OK) return;
     tag(iface, id);
     if (L.usable && (id = jpt_texhw_normal(hash)) != 0) lit_add(polygon, id);
 }

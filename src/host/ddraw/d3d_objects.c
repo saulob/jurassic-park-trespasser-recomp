@@ -1029,7 +1029,10 @@ dd_surface_t* d3d_surface_from_texture(void* iface) {
 
 void d3dr_texture_override(uint32_t iface, int id) {
     dd_surface_t* s = d3d_surface_from_texture((void*)(uintptr_t)iface);
-    if (s) s->override_id = id;
+    if (s) {
+        s->override_id = id;
+        s->override_tagged++;
+    }
 }
 
 int d3d_is_texture_iid(REFIID riid) { return IsEqualGUID(riid, &IID_IDirect3DTexture2); }

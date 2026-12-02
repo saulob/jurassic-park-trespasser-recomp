@@ -100,6 +100,7 @@ typedef struct {
     uint32_t height;
     uint32_t levels;
     int has_alpha;
+    int alpha_graded; /* a texel with alpha between 0 and 255 */
     int has_colorkey;
     VkImage image;
     jpt_vk_allocation_t alloc;
@@ -1286,7 +1287,23 @@ static int create_render_passes(jpt_vk_renderer_t* r) {
             VkAttachmentDescription att;
             VkAttachmentReference cref = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
             VkSubpassDescription sub;
+            VkSubpassDependency deps[2];
             VkRenderPassCreateInfo rpci;
+            /* Each AO stage samples the image the stage before it wrote: without these, it can read that image's previous
+             * contents (zero, full occlusion, on the first frames). */
+            memset(deps, 0, sizeof deps);
+            deps[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+            deps[0].dstSubpass = 0;
+            deps[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            deps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            deps[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            deps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            deps[1].srcSubpass = 0;
+            deps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+            deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
             memset(&att, 0, sizeof att);
             att.format = fmts[i];
             att.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -1306,6 +1323,8 @@ static int create_render_passes(jpt_vk_renderer_t* r) {
             rpci.pAttachments = &att;
             rpci.subpassCount = 1;
             rpci.pSubpasses = &sub;
+            rpci.dependencyCount = 2;
+            rpci.pDependencies = deps;
             if (vk->vkCreateRenderPass(r->ctx.device, &rpci, NULL, dsts[i]) != VK_SUCCESS) return 0;
             r->ctx.lifetime.render_passes++;
         }
@@ -1865,7 +1884,7 @@ static VkResult build_world_pipeline(const jpt_vk_renderer_t* r, const jpt_vk_pi
     dss.depthTestEnable = key->z_enable ? VK_TRUE : VK_FALSE;
     dss.depthWriteEnable = key->z_write ? VK_TRUE : VK_FALSE;
     dss.depthCompareOp = key->z_enable ? map_compare_op(key->z_func) : VK_COMPARE_OP_ALWAYS;
-    set_ao_stencil(&dss, r, key->z_enable && key->z_write ? VK_STENCIL_OP_ZERO : VK_STENCIL_OP_INCREMENT_AND_CLAMP);
+    set_ao_stencil(&dss, r, key->ao_overlay ? VK_STENCIL_OP_KEEP : key->z_enable && key->z_write ? VK_STENCIL_OP_ZERO : VK_STENCIL_OP_INCREMENT_AND_CLAMP);
 
     memset(&cba, 0, sizeof cba);
     cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
@@ -3403,7 +3422,7 @@ uint64_t jpt_vk_renderer_create_texture(jpt_vk_renderer_t* r, const jpt_render_t
     uint32_t slot = 0, slice = 0, idx = 0;
     uint8_t* rgba = NULL;
     size_t rgba_bytes;
-    int was_open, ok, use_standalone = 0;
+    int was_open, ok, use_standalone = 0, graded;
     uint32_t levels;
     vk_tex_slot_t tmp;
     double t0;
@@ -3420,6 +3439,7 @@ uint64_t jpt_vk_renderer_create_texture(jpt_vk_renderer_t* r, const jpt_render_t
     if (!rgba) return texture_fail(r, JPT_VK_TEX_NO_MEMORY);
     if (levels > 1u) convert_chain_to_rgba8(desc, pixels, rgba);
     else convert_pixels_to_rgba8(desc, pixels, rgba);
+    graded = texture_upload_has_alpha(desc) && ao_texels_graded((const uint32_t*)rgba, (size_t)desc->width * desc->height);
 
     was_open = r->in_scene_pass;
     if (was_open) end_scene_pass_for(r, JPT_VK_BREAK_TEXTURE_UPLOAD);
@@ -3462,6 +3482,7 @@ uint64_t jpt_vk_renderer_create_texture(jpt_vk_renderer_t* r, const jpt_render_t
     tmp.height = desc->height;
     tmp.levels = levels;
     tmp.has_alpha = texture_upload_has_alpha(desc) ? 1 : 0;
+    tmp.alpha_graded = graded;
     tmp.has_colorkey = desc->has_colorkey ? 1 : 0;
     r->textures[idx] = tmp;
 
@@ -3544,6 +3565,10 @@ int jpt_vk_renderer_update_texture(jpt_vk_renderer_t* r, uint64_t tex_id, const 
     if (chain) convert_chain_to_rgba8(desc, pixels, rgba);
     else convert_region_to_rgba8(desc, pixels, ux, uy, uw, uh, rgba);
     t->has_alpha = texture_upload_has_alpha(desc) ? 1 : 0;
+    {
+        const int graded = t->has_alpha && ao_texels_graded((const uint32_t*)rgba, (size_t)uw * uh);
+        t->alpha_graded = uw == t->width && uh == t->height ? graded : t->alpha_graded || graded;
+    }
     t->has_colorkey = desc->has_colorkey ? 1 : 0;
 
     was_open = r->in_scene_pass;
@@ -4140,6 +4165,12 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
     if (!r->cfg.water_refraction && key.shader_kind == JPT_VK_SHADER_WATER) key.shader_kind = JPT_VK_SHADER_FIXED;
     if (!r->cfg.enhanced_sky && key.shader_kind == JPT_VK_SHADER_SKY) key.shader_kind = JPT_VK_SHADER_FIXED;
     tex_slot = lookup_tex_slot(r, state);
+    if (r->ao_level != JPT_AO_OFF && key.shader_kind == JPT_VK_SHADER_FIXED &&
+        ao_overlay_draw(key.z_write, state->alpha_blend, state->src_blend, state->dst_blend, tex_slot != NULL,
+                        tex_slot && tex_slot->alpha_graded)) {
+        key.z_write = 0;
+        key.ao_overlay = 1;
+    }
     normal_slot = tex_slot ? normal_slot_of(r, state, vert_count) : NULL;
     if (key.shader_kind == JPT_VK_SHADER_LIT && !normal_slot) key.shader_kind = JPT_VK_SHADER_FIXED;
     stride = normal_slot ? (uint32_t)sizeof(vk_lit_vertex_t) : (uint32_t)sizeof(vk_gpu_vertex_t);
@@ -4174,6 +4205,9 @@ jpt_vk_draw_result_t jpt_vk_renderer_draw(jpt_vk_renderer_t* r, const jpt_render
         if (state->fog_enable) flags |= 16u;
         if (state->specular_enable) flags |= 32u;
         if (state->shade_mode == 1u) flags |= 64u;
+        if (r->ao_level != JPT_AO_OFF && state->z_enable && state->z_write && state->alpha_blend && state->src_blend == 5u &&
+            state->dst_blend == 6u)
+            flags |= 2048u; /* F_BLEND_CLEAR: as D3D11_PS_BLEND_CLEAR */
         push.draw_u[0] = flags;
     }
     push.draw_u[1] = state->tex_map_blend;

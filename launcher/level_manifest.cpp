@@ -229,6 +229,20 @@ std::string RuntimeMap(const PackageAnalysis& a, const std::vector<LevelVerdict>
     if (a.skip_win_movie) line("skip", {"win"});
     if (a.end_game_used) line("endgame", {a.end_game_ddf});
     if (a.ai_activity_ex) line("aiex", {std::to_string(a.ai_activity_ex)});
+    const auto numbers = [&map](const char* kind, const std::vector<double>& values) {
+        if (values.empty()) return;
+        map += kind;
+        char separator = ' ', text[32];
+        for (const double value : values) {
+            std::snprintf(text, sizeof text, "%.9g", value);
+            map += separator;
+            map += text;
+            separator = '|';
+        }
+        map += '\n';
+    };
+    numbers(JPT_LEVEL_RAIN_LINE, a.rain);
+    numbers(JPT_LEVEL_RAIN_PARTICLES_LINE, a.rain_particles);
     for (const std::string& path : a.scripts) line("nut", {path});
     const auto field = [](std::string text) {
         for (char& c : text)

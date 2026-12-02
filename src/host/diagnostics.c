@@ -4,17 +4,19 @@
 #include "active_profile.h"
 #include "crash_dump.h"
 #include "engine_mode.h"
+#include "guest_features.h"
 #include "host.h"
 #include "host_code.h"
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "recomp_trace.h"
 
 #define FOREIGN_FAULT_LOG_LIMIT 20
 
-static char s_report[4096];
+static char s_report[8192];
 static int s_report_len;
 static uint32_t s_host_lo, s_host_hi;
 static uint32_t s_guest_lo, s_guest_hi;
@@ -36,8 +38,56 @@ static void report_add(const char* fmt, ...) {
     if (n > 0) s_report_len += n;
 }
 
+/* "module.dll+0x1234" for a code address, or its plain value when no module holds it. */
+static void module_of(uint32_t va, char* out, size_t cap) {
+    HMODULE m = NULL;
+    char path[MAX_PATH];
+    const char* name;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(uintptr_t)va, &m) ||
+        !GetModuleFileNameA(m, path, sizeof path)) {
+        _snprintf(out, cap - 1, "0x%08X (no module)", va);
+        out[cap - 1] = 0;
+        return;
+    }
+    name = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+    _snprintf(out, cap - 1, "%s+0x%X", name, va - (uint32_t)(uintptr_t)m);
+    out[cap - 1] = 0;
+}
+
+static void report_access(const EXCEPTION_RECORD* r) {
+    char where[MAX_PATH + 16];
+    module_of((uint32_t)(uintptr_t)r->ExceptionAddress, where, sizeof where);
+    report_add("  in %s\n", where);
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2) {
+        ULONG_PTR op = r->ExceptionInformation[0];
+        uint32_t at = (uint32_t)r->ExceptionInformation[1];
+        report_add("  %s of 0x%08X%s\n", op == 0 ? "read" : op == 1 ? "write" : "execute", at,
+                   native32_in_guest(at) ? " (inside the guest image)" : at < 0x10000 ? " (null/low)" : "");
+    }
+}
+
+/* The return addresses on the native stack of the faulting thread that lie in a module, newest first. */
+static void report_native_stack(const CONTEXT* c) {
+    const uint32_t* sp = (const uint32_t*)(uintptr_t)c->Esp;
+    int shown = 0;
+    report_add("  native stack (code addresses, newest first):\n");
+    for (int i = 0; i < 256 && shown < 10; i++) {
+        char where[MAX_PATH + 16];
+        HMODULE m = NULL;
+        uint32_t v;
+        if (IsBadReadPtr(sp + i, sizeof *sp)) break;
+        v = sp[i];
+        if (v < 0x10000u || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                                (LPCSTR)(uintptr_t)v, &m))
+            continue;
+        module_of(v, where, sizeof where);
+        report_add("    [esp+%03X] %s\n", i * 4, where);
+        shown++;
+    }
+}
+
 static void report_machine_state(void) {
-    char ddraw[160];
+    char ddraw[160], scripts[1600];
     report_add("  lifted function sub_%08X, last native call (any thread) %s\n", g_cur_func, g_cur_import);
     if (ddraw_compat_last_call(ddraw, sizeof ddraw) || ddraw_trace_last_call(ddraw, sizeof ddraw))
         report_add("  last DirectDraw call %s\n", ddraw);
@@ -52,6 +102,7 @@ static void report_machine_state(void) {
         if (!name && ddraw_trace_name(g_icall_trace[k], ddraw, sizeof ddraw)) name = ddraw;
         report_add("    0x%08X  from sub_%08X  %s\n", g_icall_trace[k], g_icall_from[k], name ? name : "");
     }
+    if (script_engine_recent(scripts, (int)sizeof scripts) > 0) report_add("%s", scripts);
 }
 
 static void report_emit(void) { host_log_raw(s_report, (unsigned)s_report_len); }
@@ -260,9 +311,12 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS* ep) {
     if (!in_range(pc, s_host_lo, s_host_hi) && !in_range(pc, s_guest_lo, s_guest_hi)) {
         if (!s_process_ending && InterlockedIncrement(&s_foreign_faults) <= FOREIGN_FAULT_LOG_LIMIT) {
             char line[256];
-            int n = _snprintf(line, sizeof line, "[fault] first-chance 0x%08lX at 0x%08X outside lifted "
-                              "code (last native call %s); left to its own handler\n",
-                              r->ExceptionCode, pc, g_cur_import);
+            char where[MAX_PATH + 16];
+            int n;
+            module_of(pc, where, sizeof where);
+            n = _snprintf(line, sizeof line, "[fault] first-chance 0x%08lX at 0x%08X (%s) outside lifted "
+                          "code (last native call %s); left to its own handler\n",
+                          r->ExceptionCode, pc, where, g_cur_import);
             host_log_raw(line, n > 0 ? (unsigned)n : (unsigned)sizeof line);
         }
         return EXCEPTION_CONTINUE_SEARCH;
@@ -283,6 +337,8 @@ static LONG WINAPI on_unhandled(EXCEPTION_POINTERS* ep) {
     } else {
         report_add("\n=== unhandled exception 0x%08lX at 0x%p, thread %lu ===\n", r->ExceptionCode,
                    r->ExceptionAddress, GetCurrentThreadId());
+        report_access(r);
+        report_native_stack(ep->ContextRecord);
         report_machine_state();
     }
     report_emit();

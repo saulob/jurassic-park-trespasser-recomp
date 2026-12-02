@@ -518,6 +518,15 @@ static const char* ui_text(const guest_ui_view_t* g) {
     return g->top_vtable ? guest_ui_class_name(g->top_vtable) : "no window yet";
 }
 
+void window_host_level_load_begin(void) {
+    guest_ui_view_t v;
+    if (!s.game || shutdown_host_driving(&s.shutdown) || !guest_ui_probe(&v) || !v.manager) return;
+    if (!activation_load_begin(&s.activation, guest_ui_active(&v))) return;
+    host_log("focus", "level load begins with the game inactive (%s): display restore delivered first, the window is %s",
+             ui_text(&v), s.active ? "active" : "not active");
+    CallWindowProcA(s.game_proc, s.game, WM_ACTIVATEAPP, TRUE, 0);
+}
+
 /* The result each window over the gameplay view closed with, for the first few. */
 static void trace_modal(const guest_ui_view_t* before, const guest_ui_view_t* after) {
     uint32_t result;

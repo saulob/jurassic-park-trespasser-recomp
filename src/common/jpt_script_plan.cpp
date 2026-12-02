@@ -13,6 +13,8 @@ const char* const kCeNames[] = {
 #include "jpt_script_api.inc"
 };
 
+#include "jpt_script_symbols.inc"
+
 const char* const kKeywords[] = {"while", "do", "if", "else", "break", "continue", "return", "null", "function", "local", "for",
                                  "foreach", "in", "typeof", "base", "delete", "try", "catch", "throw", "clone", "yield",
                                  "resume", "switch", "case", "default", "this", "class", "extends", "constructor", "instanceof",
@@ -384,7 +386,7 @@ bool IsCeName(const std::string& name) {
 }
 
 const std::vector<ApiEntry>& Api() {
-    constexpr unsigned G = kScopeGame, L = kScopeLevel, I = kScopeInstance;
+    constexpr unsigned G = kScopeGame, L = kScopeLevel, I = kScopeInstance, A = kScopeAction;
     static const std::vector<ApiEntry> entries = {
 #define JPT_API(owner, name, kind, capability) {owner, name, ApiKind::kind, 0, capability},
 #define JPT_HANDLER(scopes, name, capability) {"", name, ApiKind::kHandler, scopes, capability},
@@ -397,11 +399,37 @@ const std::vector<ApiEntry>& Api() {
 
 bool IsImplemented(const std::string& name) {
     const std::vector<ApiEntry>& api = Api();
-    return std::any_of(api.begin(), api.end(), [&name](const ApiEntry& e) { return e.kind != ApiKind::kHandler && name == e.name; });
+    return SymbolConstant(name) >= 0 || std::any_of(api.begin(), api.end(), [&name](const ApiEntry& e) { return e.kind != ApiKind::kHandler && name == e.name; });
+}
+
+int SymbolConstant(const std::string& name) {
+    for (const auto& c : kSymbolConstants)
+        if (name == c.name) return c.value;
+    return -1;
+}
+
+const char* SymbolName(int index) { return index >= 0 && index < JPT_SCRIPT_SYMBOLS ? kSymbolNames[index] : nullptr; }
+
+int SymbolIndex(const std::string& property) {
+    for (int i = 0; i < JPT_SCRIPT_SYMBOLS; ++i)
+        if (property == kSymbolNames[i]) return i;
+    return -1;
+}
+
+size_t SymbolConstantCount() { return sizeof kSymbolConstants / sizeof kSymbolConstants[0]; }
+
+const char* SymbolConstantAt(size_t index, int* value) {
+    if (index >= SymbolConstantCount()) return nullptr;
+    if (value) *value = kSymbolConstants[index].value;
+    return kSymbolConstants[index].name;
 }
 
 bool IsDrivenHandler(Kind kind, const std::string& name) {
-    const unsigned scope = kind == Kind::kGame ? kScopeGame : kind == Kind::kLevel ? kScopeLevel : kind == Kind::kInstance ? kScopeInstance : 0;
+    const unsigned scope = kind == Kind::kGame       ? kScopeGame
+                           : kind == Kind::kLevel    ? kScopeLevel
+                           : kind == Kind::kInstance ? kScopeInstance
+                           : kind == Kind::kAction   ? kScopeAction
+                                                     : 0;
     const std::vector<ApiEntry>& api = Api();
     return scope && std::any_of(api.begin(), api.end(), [&](const ApiEntry& e) { return e.kind == ApiKind::kHandler && (e.scopes & scope) && name == e.name; });
 }

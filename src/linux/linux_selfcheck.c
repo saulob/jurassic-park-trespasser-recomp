@@ -190,6 +190,8 @@ static void probe_input(void) {
     const input_state_t gameplay = state_for(GUEST_UI_GAMEPLAY, 1), menu = state_for(GUEST_UI_MENU, 1), dialog = state_for(GUEST_UI_DIALOG, 1);
     void (*volatile step)(gamepad_ui_t*, const gamepad_ui_in_t*) = gamepad_ui_step;
     int (*volatile menu_free)(void) = gamepad_menu_pointer_free;
+    int (*volatile menu_key)(unsigned, int, int, int, uint32_t) = gamepad_menu_key_event;
+    int (*volatile menu_keyboard_focus)(void) = gamepad_menu_has_focus;
     int (*volatile pad_init)(const jpt_gamepad_settings_t*) = lx_gamepad_init;
     lx_mouse_stats_t stats;
     lx_mouse_stats(&stats);
@@ -200,6 +202,8 @@ static void probe_input(void) {
     cap("relative_gameplay", input_captured(gameplay) && input_cursor_virtual(gameplay), "gameplay takes relative motion and a virtual cursor");
     cap("gamepad_layer", pad_init != NULL && lx_gamepad_connected() == 0, "the SDL3 gamepad layer over the shared policy (gamepad_policy)");
     cap("gamepad_menu", step != NULL && menu_free != NULL, "the shared UI-loop step drives the game's menus with the game's own pointer");
+    cap("keyboard_menu", menu_key != NULL && menu_keyboard_focus != NULL && menu_keyboard_focus() == 0,
+        "arrow keys, Tab and Enter move the game's menu focus through the same layer, no key held before the first press");
 }
 
 static int probe_frontend(void) {

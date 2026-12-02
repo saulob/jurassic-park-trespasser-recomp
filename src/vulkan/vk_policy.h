@@ -106,7 +106,8 @@ typedef struct {
     uint8_t stencil_mode;
     uint8_t sample_count;
     uint8_t renderpass_kind;
-    uint8_t reserved[3];
+    uint8_t ao_overlay; /* ao_overlay_draw: no depth writes, stencil kept */
+    uint8_t reserved[2];
 } jpt_vk_pipeline_key_t;
 
 typedef struct {

@@ -134,6 +134,41 @@
       "file": "src/host/endgame.c",
       "name": "END_SCREEN_BYTES",
       "reason": "byte size of the host's CQuitWnd copy, not a structure offset"
+    },
+    {
+      "file": "src/host/gamepad_menu.c",
+      "name": "VK_TAB_",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/gamepad_menu.c",
+      "name": "VK_RETURN_",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/gamepad_menu.c",
+      "name": "VK_SPACE_",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/gamepad_menu.c",
+      "name": "VK_LEFT_",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/gamepad_menu.c",
+      "name": "VK_UP_",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/gamepad_menu.c",
+      "name": "VK_RIGHT_",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/gamepad_menu.c",
+      "name": "VK_DOWN_",
+      "reason": "virtual key code"
     }
   ]
 }

@@ -97,9 +97,11 @@ static void test_names() {
     CHECK(!IsDrivenHandler(Kind::kLevel, "OnGameStart") && !IsDrivenHandler(Kind::kGame, "OnPaint"));
     CHECK(IsDrivenHandler(Kind::kGame, "OnPaintHW3D") && !IsDrivenHandler(Kind::kLevel, "OnPaintHW3D"));
     CHECK(IsDrivenHandler(Kind::kGame, "OnLevelTransitionRequested") && IsDrivenHandler(Kind::kLevel, "OnLevelTransitionRequested"));
-    CHECK(!IsDrivenHandler(Kind::kGame, "OnGameCompleted"));
+    CHECK(IsDrivenHandler(Kind::kGame, "OnGameCompleted") && !IsDrivenHandler(Kind::kLevel, "OnGameCompleted"));
     CHECK(IsDrivenHandler(Kind::kInstance, "OnScriptInit") && IsDrivenHandler(Kind::kInstance, "OnActBite"));
-    CHECK(!IsDrivenHandler(Kind::kInstance, "OnUse") && !IsDrivenHandler(Kind::kAction, "Run") && !IsDrivenHandler(Kind::kGame, "OnActBite"));
+    CHECK(!IsDrivenHandler(Kind::kInstance, "OnUse") && !IsDrivenHandler(Kind::kGame, "OnActBite"));
+    CHECK(IsDrivenHandler(Kind::kAction, "Run") && IsDrivenHandler(Kind::kAction, "OnScriptInit") && IsDrivenHandler(Kind::kAction, "OnPostLoad"));
+    CHECK(IsDrivenHandler(Kind::kAction, "GetDuration") && !IsDrivenHandler(Kind::kGame, "Run") && !IsDrivenHandler(Kind::kInstance, "GetDuration"));
 }
 
 // The seven names of JPT-QCL2AP are the launcher's too: a script that uses them and the transition callback is supported.
@@ -169,8 +171,12 @@ static void test_kinds_and_world() {
     CHECK(x.classes[2].kind == Kind::kInstance && x.classes[2].objects == (std::vector<std::string>{"Door-00", "Door-01"}));
     CHECK(x.classes[3].kind == Kind::kInstance && x.classes[4].kind == Kind::kAction && x.classes[4].objects[0] == "Trig-00");
     CHECK(x.files == (std::vector<std::string>{"scripts/a.nut", "scripts/b.nut"}));
-    for (const char* r : {"ActionType", "OnUse", "Run"}) CHECK(HasText(x.required, r));
-    for (const char* r : {"CInstance", "CAnimal", "Teleport", "OnActBite"}) CHECK(!HasText(x.required, r));
+    CHECK(HasText(x.required, "OnUse"));
+    for (const char* r : {"CInstance", "CAnimal", "Teleport", "OnActBite", "ActionType", "Run"}) CHECK(!HasText(x.required, r));
+    // An action script's GetDuration and GetGroffObjTransform are in the port.
+    const std::vector<FileInfo> timed = {
+        ScanFile("t.nut", "class Wait extends ActionType { function OnScriptInit(t) { GetGroffObjTransform(\"m\"); } function GetDuration() { return 2.0; } }\n")};
+    CHECK(PlanLevel(timed, "x.scn", {{"Wait", "Trig-00", true}}).supported());
     CHECK(!HasText(x.required, "OnSimStep") && !HasText(x.required, "OnLevelEnd") && !x.supported());
     CHECK(std::is_sorted(x.required.begin(), x.required.end()));
 
@@ -249,7 +255,7 @@ static void test_required() {
     const LevelPlan q = PlanLevel(plain, "any.scn", {});
     CHECK(q.supported() && q.needs_scripts() && q.required.empty());
     // Handlers CE has that the port does not call yet.
-    for (const char* h : {"OnGameCompleted", "OnPaint", "OnModalChar"}) {
+    for (const char* h : {"OnModalMouseMove", "OnPaint", "OnModalChar"}) {
         const std::vector<FileInfo> one = {ScanFile("s.nut", std::string("class G extends GameScript { function ") + h + "() {} }\n")};
         CHECK(HasText(PlanLevel(one, "l.scn", {}).required, h));
     }

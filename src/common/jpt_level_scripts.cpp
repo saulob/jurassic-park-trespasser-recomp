@@ -93,7 +93,14 @@ extern "C" void jpt_level_scripts_begin(jpt_level_reason_t reason, const char* s
             g_log(line);
         }
     }
-    jpt_script_level_begin(g_session, jpt_session_scene_name(scene), why, state, size);
+    const char* game_name = jpt_session_scene_name(scene);
+    const char* file_name = jpt_custom_level_scene_file_name(game_name);
+    if (file_name && g_log && strcmp(file_name, game_name)) {
+        char line[256];
+        snprintf(line, sizeof line, "[script] scene %s is loaded by the game as %s: its scripts are listed under the file name", file_name, game_name);
+        g_log(line);
+    }
+    jpt_script_level_begin(g_session, file_name ? file_name : game_name, why, state, size);
     free(state);
 }
 
@@ -149,6 +156,20 @@ extern "C" void jpt_level_scripts_signal_completed(void) {
 extern "C" void jpt_level_scripts_act_bite(unsigned animal, unsigned target, const float location[3], float distance, int feint) {
     if (g_session) jpt_script_level_act_bite(g_session, animal, target, location, distance, feint);
 }
+
+extern "C" int jpt_level_scripts_add_action(const char* class_name, const char* owner, unsigned trigger, const jpt_script_prop* props, int count) {
+    return g_session ? jpt_script_level_add_action(g_session, class_name, owner, trigger, props, count) : 0;
+}
+
+extern "C" void jpt_level_scripts_add_instance_props(const char* object, const jpt_script_prop* props, int count) {
+    if (g_session) jpt_script_level_add_instance_props(g_session, object, props, count);
+}
+
+extern "C" void jpt_level_scripts_run_action(int id) {
+    if (g_session) jpt_script_level_run_action(g_session, id);
+}
+
+extern "C" float jpt_level_scripts_action_duration(int id) { return g_session ? jpt_script_level_action_duration(g_session, id) : 0.0f; }
 
 extern "C" void jpt_level_scripts_set_engine(const jpt_script_engine* engine) { g_engine = engine; }
 

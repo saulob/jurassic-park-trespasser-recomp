@@ -56,6 +56,11 @@ void jpt_level_scripts_jump(unsigned player);
 int jpt_level_scripts_console(const char* command, const char* args);
 /* The AI's Bite or Feint action of an animal (unique handles), for OnActBite. */
 void jpt_level_scripts_act_bite(unsigned animal, unsigned target, const float location[3], float distance, int feint);
+/* ActionType 99 (jpt_script_level_add_action, run_action and action_duration of the session); 0 without one. */
+int jpt_level_scripts_add_action(const char* class_name, const char* owner, unsigned trigger, const jpt_script_prop* props, int count);
+void jpt_level_scripts_run_action(int id);
+void jpt_level_scripts_add_instance_props(const char* object, const jpt_script_prop* props, int count);
+float jpt_level_scripts_action_duration(int id);
 void jpt_level_scripts_end(void);
 /* The custom session's scripts, NULL in the campaign. */
 jpt_script_session* jpt_level_scripts_session(void);

@@ -10,15 +10,18 @@
 #define COMMANDS_ALL 0xFFFFFFFFu
 #define COMMAND_JUMP 0x00000001u
 #define COMMANDS_MOVE 0x1F000000u
-#define STATE_MAGIC 0x3254434Cu
-#define STATE_MAGIC_FIRST 0x3154434Cu /* ends with the map */
+#define STATE_MAGIC 0x3354434Cu
+#define STATE_MAGIC_SECOND 0x3254434Cu /* without the rain; its player_ai of none is -2 */
+#define STATE_MAGIC_FIRST 0x3154434Cu  /* ends with the map */
+#define SECOND_AI_NONE (-2)
 #define UNLIMITED_BELOW (-10.0f)
 #define PROBABILITY_UNIT 0x028F5C28u
 #define AI_TYPE_SEEN 5
 #define AI_TYPE_LAST 7
+#define AI_TYPE_TOGGLE (-1)
 #define PI 3.14159265358979323846
 
-int la_creates(int type) { return type >= LA_FIRST && type <= LA_LAST && type != 107 && type != 108 && type != 119; }
+int la_creates(int type) { return type >= LA_FIRST && type <= LA_LAST && type != 107 && type != 108; }
 
 uint32_t la_scene_bytes(int type, int scene_version) {
     if (scene_version < 25) return 0;
@@ -286,9 +289,9 @@ void la_fixed_end(la_state_t* s, uint32_t instance) {
     }
 }
 
-int la_ai_valid(int type) { return type >= -1 && type <= AI_TYPE_LAST; }
+int la_ai_saved(int type) { return type >= 0 && type <= AI_TYPE_LAST; }
 
-int la_ai_type(int type, int now) { return type >= 0 ? type : now == AI_TYPE_SEEN ? 0 : AI_TYPE_SEEN; }
+int la_ai_type(int type, int now) { return type != AI_TYPE_TOGGLE ? type : now == AI_TYPE_SEEN ? 0 : AI_TYPE_SEEN; }
 
 int la_rounds_left(int rounds, int no_click) {
     if (rounds <= 0) return -1;
@@ -302,6 +305,30 @@ void la_pitched(const float quaternion[4], float degrees, float out[4]) {
 }
 
 uint32_t la_probability(int percent) { return percent == 100 ? 0xFFFFFFFFu : (uint32_t)percent * PROBABILITY_UNIT; }
+
+/* ATX's GetRandomFloatInInterval: rand() & 0xFF steps of 1/255. */
+static float between(float lo, float hi, uint32_t* seed) { return lo + (hi - lo) * (float)(la_random(seed) & 0xFFu) * (1.0f / 255.0f); }
+
+int la_rain_drops(const la_rain_effect_t* e, const float player[3], uint32_t* seed, float (*out)[3], int cap) {
+    const float radius = fabsf(e->radius);
+    /* ATX's x87 FRNDINT rounds half to even; a count of 0 or less would make ATX's loop run past 2^31 cells. */
+    const int units = e->drops > 0 ? (int)nearbyint(sqrt((double)e->drops)) : 0;
+    const float cell = units ? 2.0f * radius / (float)units : 0.0f;
+    float x0 = player[0] - radius;
+    int n = 0;
+    for (int ix = 0; ix < units; ix++, x0 += cell) {
+        float y0 = player[1] - radius;
+        for (int iy = 0; iy < units; iy++, y0 += cell) {
+            const float x = between(x0, x0 + cell, seed), y = between(y0, y0 + cell, seed);
+            const float z = between(player[2] + e->ceiling_low, player[2] + e->ceiling_high, seed);
+            const float dx = x - player[0], dy = y - player[1];
+            if (dx * dx + dy * dy > radius * radius || n == cap) continue;
+            out[n][0] = x, out[n][1] = y, out[n][2] = z;
+            n++;
+        }
+    }
+    return n;
+}
 
 void la_swap_set(la_state_t* s, uint32_t instance, int material, int frame) {
     for (uint32_t i = 0; i < s->swap_count; i++) {
@@ -349,7 +376,7 @@ static size_t walk(la_state_t* s, stream_t* f) {
     uint32_t magic = STATE_MAGIC, length = (uint32_t)strlen(s->hint), active = (uint32_t)s->speed.active, mouse = (uint32_t)s->controls.mouse_off;
     float* speeds[] = { &s->speed.base, &s->speed.current, &s->speed.slow, &s->speed.start, &s->speed.duration, &s->speed.enter, &s->speed.leave, &s->speed.elapsed };
     pass(f, &magic, 4);
-    if (magic != STATE_MAGIC && magic != STATE_MAGIC_FIRST) f->ok = 0;
+    if (magic != STATE_MAGIC && magic != STATE_MAGIC_SECOND && magic != STATE_MAGIC_FIRST) f->ok = 0;
     for (size_t i = 0; i < sizeof speeds / sizeof speeds[0]; i++) pass(f, speeds[i], 4);
     pass(f, &active, 4);
     pass(f, &s->controls.mask, 4);
@@ -371,9 +398,21 @@ static size_t walk(la_state_t* s, stream_t* f) {
         return f->ok ? size - f->left : 0;
     }
     pass(f, &s->player_ai, 4);
+    if (magic == STATE_MAGIC_SECOND && s->player_ai == SECOND_AI_NONE) s->player_ai = LA_AI_NONE;
     pass_list(f, s->fixed, &s->fixed_count, LA_FIXED_MAX, sizeof s->fixed[0]);
     pass_list(f, s->swaps, &s->swap_count, LA_SWAPS_MAX, sizeof s->swaps[0]);
     pass_list(f, s->resets, &s->reset_count, LA_RESETS_MAX, sizeof s->resets[0]);
+    if (magic == STATE_MAGIC_SECOND) return f->ok ? size - f->left : 0;
+    pass(f, &s->rain.enabled, 4);
+    pass(f, &s->rain.effect.radius, 4);
+    pass(f, &s->rain.effect.ceiling_low, 4);
+    pass(f, &s->rain.effect.ceiling_high, 4);
+    pass(f, &s->rain.effect.interval_ms, 4);
+    pass(f, &s->rain.effect.drops, 4);
+    pass(f, &s->rain.effect.particles, 4);
+    pass(f, &s->rain.effect.threshold, 4);
+    pass(f, &s->rain.effect.density, 4);
+    s->rain_saved = f->ok;
     return f->ok ? size - f->left : 0;
 }
 
@@ -396,7 +435,9 @@ int la_state_read(la_state_t* s, const uint8_t* bytes, size_t size) {
     for (uint32_t i = 0; i < read.fixed_count; i++)
         for (int k = 0; k < 3; k++)
             if (!isfinite(read.fixed[i].velocity[k]) || !isfinite(read.fixed[i].left)) return 0;
-    if (read.player_ai != LA_AI_NONE && !la_ai_valid(read.player_ai)) return 0;
+    if (read.rain_saved && (!isfinite(read.rain.effect.radius) || !isfinite(read.rain.effect.ceiling_low) || !isfinite(read.rain.effect.ceiling_high) ||
+                            !isfinite(read.rain.effect.threshold) || !isfinite(read.rain.effect.density)))
+        return 0;
     *s = read;
     return 1;
 }

@@ -45,7 +45,7 @@ The names `API-reference.txt` declares (classes, namespaces, functions, members,
 |---|---|---|
 | GameScript | one per class found, for every level of the session; `nvram` crosses level transitions | made in every level whose VM exists; its `nvram` travels between levels, VM or not |
 | LevelScript | one per class, limited by an optional `static SCN` | made in the levels it applies to |
-| ActionType | per action 99 of a trigger, class named by `ScriptAT` | not yet (the `ActionType` class): the level is refused |
+| ActionType | per action 99 of a trigger, class named by `ScriptAT` | made when the level's load returned, one per action 99 the triggers make |
 | Instance script | per object whose `Script` property names a class derived from its engine class | made when the level's load returned, for each object the world names (phase 3) |
 
 ## Phase 0: which scripts a level needs (done)
@@ -140,7 +140,6 @@ Where the port differs from CE, and why:
   `OnScriptInit` before them). Without CE's API a script cannot see the difference.
 * `OnLevelEnd(false)` and `OnGameCompleted` are called once when the campaign is won: after the game credits, or
   when a script calls `TP_Engine.SignalGameCompleted()`. `OnLevelEnd` is also called at transitions (`OnLevelEnd(true)`).
-  The handlers of action scripts are not called: a level whose scripts declare one is refused, with its name.
   `OnLevelTransitionRequested` is called when
   `CWorld::DeferredLoad` (the engine's ActionType 16) asks for a transition, before the load; `TP_Engine.SetNextLevel` may
   change its destination or `null` cancels it. `OnConsoleCommand` is reached by the headless tests only (see Console commands).
@@ -211,7 +210,8 @@ the object is gone, when the world is being loaded or purged (between a level's 
 earlier world (the VM's generation), or when a script made the instance itself. Nothing in a script keeps a game object alive.
 
 Bound: `CPartition` (`v3Pos`, `r3Rot`), `CInstance` (`GetInstanceName`, `u4GetUniqueHandle`, `PhysicsActivate`, `PhysicsDeactivate`,
-`Teleport`, `MoveWithFixedVelocity`, `ActivateSimStep`, `bIsSimStepActive`), `CBoundaryBox`, `CEntity`, `CAnimate` (`pbbBoundaryBox`,
+`Teleport`, `MoveWithFixedVelocity`, `ActivateSimStep`, `bIsSimStepActive`, and the `GetProp*`, `BeginPropGroup`, `EndPropGroup` and
+`GetGroffObjTransform` of action scripts), `CBoundaryBox`, `CEntity`, `CAnimate` (`pbbBoundaryBox`,
 `GetHealth`: its hit points, `bDead`: the engine's own test), `CAnimal` (`v3GetHeadPos`, the engine's), `CPlayer` (`pinsHeldObject`,
 `iInventorySlots`, `pinsInventoryObject`), `CGun` (`iAmmo`, `iMaxAmmo`, kept `0 <= iAmmo <= iMaxAmmo`), `EBoundaryBoxes` (the 8 boxes
 of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: the game's simulation time; `GetRandInt`, `GetRandIntRanged`,
@@ -223,7 +223,7 @@ of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: th
   state) and deactivate call. An object without physics is a script error.
 * `iInventorySlots` is CE's two (belt and back). `pinsInventoryObject(slot)` returns the player's object in that slot, null when the
   slot is empty; a slot other than 0 or 1 is null. The objects are looked up when the script uses them, as every object is.
-* `GetCurrentLevel` is the scene file name being played. `SetNextLevel(scene)` queues a transition for the end of the frame, or in
+* `GetCurrentLevel` is the scene file name being played, the package's own (`TI~ClnFcty.scn`) also for a scene the game loads as `LEVELn.SCN`, which a file name outside the engine's plain names is; the scripts and files each scene uses are listed under that file name, so the session looks the game's name up first (`jpt_custom_level_scene_file_name`). `SetNextLevel(scene)` queues a transition for the end of the frame, or in
   `OnLevelTransitionRequested` changes the requested scene; `null` there cancels it. `GetNextLevel` is the requested or queued scene.
   A scene must be a simple `.scn` file name: no folder, drive or `..`.
 * `SignalGameCompleted()` wins the campaign: the world's completed flag, then `OnGameCompleted` and `OnLevelEnd(false)` on the next
@@ -245,7 +245,13 @@ of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: th
 For each object of the world whose `Script` names a class (the runtime map's `script` lines), when the level's load returned: the
 object found by its name, its engine class (by vtable: `CInstance`, `CBoundaryBox`, `CEntity`, `CAnimate`, `CAnimal`, `CPlayer`, `CGun`)
 compared with the engine class the script class derives from (a mismatch or a missing object is logged, the others go on), an
-instance of the class bound to it, its constructor. Then, in CE's order: nvram from the save, `OnPostLoad` (a save only),
+instance of the class bound to it, its constructor. The level's `Player`-class object (Cloning Facility's `Anne`) is no object of its
+own: the game merges it into the one player it keeps across levels, whose instance name stays `Player`. Its script is bound to that
+player (`object=player` in the log) with the level object's own properties; any other name the world lacks is still `missing`.
+Script code runs inside game functions (the input read, a bite, the player's movement): the host keeps the game's registers and
+flags across every entry into it, so what the natives' calls into the game leave there never reaches the function they interrupted. Only the constructor reads the object's own world properties with `GetProp*`,
+`BeginPropGroup` and `GetGroffObjTransform`, as Trespasser CE opens them around it alone (0x00543B80, closed at 0x0053E069); the host
+reads them from the world file. Then, in CE's order: nvram from the save, `OnPostLoad` (a save only),
 `OnScriptInit(bSaveGame)` on instance scripts, then on game and level scripts. Each runs as its own script (`Class:object` in the log): an
 error or a budget stops that object's script only. `OnSimStep` runs after `ActivateSimStep(true)`, which saves keep. Saves keep each
 instance script's nvram under its object (block version 2, which also holds Vector3, Rotate3 and objects by unique handle; version 1
@@ -323,9 +329,34 @@ one returns `true` (a bool; another value does not handle it). The retail game h
 dispatcher (`jpt_script_level_console`) exists for the headless tests only and no command reaches it in play; a level that defines
 the handler is not refused for it.
 
+### Action scripts (ActionType 99)
+
+A trigger's action 99 is an instance of the class its `ScriptAT` names, derived from `ActionType`. The host reads each world file
+before the engine does and keeps the properties of every action 99 group (`Action00`, `Action01`, ... of a trigger in order, or the
+trigger's own values when it has none, as the engine's trigger reads them); the trigger factory hands the action's to the session.
+
+* Made when the level's load returned, after the instance scripts: `constructor`, then `OnScriptInit(ptrigOwner)` with the trigger
+  as its object. Only there `GetPropInt`, `GetPropFloat`, `GetPropBool` (with or without a default), `GetPropString` (without one,
+  as Trespasser CE 0x005D0270),
+  `BeginPropGroup` and `EndPropGroup` read the action's properties; a symbol is one of CE's 401 `ESymbolType` constants
+  (`esTActionSample`, `esScriptP00` + n, ...), the name of one, or a property's own name. A property of another type answers as a
+  missing one. Elsewhere they are a script error.
+* Then the save's `nvram`, then `OnPostLoad(bSaveGame)`.
+* `Run()` when the trigger fires it; a start trigger that fires during the load runs it after the scripts' `OnScriptInit`, before
+  `OnLevelStart`, as CE's order has it.
+* `OnSimStep(seconds)` while `ActivateSimStep(true)` holds; `bIsSimStepActive()`.
+* `nvram` and the stepping are kept in saves by the trigger's name and group (`Trigger#n`).
+* `OnReset` is never called: every load makes the scripts anew, which is what it resets to.
+* `GetDuration()`: the action's duration in seconds, which delays the trigger's next action as the engine's sequence does. The
+  action's duration slot (the engine's 0x00465EB0, Trespasser CE's `CScriptedAction` 0x006127E0) asks the script; a script without
+  it, or an answer that is not a finite number above 0, is 0.
+* `GetGroffObjTransform(strObjectName)`, in `OnScriptInit` only: `[v3Pos, r3Rot, fScale]` of the world file's object of that name,
+  as Trespasser CE 0x0053E470 reads it (rotation X, then Y, then Z), or null for a name the world does not have.
+
 ### Still missing
 
-* The handlers of action scripts (ActionType 99).
+* Runtime validation in play: the tests run the VM, the session and the trigger factory headless; no level's action script has
+  been played through, nor an instance script reading its properties.
 
 ## Phase 4: the rest of the documented API (pending)
 

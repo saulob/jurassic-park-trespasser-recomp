@@ -378,7 +378,7 @@ static void watch(uint32_t sinput, int mouse, int blocked) {
 
 /* CInput::tinReadDefaultControls(this): keys, mouse buttons and mouse look into this + 8, returned in eax. */
 static void cinput_read(void) {
-    uint32_t self = g_ecx, sinput = self + SINPUT_IN_CINPUT;
+    uint32_t self = g_ecx, sinput = self + SINPUT_IN_CINPUT, result;
     int blocked, resumed, mouse;
     if (g_alias_entry) {
         G.cinput_lifted();
@@ -392,6 +392,7 @@ static void cinput_read(void) {
         gameplay_neutral("gameplay resumed after a window of the game");
     gameplay_before_read();
     G.cinput_lifted();
+    result = g_eax; /* the caller copies the SInput from it (sub_005F7EA0) */
     mouse = (MEM32(sinput + SINPUT_STATE) & JPT_CMD_HAND) != 0;
     gameplay_after_read(sinput);
     gameplay_mask(sinput, blocked, resumed);
@@ -400,6 +401,7 @@ static void cinput_read(void) {
     if (blocked || cheats_take_input(sinput)) clear_result(sinput);
     note_hand(mouse, sinput, blocked);
     watch(sinput, mouse, blocked);
+    g_eax = result;
 }
 
 int gamepad_install(void) {

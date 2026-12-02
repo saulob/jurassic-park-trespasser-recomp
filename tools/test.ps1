@@ -254,7 +254,7 @@ Add-Exes $s @(
     , @('app_identity_tests', 'SDL application metadata identifier and embedded 256x256 window icon on SDL dummy video driver', 10)
     , @('hotkey_tests', 'the port hotkey table both hosts read: F2 to F11, Alt+F4, repeats, modifiers and the Quick keys winning over the table', 40)
     , @('input_context_tests', 'the input context read from the game window stack (video, menu, loader, level, pause), input state, relative mouse and pointer decisions', 40)
-    , @('host_tests', 'input and capture state machine, deferred activation through the game''s frame loop, hotkeys, shutdown, Safe Mode, filesystem mapping, readbacks, D3D6 to D3D11 translation, shaders, hand and physics', 400000)
+    , @('host_tests', 'input and capture state machine, deferred activation through the game''s frame loop and a level load that begins while the game is inactive (the loader does not advance until it is told it is active), hotkeys, shutdown, Safe Mode, filesystem mapping, readbacks, D3D6 to D3D11 translation, shaders, hand and physics', 400000)
     , @('engine_heaps_tests', 'the lifted arrays and heaps full, past full and out of memory: the load ends before anything is written, the guard is never reached', 160)
     , @('x87_tests', 'the patched runtime: x87 ring, inline rounding, per-site call cache', 50)
     , @('x64_tests', 'x64 groundwork: guest address space, pointer marshalling, leak detection, COM handles', 0, @{ Arch = 'x64' })
@@ -271,7 +271,7 @@ Add-Python $s @(, @('test_minimap_controls.py', 'F5 and L3 + R3 toggle the minim
 
 $s = 'Core runtime'
 Add-Exes $s @(
-    , @('com_tests', 'DirectDraw and Direct3D 6 COM objects through their vtables, against stubs', 250)
+    , @('com_tests', 'DirectDraw and Direct3D 6 COM objects through their vtables, against stubs; a texture Load that leaves its picture alone keeps its override, one that changes it drops it', 250)
     , @('log_tests', 'normal log without performance lines, --perf-log, independent F9 snapshot, failed_d3d_calls and exit code in the normal log', 15)
 )
 Add-Python $s @(, @('test_renderer_fixed.py', 'the renderer chosen at start stays until exit'))
@@ -288,8 +288,8 @@ Add-Exes $s @(
 
 $s = 'Graphics'
 Add-Exes $s @(
-    , @('ao_tests', 'ambient occlusion levels, configuration and the ASSAO pass on a WARP device', 150)
-    , @('ao_fog_tests', 'ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device: levels, vegetation, sky, translucency, gamma, MSAA, resize, device recreation, level transitions (BE to IT and back, same-level reload, 8x, focus loss, threading) and threaded rendering against the guest thread pixel for pixel', 300)
+    , @('ao_tests', 'ambient occlusion levels, configuration, the overlay policy (which blended draws stay out of the occlusion pass) and the ASSAO pass on a WARP device', 150)
+    , @('ao_fog_tests', 'ambient occlusion and fog through the real Direct3D 11 renderer on a WARP device: levels, vegetation, sky, translucency (a fully transparent blended crease leaves no occlusion over what is behind it at alpha 0 to 255, 1x to 8x and threaded), Cloning Facility''s own sea and opening fade frames when the package is installed (the sea and its foam without a dark rim, the inward 48-triangle fade cube over sky, sea, terrain and foliage without occlusion of its own at every fade frame, the level''s green fade texel against its override, every fade frame read from the first, 1x/4x/8x, immediate and threaded, the level target reopened, each against the same frames with the policy off), gamma, MSAA, resize, device recreation, level transitions (BE to IT and back, same-level reload, 8x, focus loss, threading) and threaded rendering against the guest thread pixel for pixel', 300)
     , @('ce_gpu_tests', 'water refraction, deferred composition pixels and enhanced sky on a WARP device', 50)
     , @('video_tests', 'HD video presentation and GPU passes on a WARP device', 300)
     , @('video_focus_tests', 'video focus and pause policy', 20)
@@ -306,7 +306,7 @@ Add-Exes $s @(
     , @('active_ai_tests', 'Active AI Original 3 and Enhanced 6, pool protection', 80)
     , @('patch117_tests', 'official Patch 1.1: policy, level fingerprints, terrain tolerances, bAddChild, jump, hand, box-box, LZ interception', 800)
     , @('endgame_tests', 'EndGameDDF: the fm.ini name, the menu path and the window file the game reads', 25)
-    , @('ai_activities_tests', 'ActJump and ActDie: the brain objects, their vtables and fields, activation, rating, the jump request and the dying vocal', 40)
+    , @('ai_activities_tests', 'ActJump and ActDie: the brain objects, their vtables and fields, activation, rating, the jump request and the dying vocal; a game function called from inside another leaves the caller''s registers and flags as they were', 40)
 )
 
 $s = 'Cheats, menus and objectives'
@@ -347,13 +347,13 @@ $s = 'Launcher'
 Add-Exes $s @(, @('launcher_tests', 'pages, settings and migration, Compatibility Warning (Cancel default, Escape and B, layout at 100/150/225% DPI), render sizes, Hor+, GPU choice, ISO reader, installer from a disc image and from existing installations (a disc copied to a folder, an installation, a second folder completing it), play gate, translations', 9000))
 Add-Exes $s @(, @('launcher_startup_tests', 'launcher start without graphics support: renderer order and fallback, --launcher-renderer, graphics card list failures, a failed launcher never starts the game', 120))
 Add-Exes $s @(, @('sky_tests', 'custom skies: the file, the layers'' shapes, projection and clipping, package lookup, session', 1000))
-Add-Exes $s @(, @('texhw_tests', 'custom level pictures (BMP, TGA, DDS) and their hardware texture overrides', 60))
+Add-Exes $s @(, @('texhw_tests', 'custom level pictures (BMP, TGA, DDS) and their hardware texture overrides; the alpha of the real opening-fade frames of Cloning Facility through the production decoder when the package is installed (build/user_data or TRESPASSER_TEST_CLONING_FACILITY_TEXHW)', 60))
 Add-Exes $s @(, @('custom_level_tests', 'custom levels: ZIP, 7z and folder import, unsafe paths, links, limits, rollback, duplicates, listing, README, removal, and the file overlay of an active package on Windows and Linux paths; linked external folders (several packages, Trespasser CE tp_mod.ini trees and their shared folders, records and saves in user_data, Rescan, a folder that is gone, Relocate Folder, Unlink, refused paths); package analysis: fm.ini, tp_mod.ini, trespasser.ini, tpass.ini, readme rules, manifest and migration, added sound files, loading pictures, session settings; compatibility: READY, LIMITED COMPATIBILITY and INVALID / UNSAFE from one classification, imports of each state and source, Play Anyway consent for one start, what the game admits at start, transition, restart and load, compatibility report lines, v0.1.3 records read again', 400))
 $s = 'Custom level session'
-Add-Exes $s @(, @('custom_level_session_tests', 'an active custom level session as the game reads it: BMP layouts, ATX map pictures below the package''s MAPS (map actions, README, case, separators, traversal, absent or unreadable pictures, session end); Restart Level as a full level cycle over a fake engine and real packages (loose and fan mission, scenes 22, 25 and 26, own PID and SWP, game SPZ, texhw, MAPS, added TPA, custom to custom and custom to retail transitions, restart after a transition and twice, a save made before, the campaign afterwards); level guides: minimap and objectives made from a level''s world, the campaign''s only over the game''s own world, no information otherwise; a fan mission with a Trespasser CE script one level needs: the script installed and listed in the runtime map, read back by the game, a VM only while that level is played; one package of four levels judged apart (no script, a supported script, a refused script API, an unused script): installed for its READY levels, listing, cache, manifest, runtime map, Play preflight and Bug Report per level, a VM only for the level that needs it', 250))
+Add-Exes $s @(, @('custom_level_session_tests', 'an active custom level session as the game reads it: BMP layouts, ATX map pictures below the package''s MAPS (map actions, README, case, separators, traversal, absent or unreadable pictures, session end); Restart Level as a full level cycle over a fake engine and real packages (loose and fan mission, scenes 22, 25 and 26, own PID and SWP, game SPZ, texhw, MAPS, added TPA, custom to custom and custom to retail transitions, restart after a transition and twice, a save made before, the campaign afterwards); level guides: minimap and objectives made from a level''s world, the campaign''s only over the game''s own world, no information otherwise; a fan mission with a Trespasser CE script one level needs: the script installed and listed in the runtime map, read back by the game, a VM only while that level is played, also for a scene the game loads as LEVELn.SCN; one package of four levels judged apart (no script, a supported script, a refused script API, an unused script): installed for its READY levels, listing, cache, manifest, runtime map, Play preflight and Bug Report per level, a VM only for the level that needs it', 250))
 
 $s = 'Restart lifecycle'
-Add-Exes $s @(, @('level_actions_tests', 'the actions of ATX and Trespasser CE over a fake guest (speed, hint, controls, reload, map, teleport, particles, saves, session end) and the real Restart Level override over a fake engine: the game''s own restart keeps the world, a custom session purges and loads the level whole (new player, objects, triggers, AI, actions, world generation), after transitions and twice; the campaign''s restart unchanged', 600))
+Add-Exes $s @(, @('level_actions_tests', 'the actions of ATX and Trespasser CE over a fake guest (speed, hint, controls, reload, map, teleport with its coordinate fallback, particles, player AI type, use, forced jump, texture swap and its LoopCount, ATX rain, scripted actions by trigger and group with GetDuration, saves and their migration, session end) on each of the four game builds, and the real Restart Level override over a fake engine: the game''s own restart keeps the world, a custom session purges and loads the level whole (new player, objects, triggers, AI, actions, world generation), after transitions and twice; the campaign''s restart unchanged', 600))
 
 $s = 'Session logging'
 Add-Exes $s @(, @('level_session_tests', 'the [session], [level] and [restart] lines: campaign and custom sessions, reasons new_game/initial/transition/restart/load_save, package or retail source, a world generation per level load and one kept by a scene reload, failed loads and restarts, no line without a lifecycle event', 45))
@@ -371,7 +371,7 @@ $s = 'Script bindings'
 Add-Exes $s @(, @('script_bindings_tests', 'CE''s script API in a VM: every name of the registry the launcher accepts exists on its owner, Vector3 and Rotate3 (constructors, components, operators, rotation as the engine''s quaternions, inverse, scaled rotation, Dot, Cross, Length, LengthSqr, Normalise without NaN, division by zero refused), TP_Engine''s simulation time and seeded random numbers in their ranges, FindInstance by name and handle, the world''s objects as handles looked up at every call (a gone object, a world being loaded, an older world generation and a script-made object refused with a script error), physics activation and deactivation, inventory slots and stowed objects, current and next level names, engine classes of script classes, nvram with Vector3, Rotate3 and objects saved by unique handle', 150))
 
 $s = 'Script instances'
-Add-Exes $s @(, @('script_instance_tests', 'instance scripts of a custom level over a model world: the objects the world names get their scripts, the engine class checked, a missing object named, OnScriptInit, OnActBite from the AI with the target, a spitting animal launching projectiles with Teleport and MoveWithFixedVelocity from its head, a projectile gone from the world stopping only that script, the instruction budget per instance, Restart with a new world generation, saves and loads of nvram by object with OnPostLoad, transitions destroying them', 30))
+Add-Exes $s @(, @('script_instance_tests', 'instance scripts of a custom level over a model world: the objects the world names get their scripts, the engine class checked, a missing object named, OnScriptInit, OnActBite from the AI with the target, a spitting animal launching projectiles with Teleport and MoveWithFixedVelocity from its head, a projectile gone from the world stopping only that script, the instruction budget per instance, a CPlayer script for the level''s Player-class object bound to the game''s own player with that object''s properties (Cloning Facility''s CPlayerTI on Anne with its real scripts and world file: new game, save and load, Restart, transitions; the input read''s eax kept across OnHandleInput, whose bDead calls into the game), Restart with a new world generation, saves and loads of nvram by object with OnPostLoad, transitions destroying them; ActionType 99 scripts with their properties and GetGroffObjTransform in OnScriptInit, Run queued during the load, GetDuration, OnSimStep and nvram by trigger and group; an instance script''s constructor reading its object''s properties', 30))
 
 $s = 'Script drawing'
 Add-Exes $s @(, @('script_draw_tests', 'what game scripts draw: GetTexture (one texture per name, null when missing, its width and height, gone with its VM at Restart), GetScreenWidth and GetScreenHeight, IsSoftwareMode, DrawTexture from OnPaintHW3D only with its rectangles, ARGB and blend modes 0, 1 and 2, a script that fails or runs out of its budget while painting drawing nothing, the VM out of memory drawing nothing, no paint over a load; the same commands through every overlay backend without a window: software pixels for alpha, additive and opaque, off-screen clipping, the GPU list Vulkan draws with its additive commands and texture slots freed by a new level, the RGBA layer, Direct3D 11 on WARP', 40))
@@ -407,7 +407,7 @@ Add-Suite $s 'check' 'bug report worker' 'server\trespasser-bug-reports: its own
 $s = 'Vulkan renderer'
 Add-Exes $s @(
     , @('vulkan_policy_tests', 'Vulkan 1.2 policy: renderer/auto backend, GPU selection & stable IDs, capability fallbacks, present mode, swapchain stress, pipeline key canonicalization, barriers, geometry, SPIR-V bundle', 40)
-    , @('vulkan_render_tests', 'Vulkan 1.2 headless offscreen parity fixtures: textures, alpha test, alpha blend, fog, Z-overlap, deferred water coverage and one composition after interfering draws at 1x/4x/8x, 60 water batches, launcher setting on and off, target recreation, enhanced sky, AO, readback, the last presented frame kept for the pause, GPU time of frames that submitted early, 0-leak resource lifetime', 20)
+    , @('vulkan_render_tests', 'Vulkan 1.2 headless offscreen parity fixtures: textures, alpha test, alpha blend, fog, Z-overlap, deferred water coverage and one composition after interfering draws at 1x/4x/8x, 60 water batches, launcher setting on and off, target recreation, enhanced sky, AO valid from its first frame, Cloning Facility''s own sea, foam and opening fade cube when the package is installed (every frame read from the first, no occlusion from the foam or the cube, 1x/4x/8x, immediate and threaded, renderer recreated, no validation errors where a validation layer is installed), readback, the last presented frame kept for the pause, GPU time of frames that submitted early, 0-leak resource lifetime', 20)
     , @('vulkan_dispatch_tests', 'Windows runtime Vulkan backend factory dispatch: requested/chosen/active semantics, explicit Vulkan no-silent-fallback, D3D11 guard, Vulkan/D3D11/Software/Auto vtable wiring', 10)
     , @('vulkan_runtime_tests', 'Windows Vulkan backend driven with the game''s Direct3D 6 sequence into an offscreen target: textures, texture-blend parity with the Direct3D reference, viewport, cull, depth, fog, dirty tracking, software polygons composited and read back, the pause background kept from the last presented frame, GPU perspective and bump polygons pixel for pixel, generated mipmap chains, the CPU time accounting and the backend overhead per draw; draws without textures, pipelines or draw calls fail', 40)
     , @('video_vulkan_tests', 'Vulkan video passes against the Direct3D 11 passes on shared synthetic frames (the images video_tests wrote): conversion and palette, smoothing, deblocking, newgame line reconstruction, stray row, side glow and the final Catmull-Rom filter, each within two levels and each failing without its stage; no validation errors', 40)
@@ -1583,7 +1583,7 @@ if (-not $Filter -and $runWindows) { foreach ($entry in $notRunSuites) { $result
 $failed = @($results | Where-Object { $_.Status -eq 'FAIL' })
 $passed = @($results | Where-Object { $_.Status -eq 'PASS' })
 $notRun = @($results | Where-Object { $_.Status -eq 'NOT RUN' })
-$checkTotal = ($results | Measure-Object -Property Checks -Sum).Sum
+$checkTotal = if ($results.Count) { ($results | Measure-Object -Property Checks -Sum).Sum } else { 0 }
 
 function Read-Report([string]$Name) {
     $path = Join-Path $reportDir "$Name.json"
@@ -1779,7 +1779,7 @@ $results.Add([pscustomobject]@{ Section = 'Game versions'; Platform = 'parity'; 
 $failed = @($results | Where-Object { $_.Status -eq 'FAIL' })
 $passed = @($results | Where-Object { $_.Status -eq 'PASS' })
 $notRun = @($results | Where-Object { $_.Status -eq 'NOT RUN' })
-$checkTotal = ($results | Measure-Object -Property Checks -Sum).Sum
+$checkTotal = if ($results.Count) { ($results | Measure-Object -Property Checks -Sum).Sum } else { 0 }
 
 $partlySkipped = @($results | Where-Object { $_.PSObject.Properties['Skipped'] -and $_.Skipped -gt 0 })
 $windowsSeconds = Measure-Sum @($results | Where-Object { (Get-Prop $_ 'Platform') -eq 'windows' }) 'Seconds'

@@ -156,6 +156,11 @@ int activation_after_load(activation_defer_t* a);
 int activation_delivery(activation_defer_t* a, int loading, int* active);
 /* The host itself sent the game WM_ACTIVATEAPP. */
 void activation_delivered(activation_defer_t* a, int active);
+/* A level load starts and the game's own active flag reads guest_active. The loader window's pump (0x00417760) returns
+ * to the load only while the game is active, and an automatic start of a launched level can begin while the window is
+ * not in front, so a load that began inactive would wait for a change the load itself defers. 1 when the game must now
+ * get WM_ACTIVATEAPP(TRUE); what Windows last said is delivered after the load, as for a change during it. */
+int activation_load_begin(activation_defer_t* a, int guest_active);
 void open_press_keydown(open_press_t* p, unsigned vk, int repeat, int gameplay, unsigned depth);
 /* 1 when this key-up belongs to the press that opened a window (the game's window stack grew). */
 int open_press_keyup(open_press_t* p, unsigned vk, unsigned depth_now);

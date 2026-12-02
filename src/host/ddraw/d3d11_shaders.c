@@ -44,6 +44,7 @@ const char d3d11_shader_source[] =
     "#define F_DEBUG_VERTEX 256u\n"
     "#define F_DEBUG_DEPTH 512u\n"
     "#define F_AO_CLOSED 1024u\n"
+    "#define F_BLEND_CLEAR 2048u\n"
     "struct VSIn { float4 pos : POSITION; float4 diffuse : COLOR0; float4 specular : COLOR1; float2 uv : TEXCOORD0;\n"
     "              uint layer : TEXCOORD1; };\n"
     "struct PSIn {\n"
@@ -155,6 +156,7 @@ const char d3d11_shader_source[] =
     "}\n"
     "AoOut ps_fixed_ao(PSIn i) {\n"
     "  float4 c = fixed_color(i, i.specular.a);\n"
+    "  if ((flags & F_BLEND_CLEAR) && c.a < 0.5 / 255.0) discard;\n"
     "  return ao_out(c, ao_visibility(i.specular.a));\n"
     "}\n"
     /* The scene behind the water, displaced by the wave heights' differences under this texel, under the water's own
@@ -254,6 +256,7 @@ const char d3d11_shader_source[] =
     "float4 ps_lit(PSLit i) : SV_Target { return lit_color(i); }\n"
     "AoOut ps_lit_ao(PSLit i) {\n"
     "  float4 c = lit_color(i);\n"
+    "  if ((flags & F_BLEND_CLEAR) && c.a < 0.5 / 255.0) discard;\n"
     "  return ao_out(c, ao_visibility(i.full.a));\n"
     "}\n"
     /* Rectangle passes: clears, the legacy picture, overlays and presentation, from pass_rect in NDC. */

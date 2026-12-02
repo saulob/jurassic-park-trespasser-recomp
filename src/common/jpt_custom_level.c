@@ -1,5 +1,6 @@
 #include "jpt_custom_level.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,6 +118,7 @@ static unsigned s_serial;
 static char s_ending_ddf[JPT_CUSTOM_LEVEL_PATH_MAX];
 static char s_endgame_name[64];
 static unsigned s_ai_activities;
+static jpt_level_rain_t s_rain;
 
 static unsigned bit(jpt_level_cap_t cap) { return 1u << cap; }
 
@@ -187,6 +189,7 @@ void jpt_custom_level_deactivate(void) {
     s_ending_ddf[0] = 0;
     s_endgame_name[0] = 0;
     s_ai_activities = 0;
+    jpt_custom_level_rain_defaults(&s_rain);
     for (int i = 0; ended && i < s_end_count; i++) s_ends[i]();
     for (int i = 0; i < C.count; i++) free(C.files[i]);
     free(C.files);
@@ -405,7 +408,51 @@ static int is_clean_path(const char* path) {
     }
 }
 
+void jpt_custom_level_rain_defaults(jpt_level_rain_t* out) {
+    memset(out, 0, sizeof *out);
+    out->radius = 30.0f, out->ceiling_high = 15.0f, out->ceiling_low = 13.0f;
+    out->interval_ms = 100, out->drops = 200;
+    out->threshold = 0.5f, out->param7 = 0.5f;
+    out->particle_type = 2u;
+    out->unknown = 0.25f;
+}
+
+void jpt_custom_level_rain(jpt_level_rain_t* out) {
+    if (C.active) *out = s_rain;
+    else jpt_custom_level_rain_defaults(out);
+}
+
+static int rain_numbers(char* rest, float* out, int count) {
+    for (int i = 0; i < count; i++) {
+        char* field = next_field(&rest);
+        char* end;
+        if (!field) return 0;
+        out[i] = strtof(field, &end);
+        if (end == field || *end || !isfinite(out[i])) return 0;
+    }
+    return 1;
+}
+
+static void rain_line(const char* kind, char* rest) {
+    float v[26];
+    if (!strcmp(kind, JPT_LEVEL_RAIN_LINE) && rain_numbers(rest, v, 9)) {
+        s_rain.feature = v[0] != 0.0f, s_rain.toggled_on = (int)v[1];
+        s_rain.radius = v[2], s_rain.ceiling_high = v[3], s_rain.ceiling_low = v[4];
+        s_rain.interval_ms = (int)v[5], s_rain.drops = (int)v[6];
+        s_rain.threshold = v[7], s_rain.param7 = v[8];
+    } else if (!strcmp(kind, JPT_LEVEL_RAIN_PARTICLES_LINE) && rain_numbers(rest, v, 26)) {
+        s_rain.particle_type = (uint32_t)v[0], s_rain.colour = (uint32_t)v[1];
+        s_rain.flags = (int)v[2], s_rain.log = (int)v[3], s_rain.priority = (int)v[4], s_rain.unknown = v[5];
+        memcpy(s_rain.min, v + 6, sizeof s_rain.min);
+        memcpy(s_rain.max, v + 16, sizeof s_rain.max);
+    }
+}
+
 static void map_line(const char* kind, char* rest) {
+    if (!strcmp(kind, JPT_LEVEL_RAIN_LINE) || !strcmp(kind, JPT_LEVEL_RAIN_PARTICLES_LINE)) {
+        rain_line(kind, rest);
+        return;
+    }
     char *a = next_field(&rest), *b = next_field(&rest), *c = next_field(&rest), *d = next_field(&rest);
     const char* file;
     jpt_level_tpa_t pack;
@@ -474,6 +521,7 @@ static void read_map(void) {
     FILE* f;
     long size = 0;
     int lines = 0;
+    jpt_custom_level_rain_defaults(&s_rain);
     if (!host_path(JPT_CUSTOM_LEVEL_RUNTIME_MAP, path, sizeof path) || jpt_fs_is_link(path) || (f = fopen(path, "rb")) == NULL) return;
     if (!fseek(f, 0, SEEK_END)) size = ftell(f);
     if (size > 0 && size < MAP_LIMIT && !fseek(f, 0, SEEK_SET) && (C.map = (char*)malloc((size_t)size + 1)) != NULL) {
@@ -685,6 +733,11 @@ static int scene_index(const char* name) {
     for (int i = 0; i < C.scene_count; i++)
         if (!_stricmp(base_name(C.scenes[i].file), base)) return i;
     return -1;
+}
+
+const char* jpt_custom_level_scene_file_name(const char* name) {
+    const int index = C.active && name ? scene_index(name) : -1;
+    return index >= 0 ? base_name(C.scenes[index].file) : NULL;
 }
 
 void jpt_custom_level_scene_loading(const char* scene) {

@@ -7,11 +7,13 @@
 #include <string.h>
 
 #include "guest_abi.h"
+#include "host_code.h"
 #include "jpt_custom_level.h"
 #include "jpt_fs.h"
 #include "jpt_level_scripts.h"
 #include "jpt_picture.h"
 #include "jpt_save.h"
+#include "jpt_sync.h"
 #include "level_actions_policy.h"
 #include "level_session.h"
 
@@ -60,9 +62,10 @@
 #define SYM(index) (SYMBOLS + 8u * (index))
 #define SYM_A(n) SYM(89u + (n))
 enum {
-    S_TARGET = 38, S_ACTION_TYPE = 403, S_SAMPLE = 404, S_LOOP_COUNT = 416, S_X_POS = 423, S_Y_POS = 424, S_HEIGHT_RELATIVE = 463, S_ON_TERRAIN = 464, S_SET_POSITION = 465, S_SET_ORIENTATION = 466,
-    S_TELEPORT_DEST = 467, S_X = 490, S_Y = 491, S_Z = 492, S_X_FREE = 511, S_Y_FREE = 512, S_Z_FREE = 513, S_INTERVAL = 518, S_FRAME = 581, S_R = 659, S_G = 660, S_B = 661,
-    S_AMMO = 1194, S_ALT_AMMO_COUNT = 1198, S_PUSH = 1208, S_SPEED = 1262, S_THRESHOLD = 1863
+    S_DENSITY = 18, S_TARGET = 38, S_ACTION_TYPE = 403, S_SAMPLE = 404, S_LOOP_COUNT = 416, S_X_POS = 423, S_Y_POS = 424, S_HEIGHT_RELATIVE = 463, S_ON_TERRAIN = 464,
+    S_SET_POSITION = 465, S_SET_ORIENTATION = 466, S_TELEPORT_DEST = 467, S_X = 490, S_Y = 491, S_Z = 492, S_ZT_FREE = 510, S_X_FREE = 511, S_Y_FREE = 512, S_Z_FREE = 513,
+    S_INTERVAL = 518, S_RADIUS = 519, S_FRAME = 581, S_R = 659, S_G = 660, S_B = 661, S_AMMO = 1194, S_ALT_AMMO_COUNT = 1198, S_PUSH = 1208, S_SPEED = 1262,
+    S_NUMBER = 1855, S_THRESHOLD = 1863
 };
 enum { V_BOOL = 1, V_INT = 3, V_FLOAT = 4, V_STRING = 5, V_GROUP = 6 };
 #define VALUE_TYPE 4u
@@ -105,6 +108,9 @@ enum { V_BOOL = 1, V_INT = 3, V_FLOAT = 4, V_STRING = 5, V_GROUP = 6 };
 #define MESH_FRAMES 0xA8u
 #define MESH_FRAME_TEXTURES 0xACu
 #define PARTICLES_COLOUR 0x4u
+#define PARTICLES_QUALITIES 10
+#define VTABLE_SLOTS 7u
+#define VTABLE_DURATION 4u
 #define WND_OWNER 0x4u
 #define VIDEO_WND_STACK 0x200u
 #define JUMP_FROM_BELOW 100.0f
@@ -135,6 +141,16 @@ typedef struct {
     uint32_t emitter;
 } physics_action_t;
 
+/* The engine's CParticles, as ATX builds its own rain particles (ATX 2.13 tresclasses structs.inc). */
+typedef struct {
+    uint32_t type, colour;
+    uint8_t flags, log, unused[2];
+    float unknown;
+    int32_t priority;
+    float min[PARTICLES_QUALITIES], max[PARTICLES_QUALITIES];
+    uint32_t name, number;
+} particles_t;
+
 /* The engine's CMessageUse. */
 typedef struct {
     uint32_t vtable, sent, received, receivers, instance;
@@ -144,6 +160,7 @@ typedef struct {
     uint32_t destination;
     float position[3], rotation[4];
     uint8_t valid, set_position, set_orientation, on_terrain, height_relative;
+    uint8_t coordinates; /* the coordinates its flags ask for are all there */
 } place_t;
 
 typedef struct {
@@ -158,7 +175,7 @@ typedef struct {
     uint32_t object;
     int type, ordinal, valid, once;
     int numbers[4];
-    float floats[4];
+    float floats[5];
     uint32_t hash, instance;
     uint32_t* guns;
     int gun_count, has_guns;
@@ -198,7 +215,30 @@ static struct {
     uint32_t map_cells[MM_PICTURE_SIDE * MM_PICTURE_SIDE];
     char map_loaded[LA_MAP_NAME_MAX];
     uint32_t map_serial;
+    jpt_level_rain_t rain;
+    uint32_t rain_tick, rain_particles, scripted_vtable;
+    int rain_particles_ready;
 } A;
+
+/* ActionType 99 groups of the worlds being loaded, until the trigger factory makes their actions. */
+#define SCRIPTED_MAX 256
+#define SCRIPTED_PROPS_MAX 512
+#define SCRIPTED_NAME_MAX 128
+typedef struct {
+    char* trigger;
+    char* class_name;
+    int ordinal, count;
+    jpt_script_prop* props; /* keys and texts from malloc */
+} scripted_t;
+
+static struct {
+    scripted_t items[SCRIPTED_MAX];
+    int count;
+    uint32_t trigger; /* the trigger the factory works on: its name and the group it makes now */
+    uint32_t name_chars;
+    char name[SCRIPTED_NAME_MAX];
+    int ordinal;
+} SA;
 
 static void note(const char* fmt, int type, const char* what) {
     if (A.logs >= LOG_LIMIT) return;
@@ -227,6 +267,102 @@ static action_t* action_of(uint32_t object) {
     if (!object || !guest_read32(object + ACTION_MARK, &mark) || mark != MARK) return NULL;
     for (int i = 0; i < A.count; i++)
         if (A.actions[i].object == object) return &A.actions[i];
+    return NULL;
+}
+
+/* ---- ActionType 99: the world file's groups ---- */
+
+static char* copy_text(const char* text) {
+    const size_t n = text ? strlen(text) : 0;
+    char* out = (char*)malloc(n + 1);
+    if (out) memcpy(out, text ? text : "", n + 1);
+    return out;
+}
+
+typedef struct {
+    char* name;
+    float position[3], euler[3], scale;
+} placed_t;
+
+static struct {
+    placed_t* items;
+    int count, cap;
+} GT;
+
+int level_actions_groff_object(const char* name, const float position[3], const float euler[3], float scale) {
+    placed_t* p;
+    if (!name || !name[0]) return 0;
+    if (GT.count == GT.cap) {
+        const int cap = GT.cap ? GT.cap * 2 : 256;
+        placed_t* grown = (placed_t*)realloc(GT.items, (size_t)cap * sizeof *grown);
+        if (!grown) return 0;
+        GT.items = grown;
+        GT.cap = cap;
+    }
+    p = &GT.items[GT.count];
+    if ((p->name = copy_text(name)) == NULL) return 0;
+    memcpy(p->position, position, sizeof p->position);
+    memcpy(p->euler, euler, sizeof p->euler);
+    p->scale = scale;
+    GT.count++;
+    return 1;
+}
+
+int level_actions_groff_transform(const char* name, float position[3], float euler[3], float* scale) {
+    for (int i = 0; name && i < GT.count; i++) {
+        if (strcmp(GT.items[i].name, name)) continue;
+        memcpy(position, GT.items[i].position, sizeof GT.items[i].position);
+        memcpy(euler, GT.items[i].euler, sizeof GT.items[i].euler);
+        *scale = GT.items[i].scale;
+        return 1;
+    }
+    return 0;
+}
+
+static void scripted_clear(void) {
+    for (int i = 0; i < GT.count; i++) free(GT.items[i].name);
+    free(GT.items);
+    memset(&GT, 0, sizeof GT);
+    for (int i = 0; i < SA.count; i++) {
+        scripted_t* s = &SA.items[i];
+        for (int k = 0; k < s->count; k++) {
+            free((void*)s->props[k].key);
+            free((void*)s->props[k].text);
+        }
+        free(s->props);
+        free(s->trigger);
+        free(s->class_name);
+    }
+    memset(&SA, 0, sizeof SA);
+}
+
+int level_actions_scripted(const char* trigger, int ordinal, const char* class_name, const jpt_script_prop* props, int count) {
+    scripted_t* s;
+    if (SA.count == SCRIPTED_MAX || !trigger || !class_name || count < 0 || count > SCRIPTED_PROPS_MAX) return 0;
+    s = &SA.items[SA.count];
+    memset(s, 0, sizeof *s);
+    s->trigger = copy_text(trigger);
+    s->class_name = copy_text(class_name);
+    s->props = (jpt_script_prop*)calloc((size_t)count + 1u, sizeof *s->props);
+    if (!s->trigger || !s->class_name || !s->props) {
+        free(s->trigger), free(s->class_name), free(s->props);
+        return 0;
+    }
+    s->ordinal = ordinal;
+    for (int k = 0; k < count; k++) {
+        s->props[k] = props[k];
+        s->props[k].key = copy_text(props[k].key);
+        s->props[k].text = copy_text(props[k].text);
+        s->count = k + 1;
+        if (!s->props[k].key || !s->props[k].text) break;
+    }
+    SA.count++;
+    return 1;
+}
+
+static const scripted_t* scripted_of(const char* trigger, int ordinal) {
+    for (int i = 0; i < SA.count; i++)
+        if (SA.items[i].ordinal == ordinal && !strcmp(SA.items[i].trigger, trigger)) return &SA.items[i];
     return NULL;
 }
 
@@ -388,21 +524,23 @@ static void read_map(action_t* a, const source_t* s) {
     a->floats[3] = float_of(s, SYM(S_Y), 0.0f);
 }
 
-static void read_place(place_t* p, const source_t* s) {
+/* 0 when a sub-group that names no destination lacks the coordinates its flags ask for: ATX and Trespasser CE then refuse the
+ * whole action. The coordinates of one that names a destination are kept for when the destination is missing. */
+static int read_place(place_t* p, const source_t* s) {
     float degrees[3] = { 0.0f, 0.0f, 0.0f };
     const uint32_t chars = string_of(s, SYM(S_TELEPORT_DEST));
+    int placed, turned;
     p->set_position = (uint8_t)bool_of(s, SYM(S_SET_POSITION), 1);
     p->set_orientation = (uint8_t)bool_of(s, SYM(S_SET_ORIENTATION), 1);
     p->on_terrain = (uint8_t)bool_of(s, SYM(S_ON_TERRAIN), 1);
     p->height_relative = (uint8_t)bool_of(s, SYM(S_HEIGHT_RELATIVE), 1);
     p->destination = chars ? name_hash(chars) : 0;
     p->valid = p->set_position || p->set_orientation;
-    if (!p->destination) {
-        const int placed = float_in(s, SYM(S_X), &p->position[0]) & float_in(s, SYM(S_Y), &p->position[1]) & float_in(s, SYM(S_Z), &p->position[2]);
-        const int turned = float_in(s, SYM(S_X_FREE), &degrees[0]) & float_in(s, SYM(S_Y_FREE), &degrees[1]) & float_in(s, SYM(S_Z_FREE), &degrees[2]);
-        if ((p->set_position && !placed) || (p->set_orientation && !turned)) p->valid = 0;
-    }
+    placed = float_in(s, SYM(S_X), &p->position[0]) & float_in(s, SYM(S_Y), &p->position[1]) & float_in(s, SYM(S_Z), &p->position[2]);
+    turned = float_in(s, SYM(S_X_FREE), &degrees[0]) & float_in(s, SYM(S_Y_FREE), &degrees[1]) & float_in(s, SYM(S_Z_FREE), &degrees[2]);
+    p->coordinates = (uint8_t)((!p->set_position || placed) && (!p->set_orientation || turned));
     la_quaternion(degrees[0], degrees[1], degrees[2], p->rotation);
+    return !p->valid || p->destination || p->coordinates;
 }
 
 static int in_range(int n) { return n >= 1 && n <= LA_ENTRIES_MAX; }
@@ -410,6 +548,7 @@ static int in_range(int n) { return n >= 1 && n <= LA_ENTRIES_MAX; }
 static void read_teleport(action_t* a, const source_t* s) {
     teleport_t* t = &a->teleport;
     source_t head, group, entry;
+    int named = 0;
     if (!group_of(s, SYM_A(0), &head)) return;
     t->groups = int_of(&head, SYM(S_FRAME), 0);
     t->instances = int_of(&head, SYM(S_SAMPLE), 0);
@@ -419,16 +558,47 @@ static void read_teleport(action_t* a, const source_t* s) {
     t->shuffled = (uint8_t*)calloc((size_t)t->groups, 1);
     t->places = (place_t*)calloc((size_t)t->groups * (size_t)t->instances, sizeof *t->places);
     if (!t->names || !t->weights || !t->shuffled || !t->places) return;
-    for (int i = 0; i < t->instances; i++)
-        if ((t->names[i] = name_hash(string_of(&head, SYM_A(1u + (uint32_t)i)))) == 0) return;
+    /* As Trespasser CE: a missing name leaves that instance where it is; none at all is no action. */
+    for (int i = 0; i < t->instances; i++) named |= (t->names[i] = name_hash(string_of(&head, SYM_A(1u + (uint32_t)i)))) != 0;
+    if (!named) return;
     for (int g = 0; g < t->groups; g++) {
-        if (!group_of(s, SYM_A(1u + (uint32_t)g), &group)) continue;
-        t->weights[g] = int_of(&group, SYM(S_LOOP_COUNT), 0);
+        if (!group_of(s, SYM_A(1u + (uint32_t)g), &group) || (t->weights[g] = int_of(&group, SYM(S_LOOP_COUNT), 0)) <= 0) continue;
         t->shuffled[g] = (uint8_t)bool_of(&group, SYM(S_R), 0);
         for (int i = 0; i < t->instances; i++)
-            if (group_of(&group, SYM_A(1u + (uint32_t)i), &entry)) read_place(&t->places[g * t->instances + i], &entry);
+            if (group_of(&group, SYM_A(1u + (uint32_t)i), &entry) && !read_place(&t->places[g * t->instances + i], &entry)) {
+                note("ActionType %d: a sub-group lacks %s; the action does nothing", LA_TELEPORT, "the coordinates its flags ask for");
+                return;
+            }
     }
     a->valid = la_pick_group(t->weights, t->groups, 0) >= 0;
+}
+
+/* CE's CScriptedAction: an instance of its ScriptAT class, which the level's VM makes and runs. */
+static void read_scripted(action_t* a) {
+    const scripted_t* r = SA.name[0] ? scripted_of(SA.name, SA.ordinal) : NULL;
+    char owner[SCRIPTED_NAME_MAX + 16];
+    if (!r) return;
+    snprintf(owner, sizeof owner, "%s#%d", r->trigger, r->ordinal);
+    a->instance = name_hash(SA.name_chars);
+    a->numbers[0] = jpt_level_scripts_add_action(r->class_name, owner, a->instance, r->props, r->count);
+    a->valid = a->numbers[0] > 0;
+    if (!a->valid) note("ActionType %d: the script class %s has no VM in this level; the action does nothing", LA_SCRIPTED, r->class_name);
+}
+
+static void read_rain(action_t* a, const source_t* s) {
+    const uint32_t particles = string_of(s, SYM(S_SAMPLE));
+    a->numbers[0] = int_of(s, SYM(S_FRAME), -1);
+    a->numbers[1] = particles && guest_call(PARTICLES_HASH, 0, &particles, 1, 1, &a->hash) && a->hash;
+    a->valid = 1;
+    if (!a->numbers[1]) return;
+    a->floats[0] = float_of(s, SYM(S_RADIUS), 0.0f);
+    a->floats[1] = float_of(s, SYM(S_Z_FREE), 0.0f);
+    a->floats[2] = float_of(s, SYM(S_ZT_FREE), 0.0f);
+    a->numbers[2] = int_of(s, SYM(S_INTERVAL), 0);
+    a->numbers[3] = int_of(s, SYM(S_NUMBER), 0);
+    a->floats[3] = float_of(s, SYM(S_DENSITY), 0.0f);
+    /* ATX 2.13 asks for it by the Sample symbol (ATYPEX.dll 0x0150F512), which leaves every custom rain at 0; its readme names Threshold. */
+    a->floats[4] = float_of(s, SYM(S_THRESHOLD), 0.0f);
 }
 
 static void read_particles(action_t* a, const source_t* s) {
@@ -441,6 +611,7 @@ static void read_particles(action_t* a, const source_t* s) {
 
 static void read_action(action_t* a, const source_t* s) {
     switch (a->type) {
+    case LA_SCRIPTED: read_scripted(a); break;
     case LA_SLOW:
         a->floats[0] = float_of(s, SYM(S_SPEED), 0.3f);
         a->numbers[0] = int_of(s, SYM(S_INTERVAL), 4500);
@@ -483,7 +654,7 @@ static void read_action(action_t* a, const source_t* s) {
         break;
     case LA_PLAYER_AI:
         a->numbers[0] = int_of(s, SYM(S_FRAME), 5);
-        a->valid = la_ai_valid(a->numbers[0]);
+        a->valid = 1;
         break;
     case LA_USE: read_use(a, s); break;
     case LA_JUMP:
@@ -496,8 +667,10 @@ static void read_action(action_t* a, const source_t* s) {
         a->instance = name_hash(string_of(s, SYM_A(0)));
         a->numbers[0] = int_of(s, SYM(S_SAMPLE), 1) - 1;
         a->numbers[1] = int_of(s, SYM(S_FRAME), 0);
+        a->numbers[2] = bool_of(s, SYM(S_LOOP_COUNT), 0);
         a->valid = a->instance && a->numbers[0] >= 0 && a->numbers[1] >= 0;
         break;
+    case LA_RAIN: read_rain(a, s); break;
     case LA_TRIGGER: read_trigger(a, s); break;
     case LA_RELOAD_GUNS:
         read_guns(a, s);
@@ -548,7 +721,8 @@ static void teleport(uint32_t name, const place_t* p) {
     const uint32_t object = guest_scratch(SCRATCH_SLOT, sizeof(teleport_action_t)), destination = p->destination ? instance_of(p->destination) : 0;
     teleport_action_t action = { TELEPORT_VTABLE, 1, name, { 0 }, { 0 }, p->height_relative, p->on_terrain, p->set_position, p->set_orientation };
     if (!object || !p->valid || !instance_of(name)) return;
-    if (p->destination && !destination) {
+    /* ATX's readme falls back to the sub-group's coordinates; ATX 2.13 itself stops the game there and Trespasser CE skips it. */
+    if (p->destination && !destination && !p->coordinates) {
         note("ActionType %d: %s is not in the level; nothing is moved there", LA_TELEPORT, "a destination");
         return;
     }
@@ -563,7 +737,7 @@ int level_actions_teleport(uint32_t handle, const float position[3], const float
     memset(&place, 0, sizeof place);
     memcpy(place.position, position, sizeof place.position);
     memcpy(place.rotation, rotation, sizeof place.rotation);
-    place.valid = place.set_position = place.set_orientation = 1;
+    place.valid = place.set_position = place.set_orientation = place.coordinates = 1;
     if (!instance_of(handle)) return 0;
     teleport(handle, &place);
     return 1;
@@ -742,7 +916,14 @@ static uint32_t shape_of(uint32_t instance) {
     return info ? MEM32(info + INFO_SHAPE) : 0;
 }
 
-static int swap_texture(uint32_t name, uint32_t material, uint32_t frame) {
+/* ATX: a LoopCount of any texture swap of the level leaves meshes as they are across loads and keeps no swap in saves. */
+static int textures_kept(void) {
+    for (int i = 0; i < A.count; i++)
+        if (A.actions[i].type == LA_TEXTURE && A.actions[i].instance && A.actions[i].numbers[2]) return 1;
+    return 0;
+}
+
+static int swap_texture(uint32_t name, uint32_t material, uint32_t frame, int undone) {
     const uint32_t mesh = shape_of(instance_of(name));
     uint32_t animates = 0, slot, texture, old;
     int i = 0;
@@ -751,13 +932,13 @@ static int swap_texture(uint32_t name, uint32_t material, uint32_t frame) {
     slot = MEM32(mesh + MESH_TEXTURES) + 4u * material;
     texture = MEM32(MEM32(mesh + MESH_FRAME_TEXTURES) + 4u * frame);
     old = MEM32(slot);
-    while (i < U.texture_count && (U.textures[i].mesh != mesh || U.textures[i].material != material)) i++;
+    while (undone && i < U.texture_count && (U.textures[i].mesh != mesh || U.textures[i].material != material)) i++;
     if (i == LA_SWAPS_MAX) return 0;
-    if (i == U.texture_count) {
+    if (undone && i == U.texture_count) {
         U.textures[U.texture_count++] = (swapped_t){ name, mesh, material, old, old };
         MEM32(old + ACTION_REFERENCES) += 1u;
     }
-    U.textures[i].now = texture;
+    if (undone) U.textures[i].now = texture;
     MEM32(texture + ACTION_REFERENCES) += 1u;
     MEM32(slot) = texture;
     drop_reference(old);
@@ -765,8 +946,11 @@ static int swap_texture(uint32_t name, uint32_t material, uint32_t frame) {
 }
 
 static void start_texture(const action_t* a) {
-    if (swap_texture(a->instance, (uint32_t)a->numbers[0], (uint32_t)a->numbers[1])) la_swap_set(&A.state, a->instance, a->numbers[0], a->numbers[1]);
-    else note("ActionType %d: %s of that name, material or frame", LA_TEXTURE, "there is no animating mesh");
+    const int kept = textures_kept();
+    if (!swap_texture(a->instance, (uint32_t)a->numbers[0], (uint32_t)a->numbers[1], !kept))
+        note("ActionType %d: %s of that name, material or frame", LA_TEXTURE, "there is no animating mesh");
+    else if (!kept)
+        la_swap_set(&A.state, a->instance, a->numbers[0], a->numbers[1]);
 }
 
 static void set_reset_count(uint32_t trigger, uint32_t name, int count) {
@@ -789,11 +973,67 @@ static void start_trigger(const action_t* a) {
     if (a->numbers[2] && MEM8(trigger + TRIGGER_FIRES_AT_ZERO)) set_reset_count(trigger, a->instance, a->numbers[0]);
 }
 
+static void start_rain(const action_t* a) {
+    if (a->numbers[1]) A.state.rain.effect = (la_rain_effect_t){ a->floats[0], a->floats[1], a->floats[2], a->numbers[2], a->numbers[3], a->hash, a->floats[4], a->floats[3] };
+    if (a->numbers[0] != -1) A.state.rain.enabled = a->numbers[0];
+}
+
+static la_rain_effect_t default_rain(void) {
+    return (la_rain_effect_t){ A.rain.radius, A.rain.ceiling_low, A.rain.ceiling_high, A.rain.interval_ms, A.rain.drops, 0, A.rain.threshold, A.rain.param7 };
+}
+
+/* ATX's own CParticles of the rain (MAPS\RNE\default.ini), built in guest memory as ATX builds it in its own. */
+static uint32_t rain_particles(void) {
+    const uint32_t size = sizeof(particles_t);
+    const float radians = (float)(3.14159265358979323846 / 180.0);
+    particles_t p;
+    if (!A.rain_particles && (!guest_call(OPERATOR_NEW, 0, &size, 1, 1, &A.rain_particles) || !A.rain_particles)) return 0;
+    if (A.rain_particles_ready) return A.rain_particles;
+    memset(&p, 0, sizeof p);
+    p.type = A.rain.particle_type;
+    p.colour = A.rain.colour;
+    p.flags = (uint8_t)(A.rain.flags & 1);
+    p.log = (uint8_t)(A.rain.log & 1);
+    p.unknown = A.rain.unknown;
+    p.priority = A.rain.priority;
+    memcpy(p.min, A.rain.min, sizeof p.min);
+    memcpy(p.max, A.rain.max, sizeof p.max);
+    /* UnknownEuler and Spread are degrees in default.ini, radians in the object. */
+    p.min[1] *= radians, p.max[1] *= radians;
+    p.min[8] *= radians, p.max[8] *= radians;
+    memcpy((void*)ADDR(A.rain_particles), &p, sizeof p);
+    A.rain_particles_ready = 1;
+    return A.rain_particles;
+}
+
+/* ATX's RainEffectGenerationRT: a group of drops each time the interval has passed in real time, while the game runs. */
+static void step_rain(void) {
+    static float drops[LA_RAIN_DROPS_MAX][3];
+    const la_rain_effect_t* e = &A.state.rain.effect;
+    const uint32_t now = jpt_time_ms();
+    uint32_t player, particles;
+    float at[3];
+    int n;
+    if (!A.rain.feature || !A.state.rain.enabled || now - A.rain_tick < (uint32_t)e->interval_ms) return;
+    A.rain_tick = now;
+    particles = e->particles ? particles_of(e->particles) : rain_particles();
+    if (!particles || !guest_read32(PLAYER, &player) || !player) return;
+    memcpy(at, (const void*)ADDR(player + INSTANCE_POSITION), sizeof at);
+    n = la_rain_drops(e, at, &A.seed, drops, LA_RAIN_DROPS_MAX);
+    for (int i = 0; i < n; i++) {
+        const float values[8] = { drops[i][0], drops[i][1], drops[i][2], 0.0f, 0.0f, -1.0f, e->density, e->threshold };
+        uint32_t args[8];
+        memcpy(args, values, sizeof args);
+        guest_call(PARTICLES_EFFECT, particles, args, 8, 0, NULL);
+    }
+}
+
 static void start_action(const action_t* a) {
     int32_t* runs = runs_of(a);
     if (!a->valid || !jpt_custom_level_action(a->type) || (a->once && runs && *runs)) return;
     if (a->once && runs) *runs = 1;
     switch (a->type) {
+    case LA_SCRIPTED: jpt_level_scripts_run_action(a->numbers[0]); break;
     case LA_SLOW:
         la_speed_slow(&A.state.speed, a->floats[0], (float)a->numbers[0], (float)a->numbers[1], (float)a->numbers[2]);
         set_game_speed();
@@ -820,6 +1060,7 @@ static void start_action(const action_t* a) {
     case LA_USE: start_use(a); break;
     case LA_JUMP: start_jump(a); break;
     case LA_TEXTURE: start_texture(a); break;
+    case LA_RAIN: start_rain(a); break;
     case LA_TRIGGER: start_trigger(a); break;
     case LA_RELOAD_GUNS:
         for (int i = 0; i < a->gun_count; i++) reload_gun(a, instance_of(a->guns[i]));
@@ -867,6 +1108,27 @@ static void undo(void) {
 
 /* ---- the engine's side ---- */
 
+/* CAction's duration (vtable slot 4; CSetHintAction's own answers 0): a sequence waits it after the action. */
+static void scripted_duration(void) {
+    const action_t* a = g_alias_entry ? NULL : action_of(g_ecx);
+    const float seconds = a && a->type == LA_SCRIPTED ? jpt_level_scripts_action_duration(a->numbers[0]) : 0.0f;
+    RECOMP_X87_PUSH((double)seconds);
+    GUEST_RETURN_STDCALL(0);
+}
+
+/* CSetHintAction's vtable, its RTTI locator included, with the duration of CE's CScriptedAction. */
+static uint32_t scripted_vtable(void) {
+    static uint32_t duration;
+    const uint32_t size = 4u * (VTABLE_SLOTS + 1u);
+    uint32_t table = 0;
+    if (A.scripted_vtable) return A.scripted_vtable;
+    if (!duration) duration = guest_host_code_register(scripted_duration);
+    if (!duration || !guest_call(OPERATOR_NEW, 0, &size, 1, 1, &table) || !table) return 0;
+    memcpy((void*)ADDR(table), (const void*)ADDR(HINT_VTABLE - 4u), size);
+    MEM32(table + 4u + 4u * VTABLE_DURATION) = duration;
+    return A.scripted_vtable = table + 4u;
+}
+
 static void add_action(uint32_t trigger, const source_t* s, int type) {
     const uint32_t size = ACTION_BYTES;
     uint32_t object = 0;
@@ -887,7 +1149,7 @@ static void add_action(uint32_t trigger, const source_t* s, int type) {
     a->type = type;
     a->ordinal = A.count++;
     read_action(a, s);
-    MEM32(object) = HINT_VTABLE;
+    MEM32(object) = a->type == LA_SCRIPTED && a->valid && scripted_vtable() ? A.scripted_vtable : HINT_VTABLE;
     MEM32(object + ACTION_REFERENCES) = 1;
     MEM32(object + ACTION_MARK) = MARK;
     if (a->ordinal < LA_RUNS_MAX) {
@@ -898,7 +1160,7 @@ static void add_action(uint32_t trigger, const source_t* s, int type) {
 }
 
 static void factory(void) {
-    const uint32_t trigger = GUEST_ARG(0);
+    const uint32_t trigger = GUEST_ARG(0), name = GUEST_ARG(1);
     const source_t s = { GUEST_ARG(2), GUEST_ARG(3), GUEST_ARG(4) };
     int type;
     A.factory();
@@ -906,6 +1168,15 @@ static void factory(void) {
     if (A.stale) {
         release_all();
         A.stale = 0;
+    }
+    /* CTrigger's constructor makes its groups in order, one call each (retail 0x0046A53C). */
+    if (trigger != SA.trigger) {
+        SA.trigger = trigger;
+        SA.ordinal = 0;
+        SA.name[0] = 0;
+        if (name && guest_read32(name, &SA.name_chars) && SA.name_chars) guest_read_string(SA.name_chars, SA.name, sizeof SA.name);
+    } else {
+        SA.ordinal++;
     }
     type = int_of(&s, SYM(S_ACTION_TYPE), -1);
     if (la_creates(type)) add_action(trigger, &s, type);
@@ -928,7 +1199,7 @@ static void load_action(const action_t* a, uint32_t at, uint32_t bytes) {
     if (a->type == LA_COLOUR) start_action(a);
     if (bytes != 4) return;
     if ((a->type == LA_HEALTH || a->type == LA_VIDEO) && runs) *runs = MEM32(at) >> 1 & 1u;
-    if (a->type == LA_PLAYER_AI && MEM32(at) <= INT32_MAX && la_ai_valid((int)MEM32(at)) && jpt_custom_level_action(a->type)) A.scene_ai = (int32_t)MEM32(at);
+    if (a->type == LA_PLAYER_AI && MEM32(at) <= INT32_MAX && la_ai_saved((int)MEM32(at)) && jpt_custom_level_action(a->type)) A.scene_ai = (int32_t)MEM32(at);
 }
 
 static void hint_load(void) {
@@ -958,6 +1229,8 @@ static void hint_save(void) {
 static void reset(void) {
     la_speed_reset(&A.state.speed);
     la_controls_reset(&A.state.controls);
+    A.state.rain.enabled = A.rain.toggled_on;
+    A.state.rain.effect = default_rain();
     A.state.hint[0] = A.state.map[0] = A.video[0] = 0;
     A.state.fixed_count = A.state.swap_count = A.state.reset_count = 0;
     A.state.player_ai = A.scene_ai = LA_AI_NONE;
@@ -983,14 +1256,16 @@ static void restore(const char* guest_path) {
     if (la_speed_factor(&A.state.speed) != 1.0f) set_game_speed();
     A.state.fixed_count = saved.fixed_count;
     memcpy(A.state.fixed, saved.fixed, sizeof A.state.fixed);
-    for (uint32_t i = 0; i < saved.swap_count; i++)
-        if (swap_texture(saved.swaps[i].instance, (uint32_t)saved.swaps[i].material, (uint32_t)saved.swaps[i].frame))
+    for (uint32_t i = 0; i < saved.swap_count && !textures_kept(); i++)
+        if (swap_texture(saved.swaps[i].instance, (uint32_t)saved.swaps[i].material, (uint32_t)saved.swaps[i].frame, 1))
             la_swap_set(&A.state, saved.swaps[i].instance, saved.swaps[i].material, saved.swaps[i].frame);
     for (uint32_t i = 0; i < saved.reset_count; i++) {
         const uint32_t trigger = cast(instance_of(saved.resets[i].trigger), VF_AS_TRIGGER);
         if (trigger) set_reset_count(trigger, saved.resets[i].trigger, saved.resets[i].count);
     }
-    if (saved.player_ai != LA_AI_NONE) set_player_ai(saved.player_ai);
+    if (la_ai_saved(saved.player_ai)) set_player_ai(saved.player_ai);
+    if (saved.rain_saved) A.state.rain.enabled = saved.rain.enabled;
+    if (saved.rain_saved && saved.rain.effect.particles) A.state.rain.effect = saved.rain.effect;
 }
 
 static int exists(const char* guest_path) {
@@ -1009,6 +1284,7 @@ static void load_world(void) {
     if (at) guest_read_string(at, path, sizeof path);
     undo();
     reset();
+    scripted_clear();
     A.stale = 1;
     if (jpt_session_restart_purges() || (jpt_custom_level_requires(JPT_LEVEL_CAP_FULL_RESTART) && exists(path))) {
         guest_call(PURGE_WORLD, self, NULL, 0, 0, NULL);
@@ -1084,6 +1360,9 @@ static void session_ended(void) {
     memset(A.initial, 0, sizeof A.initial);
     A.map_loaded[0] = 0;
     A.logs = 0;
+    A.rain_particles_ready = 0;
+    A.rain_particles = A.scripted_vtable = 0;
+    scripted_clear();
     jpt_save_set_state(NULL);
 }
 
@@ -1094,7 +1373,11 @@ int level_actions_install(void) {
     }
     jpt_custom_level_on_end(session_ended);
     jpt_save_set_state(write_state);
-    A.seed = 0x2F6E2B1u;
+    /* ATX and Trespasser CE draw from generators seeded by the clock, so draws differ from one run to the next. */
+    A.seed = jpt_time_ms() ^ 0x2F6E2B1u;
+    jpt_custom_level_rain(&A.rain);
+    A.rain_tick = 0;
+    A.rain_particles_ready = 0;
     reset();
     if (guest_override_install(LOAD_WORLD, load_world, &A.load_world) && guest_override_install(HINT_START, hint_start, &A.start) &&
         guest_override_install(HINT_LOAD, hint_load, &A.load) && guest_override_install(HINT_SAVE, hint_save, &A.save) &&
@@ -1162,6 +1445,7 @@ void level_actions_step(void) {
         set_game_speed();
     }
     if (A.state.fixed_count) step_fixed_speeds(passed);
+    if (passed > 0.0f) step_rain();
 }
 
 void level_actions_input(uint32_t sinput) {

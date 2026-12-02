@@ -2,6 +2,7 @@
 #include "jpt_script_vm_internal.h"
 
 #include "jpt_hash.h"
+#include "jpt_script_plan.h"
 
 #include <cctype>
 #include <cstdio>
@@ -19,6 +20,9 @@ struct TextureRef {
     uint32_t id;
     uint32_t world;
 };
+
+// The value types of jpt_script_prop (jpt_groff_value_type_t).
+constexpr int kPropBool = 1, kPropInt = 3, kPropFloat = 4, kPropText = 5, kPropGroup = 6;
 
 // uCMD_USER1 to uCMD_USER8: the port's values, bits above the game's own commands.
 constexpr SQInteger kUserCommand = 0x10000;
@@ -607,6 +611,125 @@ SQInteger SimStepActive(HSQUIRRELVM v) {
     return 1;
 }
 
+// The symbol an ActionType's GetProp* and BeginPropGroup take: an ESymbolType constant, or the name of one or of its property.
+bool SymbolArg(HSQUIRRELVM v, SQInteger at, std::string& property) {
+    SQInteger index = -1;
+    const SQChar* text = nullptr;
+    if (sq_gettype(v, at) == OT_INTEGER) {
+        sq_getinteger(v, at, &index);
+    } else if (sq_gettype(v, at) == OT_STRING && SQ_SUCCEEDED(sq_getstring(v, at, &text))) {
+        index = SymbolConstant(text);
+        if (index < 0) index = SymbolIndex(text);
+    }
+    const char* name = index >= 0 && index <= 0x7FFFFFFF ? SymbolName(static_cast<int>(index)) : nullptr;
+    if (!name) return false;
+    property = name;
+    return true;
+}
+
+bool PropsOpen(HSQUIRRELVM v, const char* function) {
+    if (Owner(v)->props_open) return true;
+    Throw(v, std::string(function) + "() called outside of ActionType or CInstance OnScriptInit()");
+    return false;
+}
+
+// In the group BeginPropGroup opened last; -1 when it has no such property.
+int FindProp(const jpt_script_vm* vm, const std::string& key) {
+    const int group = vm->prop_groups.empty() ? -1 : vm->prop_groups.back();
+    if (group == -2) return -1;
+    for (size_t i = 0; i < vm->props.size(); ++i)
+        if (vm->props[i].parent == group && vm->props[i].key == key) return static_cast<int>(i);
+    return -1;
+}
+
+// CE: the value when the property is there with that type, else the default given, else null.
+SQInteger GetProp(HSQUIRRELVM v, int type, const char* function) {
+    const jpt_script_vm* vm = Owner(v);
+    const SQInteger n = sq_gettop(v);
+    std::string key;
+    if (!PropsOpen(v, function)) return SQ_ERROR;
+    const SQInteger most = type == kPropText ? 2 : 3; // CE's GetPropString takes no default (0x005D0270)
+    if (n < 2 || n > most || !SymbolArg(v, 2, key)) return Throw(v, std::string(function) + (most == 2 ? "(symbol)" : "(symbol [, default])") + ": expects an ESymbolType constant or a symbol name");
+    const int at = FindProp(vm, key);
+    if (at < 0 || vm->props[static_cast<size_t>(at)].type != type) {
+        if (n == 3) sq_push(v, 3);
+        else sq_pushnull(v);
+        return 1;
+    }
+    const jpt_script_vm::Prop& p = vm->props[static_cast<size_t>(at)];
+    if (type == kPropBool) sq_pushbool(v, p.number ? SQTrue : SQFalse);
+    else if (type == kPropInt) sq_pushinteger(v, p.number);
+    else if (type == kPropFloat) sq_pushfloat(v, p.real);
+    else sq_pushstring(v, p.text.c_str(), -1);
+    return 1;
+}
+
+SQInteger PropInt(HSQUIRRELVM v) { return GetProp(v, kPropInt, "GetPropInt"); }
+SQInteger PropFloat(HSQUIRRELVM v) { return GetProp(v, kPropFloat, "GetPropFloat"); }
+SQInteger PropBool(HSQUIRRELVM v) { return GetProp(v, kPropBool, "GetPropBool"); }
+SQInteger PropString(HSQUIRRELVM v) { return GetProp(v, kPropText, "GetPropString"); }
+
+SQInteger BeginPropGroup(HSQUIRRELVM v) {
+    jpt_script_vm* vm = Owner(v);
+    std::string key;
+    if (!PropsOpen(v, "BeginPropGroup")) return SQ_ERROR;
+    if (sq_gettop(v) != 2 || !SymbolArg(v, 2, key)) return Throw(v, "BeginPropGroup(symbol): expects an ESymbolType constant or a symbol name");
+    const int at = FindProp(vm, key);
+    const bool found = at >= 0 && vm->props[static_cast<size_t>(at)].type == kPropGroup;
+    vm->prop_groups.push_back(found ? at : -2);
+    sq_pushbool(v, found ? SQTrue : SQFalse);
+    return 1;
+}
+
+SQInteger EndPropGroup(HSQUIRRELVM v) {
+    jpt_script_vm* vm = Owner(v);
+    if (!PropsOpen(v, "EndPropGroup")) return SQ_ERROR;
+    if (vm->prop_groups.empty()) return Throw(v, "EndPropGroup(): no BeginPropGroup to end");
+    vm->prop_groups.pop_back();
+    return 0;
+}
+
+Q AxisAngle(int axis, float radians) {
+    Q q{std::cos(radians * 0.5f), 0.0f, 0.0f, 0.0f};
+    const float s = std::sin(radians * 0.5f);
+    (axis == 0 ? q.x : axis == 1 ? q.y : q.z) = s;
+    return q;
+}
+
+// CE 0x0053E470: [v3Pos, r3Rot, fScale] of the world file's object, its rotation Z * Y * X of the stored angles; null without one.
+SQInteger GroffObjTransform(HSQUIRRELVM v) {
+    const jpt_script_engine* e = Engine(Owner(v));
+    const SQChar* name = nullptr;
+    float position[3], euler[3], scale = 1.0f;
+    if (!PropsOpen(v, "ActionType.GetGroffObjTransform")) return SQ_ERROR;
+    if (sq_gettop(v) != 2 || sq_gettype(v, 2) != OT_STRING || SQ_FAILED(sq_getstring(v, 2, &name)))
+        return Throw(v, "ActionType.GetGroffObjTransform() expected a string argument");
+    if (!name[0] || !e || !e->groff_transform || !e->groff_transform(e->user, name, position, euler, &scale)) {
+        sq_pushnull(v);
+        return 1;
+    }
+    sq_newarray(v, 0);
+    PushVector(v, V3{position[0], position[1], position[2]});
+    sq_arrayappend(v, -2);
+    PushRotate(v, Hamilton(AxisAngle(2, euler[2]), Hamilton(AxisAngle(1, euler[1]), AxisAngle(0, euler[0]))));
+    sq_arrayappend(v, -2);
+    sq_pushfloat(v, scale);
+    sq_arrayappend(v, -2);
+    return 1;
+}
+
+SQInteger ActionSimStep(HSQUIRRELVM v) {
+    SQBool on = SQFalse;
+    if (sq_gettop(v) != 2 || SQ_FAILED(sq_getbool(v, 2, &on))) return Throw(v, "ActivateSimStep(bActivate): expects a bool");
+    jpt_script_vm_set_action_stepping(Owner(v), Owner(v)->current, on != SQFalse);
+    return 0;
+}
+
+SQInteger ActionSimStepActive(HSQUIRRELVM v) {
+    sq_pushbool(v, jpt_script_vm_action_stepping(Owner(v), Owner(v)->current) ? SQTrue : SQFalse);
+    return 1;
+}
+
 // SendLGMessage(strMessage [, param]): every game and level script but the sender, now, in their order.
 SQInteger SendToGameAndLevel(HSQUIRRELVM v) {
     jpt_script_vm* vm = Owner(v);
@@ -1039,6 +1162,17 @@ void BindRotate(jpt_script_vm* vm) {
     sq_pop(v, 1);
 }
 
+// CE binds these on ActionType and CInstance alike (0x00546A7D, 0x005477A9).
+void BindProps(HSQUIRRELVM v) {
+    Bind(v, "BeginPropGroup", BeginPropGroup);
+    Bind(v, "EndPropGroup", EndPropGroup);
+    Bind(v, "GetPropInt", PropInt);
+    Bind(v, "GetPropFloat", PropFloat);
+    Bind(v, "GetPropBool", PropBool);
+    Bind(v, "GetPropString", PropString);
+    Bind(v, "GetGroffObjTransform", GroffObjTransform);
+}
+
 void BindEntities(jpt_script_vm* vm) {
     HSQUIRRELVM v = vm->v;
     for (const auto& c : kEntityClasses) {
@@ -1057,6 +1191,7 @@ void BindEntities(jpt_script_vm* vm) {
             Bind(v, "MoveWithFixedVelocity", FixedVelocity);
             Bind(v, "ActivateSimStep", ActivateSimStep);
             Bind(v, "bIsSimStepActive", SimStepActive);
+            BindProps(v);
         } else if (name == "CAnimate") {
             Bind(v, "pbbBoundaryBox", BoundaryBox);
             Bind(v, "GetHealth", Health);
@@ -1090,6 +1225,12 @@ void BindScriptBases(jpt_script_vm* vm) {
     HSQOBJECT level = NewClass(v, "LevelScript", nullptr, nullptr, 0);
     sq_pop(v, 1);
     sq_release(v, &level);
+    HSQOBJECT action = NewClass(v, "ActionType", nullptr, nullptr, 0);
+    BindProps(v);
+    Bind(v, "ActivateSimStep", ActionSimStep);
+    Bind(v, "bIsSimStepActive", ActionSimStepActive);
+    sq_pop(v, 1);
+    sq_release(v, &action);
 }
 
 // A class of the table on top of the stack, left on the stack.
@@ -1178,6 +1319,12 @@ void BindEngine(jpt_script_vm* vm) {
         sq_newslot(v, -3, SQFalse);
     }
     sq_newslot(v, -3, SQFalse);
+    int value = 0;
+    for (size_t i = 0; const char* name = SymbolConstantAt(i, &value); ++i) {
+        sq_pushstring(v, name, -1);
+        sq_pushinteger(v, value);
+        sq_newslot(v, -3, SQFalse);
+    }
     sq_pop(v, 1);
 }
 

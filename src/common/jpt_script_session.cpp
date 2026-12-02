@@ -29,8 +29,9 @@ struct Script {
     Kind kind = Kind::kGame;
     int handle = 0;
     bool step = false;
-    std::string object;  // an instance script's object
-    uint32_t entity = 0; // its unique handle
+    std::string object;  // an instance script's object; an action script's owner
+    uint32_t entity = 0; // its unique handle; an action script's trigger
+    int action = 0;      // an action script's id
     bool paint = false, input = false;
     bool speed = false, jump_factor = false, on_jump = false, console = false;
 };
@@ -44,6 +45,36 @@ Script NewScript(const std::string& name, Kind kind, int handle) {
 }
 
 using Nvram = std::map<std::string, std::vector<Slot>>;
+
+// The world file's properties of an object, owning their texts.
+struct Props {
+    std::vector<std::string> texts; // keys and texts, two per property
+    std::vector<jpt_script_prop> props;
+};
+
+Props CopyProps(const jpt_script_prop* props, int count) {
+    Props out;
+    out.texts.reserve(static_cast<size_t>(count) * 2);
+    for (int i = 0; i < count; ++i) {
+        out.texts.push_back(props[i].key ? props[i].key : "");
+        out.texts.push_back(props[i].text ? props[i].text : "");
+    }
+    for (int i = 0; i < count; ++i) {
+        jpt_script_prop p = props[i];
+        p.key = out.texts[static_cast<size_t>(i) * 2].c_str();
+        p.text = out.texts[static_cast<size_t>(i) * 2 + 1].c_str();
+        out.props.push_back(p);
+    }
+    return out;
+}
+
+// An action 99 of the level being loaded, until the load returns and its script is made.
+struct ActionScript {
+    std::string class_name, owner;
+    uint32_t trigger = 0;
+    Props props;
+    int runs = 0; // Run() asked for before the script existed
+};
 
 std::string Lower(std::string text) {
     for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -98,6 +129,8 @@ struct jpt_script_session {
     bool transition_callback = false, transition_changed = false;
     bool completed = false;                          // SignalGameCompleted, until the next step can call back
     std::vector<Entry> staged; // a save's level and instance scripts, until they are created
+    std::vector<ActionScript> actions; // by id - 1
+    std::map<std::string, Props> instance_props; // by object, until the load returns
     jpt::script::LevelPlan plan;
     jpt_draw_frame_t frame{};
     std::vector<jpt_draw_texture_t> textures;
@@ -155,6 +188,7 @@ void Both(jpt_script_session* s, const char* method, const jpt_script_arg* args 
 }
 
 void All(jpt_script_session* s, const char* method) {
+    Each(s, Kind::kAction, method, nullptr, 0);
     Each(s, Kind::kInstance, method, nullptr, 0);
     Both(s, method);
 }
@@ -180,7 +214,7 @@ Nvram Capture(jpt_script_session* s, Kind kind) {
         std::vector<Slot> slots;
         std::vector<std::string> notes;
         if (script.kind != kind || !jpt_script_vm_get_nvram(s->vm, script.handle, slots, notes)) continue;
-        const std::string key = kind == Kind::kInstance ? OwnerOf(script.name, script.object) : script.name;
+        const std::string key = kind == Kind::kInstance || kind == Kind::kAction ? OwnerOf(script.name, script.object) : script.name;
         Note(s, key, notes);
         out[key] = slots;
     }
@@ -296,6 +330,25 @@ void CreateVm(jpt_script_session* s, const jpt::script::LevelPlan& plan) {
     }
 }
 
+bool IsPlayerObject(const jpt_script_session* s, const std::string& object) {
+    const auto own = s->instance_props.find(object);
+    if (own == s->instance_props.end()) return false;
+    return std::any_of(own->second.props.begin(), own->second.props.end(), [](const jpt_script_prop& p) {
+        return p.parent < 0 && p.key && !strcmp(p.key, "Class") && p.text && !strcmp(p.text, "Player");
+    });
+}
+
+// The world object a level's instance script names. The game merges the level's Player-class object into its one pre-made
+// player, which keeps the instance name "Player": the script finds it there, not under the level's own name.
+uint32_t FindScripted(jpt_script_session* s, const std::string& object, const std::string& owner) {
+    const jpt_script_engine* engine = s->config.engine;
+    const uint32_t entity = engine ? engine->find(engine->user, object.c_str()) : 0;
+    if (entity || !engine || !engine->player || !IsPlayerObject(s, object)) return entity;
+    const uint32_t player = engine->player(engine->user);
+    if (player) Say(s, "[script] level=%s script=%s object=player: the game names the level's player object Player", s->level.c_str(), owner.c_str());
+    return player;
+}
+
 // The world's objects the level's instance scripts are for, each checked against its class's engine class.
 void AttachInstances(jpt_script_session* s) {
     const jpt_script_engine* engine = s->config.engine;
@@ -304,7 +357,7 @@ void AttachInstances(jpt_script_session* s) {
         const std::string base = jpt_script_vm_native_base(s->vm, p.name.c_str());
         for (const std::string& object : p.objects) {
             const std::string owner = OwnerOf(p.name, object);
-            const uint32_t entity = engine ? engine->find(engine->user, object.c_str()) : 0;
+            const uint32_t entity = FindScripted(s, object, owner);
             const char* native = entity ? engine->native_type(engine->user, entity) : nullptr;
             if (!native) {
                 Say(s, "[script] level=%s script=%s result=missing error=the world has no object of that name", s->level.c_str(), owner.c_str());
@@ -315,7 +368,12 @@ void AttachInstances(jpt_script_session* s) {
                     owner.c_str(), base.empty() ? "no engine class" : base.c_str(), native);
                 continue;
             }
+            static const jpt_script_prop kNone{};
+            const auto own = s->instance_props.find(object);
+            const bool has = own != s->instance_props.end() && !own->second.props.empty();
+            jpt_script_vm_set_props(s->vm, has ? own->second.props.data() : &kNone, has ? static_cast<int>(own->second.props.size()) : 0);
             const int handle = jpt_script_vm_attach(s->vm, owner.c_str(), p.name.c_str(), entity);
+            if (s->vm) jpt_script_vm_set_props(s->vm, nullptr, 0);
             if (!handle) continue;
             Script script = NewScript(p.name, Kind::kInstance, handle);
             script.step = jpt_script_vm_has_method(s->vm, handle, "OnSimStep") != 0;
@@ -345,7 +403,7 @@ void RestoreAll(jpt_script_session* s) {
     for (const Entry& e : s->staged) {
         const auto it = std::find_if(s->scripts.begin(), s->scripts.end(), [&e](const Script& x) {
             return static_cast<uint8_t>(x.kind) == e.kind && x.name == e.class_name &&
-                   (x.kind == Kind::kLevel || (x.kind == Kind::kInstance && x.object == e.object));
+                   (x.kind == Kind::kLevel || ((x.kind == Kind::kInstance || x.kind == Kind::kAction) && x.object == e.object));
         });
         if (it == s->scripts.end())
             Say(s, "[script] level=%s save state of script=%s skipped: the level has no such %s script now", s->level.c_str(),
@@ -353,9 +411,54 @@ void RestoreAll(jpt_script_session* s) {
         else {
             Restore(s, *it, e.slots);
             if (it->kind == Kind::kInstance) jpt_script_vm_set_stepping(s->vm, it->entity, (e.flags & jpt::script::kEntrySimStep) != 0);
+            if (it->kind == Kind::kAction) jpt_script_vm_set_action_stepping(s->vm, it->handle, (e.flags & jpt::script::kEntrySimStep) != 0);
         }
     }
     s->staged.clear();
+}
+
+// CE's CScriptedAction: made with the world, OnScriptInit(trigger) reading its properties while the load goes on.
+void CreateActions(jpt_script_session* s) {
+    for (size_t id = 1; id <= s->actions.size() && Alive(s); ++id) {
+        const ActionScript& a = s->actions[id - 1];
+        const std::string owner = OwnerOf(a.class_name, a.owner);
+        if (!jpt_script_vm_extends(s->vm, a.class_name.c_str(), "ActionType")) {
+            Say(s, "[script] level=%s script=%s result=disabled error=it is not a class derived from ActionType once loaded", s->level.c_str(), owner.c_str());
+            continue;
+        }
+        const int handle = jpt_script_vm_instantiate(s->vm, owner.c_str(), a.class_name.c_str());
+        if (!handle) continue;
+        Script script = NewScript(a.class_name, Kind::kAction, handle);
+        script.step = jpt_script_vm_has_method(s->vm, handle, "OnSimStep") != 0;
+        script.object = a.owner;
+        script.entity = a.trigger;
+        script.action = static_cast<int>(id);
+        s->scripts.push_back(script);
+        jpt_script_arg trigger{};
+        trigger.type = JPT_SCRIPT_ARG_ENTITY;
+        trigger.entity = a.trigger;
+        jpt_script_vm_set_props(s->vm, a.props.props.data(), static_cast<int>(a.props.props.size()));
+        jpt_script_vm_invoke(s->vm, handle, owner.c_str(), "OnScriptInit", &trigger, 1);
+        if (s->vm) jpt_script_vm_set_props(s->vm, nullptr, 0);
+    }
+}
+
+const Script* ActionOf(const jpt_script_session* s, int id) {
+    for (const Script& script : s->scripts)
+        if (script.kind == Kind::kAction && script.action == id) return &script;
+    return nullptr;
+}
+
+void RunAction(jpt_script_session* s, const Script& script) {
+    jpt_script_vm_invoke(s->vm, script.handle, OwnerOf(script.name, script.object).c_str(), "Run", nullptr, 0);
+}
+
+void RunQueued(jpt_script_session* s) {
+    for (size_t id = 1; id <= s->actions.size(); ++id) {
+        const Script* script = ActionOf(s, static_cast<int>(id));
+        for (int n = s->actions[id - 1].runs; script && n > 0 && Alive(s); --n) RunAction(s, *script);
+        s->actions[id - 1].runs = 0;
+    }
 }
 
 }  // namespace
@@ -401,6 +504,8 @@ extern "C" void jpt_script_level_begin(jpt_script_session* s, const char* scene,
         if (Alive(s)) s->game = Capture(s, Kind::kGame);
     }
     EndVm(s);
+    s->actions.clear();
+    s->instance_props.clear();
     s->transition_request.clear();
     s->transition_next.clear();
     s->transition_pending.clear();
@@ -452,7 +557,13 @@ extern "C" void jpt_script_level_ready(jpt_script_session* s, int ok) {
     const bool save = s->why == JPT_SCRIPT_BEGIN_SAVE;
     jpt_script_vm_set_world(s->vm, s->generation, 1);
     AttachInstances(s);
+    s->instance_props.clear();
+    CreateActions(s);
     RestoreAll(s);
+    jpt_script_arg loaded{};
+    loaded.type = JPT_SCRIPT_ARG_BOOL;
+    loaded.b = save;
+    Each(s, Kind::kAction, "OnPostLoad", &loaded, 1);
     if (save) Each(s, Kind::kInstance, "OnPostLoad", nullptr, 0);
     jpt_script_arg game_init{};
     game_init.type = JPT_SCRIPT_ARG_BOOL;
@@ -463,6 +574,7 @@ extern "C" void jpt_script_level_ready(jpt_script_session* s, int ok) {
     Each(s, Kind::kGame, "OnScriptInit", &game_init, 1);
     Each(s, Kind::kLevel, "OnScriptInit", &level_init, 1);
     if (s->why == JPT_SCRIPT_BEGIN_NEW_GAME) Each(s, Kind::kGame, "OnGameStart", nullptr, 0);
+    RunQueued(s);
     if (save) {
         Say(s, "[script] callback script_init level=%s save=1 scripts=%zu", s->level.c_str(), s->scripts.size());
         return;
@@ -484,11 +596,54 @@ extern "C" void jpt_script_level_step(jpt_script_session* s, float seconds) {
     step.f = seconds;
     for (const Script& script : s->scripts) {
         if (!script.step) continue;
-        if (script.kind != Kind::kInstance) jpt_script_vm_invoke(s->vm, script.handle, script.name.c_str(), "OnSimStep", &step, 1);
-        else if (jpt_script_vm_stepping(s->vm, script.entity))
+        if (script.kind == Kind::kAction) {
+            if (jpt_script_vm_action_stepping(s->vm, script.handle))
+                jpt_script_vm_invoke(s->vm, script.handle, OwnerOf(script.name, script.object).c_str(), "OnSimStep", &step, 1);
+        } else if (script.kind != Kind::kInstance) {
+            jpt_script_vm_invoke(s->vm, script.handle, script.name.c_str(), "OnSimStep", &step, 1);
+        } else if (jpt_script_vm_stepping(s->vm, script.entity)) {
             jpt_script_vm_invoke(s->vm, script.handle, OwnerOf(script.name, script.object).c_str(), "OnSimStep", &step, 1);
+        }
     }
 }
+
+extern "C" int jpt_script_level_add_action(jpt_script_session* s, const char* class_name, const char* owner, unsigned trigger, const jpt_script_prop* props,
+                                           int count) {
+    if (!s || !s->vm || !s->pending || !class_name || !*class_name || !owner || count < 0 || (count && !props)) return 0;
+    ActionScript a;
+    a.class_name = class_name;
+    a.owner = owner;
+    a.trigger = trigger;
+    a.props = CopyProps(props, count);
+    s->actions.push_back(std::move(a));
+    return static_cast<int>(s->actions.size());
+}
+
+extern "C" void jpt_script_level_add_instance_props(jpt_script_session* s, const char* object, const jpt_script_prop* props, int count) {
+    if (!s || !s->vm || !s->pending || !object || !*object || count < 0 || (count && !props)) return;
+    s->instance_props[object] = CopyProps(props, count);
+}
+
+extern "C" void jpt_script_level_run_action(jpt_script_session* s, int id) {
+    if (!s || id <= 0 || static_cast<size_t>(id) > s->actions.size() || !Alive(s)) return;
+    if (s->pending) {
+        s->actions[static_cast<size_t>(id) - 1].runs++;
+        return;
+    }
+    const Script* script = ActionOf(s, id);
+    if (script) RunAction(s, *script);
+}
+
+extern "C" float jpt_script_level_action_duration(jpt_script_session* s, int id) {
+    const Script* script = s && Alive(s) && !s->pending ? ActionOf(s, id) : nullptr;
+    double seconds = 0.0;
+    int has = 0;
+    if (!script || !jpt_script_vm_has_method(s->vm, script->handle, "GetDuration")) return 0.0f;
+    const jpt_script_result result =
+        jpt_script_vm_invoke_number(s->vm, script->handle, OwnerOf(script->name, script->object).c_str(), "GetDuration", nullptr, 0, &seconds, &has);
+    return result == JPT_SCRIPT_OK && has == 1 && std::isfinite(seconds) && seconds > 0.0 ? static_cast<float>(seconds) : 0.0f;
+}
+
 
 namespace {
 
@@ -698,12 +853,13 @@ extern "C" int jpt_script_level_console(jpt_script_session* s, const char* comma
 extern "C" uint8_t* jpt_script_session_save(jpt_script_session* s, size_t* size) {
     if (size) *size = 0;
     if (!s || !size) return nullptr;
-    Nvram levels, instances;
+    Nvram levels, instances, actions;
     if (Alive(s) && !s->pending) {
         All(s, "OnPrepareSave");
         s->game = Capture(s, Kind::kGame);
         levels = Capture(s, Kind::kLevel);
         instances = Capture(s, Kind::kInstance);
+        actions = Capture(s, Kind::kAction);
     }
     std::vector<Entry> entries;
     const auto add = [&entries](const Nvram& from, Role role, Kind kind) {
@@ -716,6 +872,12 @@ extern "C" uint8_t* jpt_script_session_save(jpt_script_session* s, size_t* size)
         if (it == instances.end()) continue;
         const uint8_t flags = jpt_script_vm_stepping(s->vm, script.entity) ? jpt::script::kEntrySimStep : 0;
         entries.push_back({Role::kCurrent, static_cast<uint8_t>(Kind::kInstance), script.name, script.object, it->second, flags});
+    }
+    for (const Script& script : s->scripts) {
+        const auto it = script.kind == Kind::kAction ? actions.find(OwnerOf(script.name, script.object)) : actions.end();
+        if (it == actions.end()) continue;
+        const uint8_t flags = jpt_script_vm_action_stepping(s->vm, script.handle) ? jpt::script::kEntrySimStep : 0;
+        entries.push_back({Role::kCurrent, static_cast<uint8_t>(Kind::kAction), script.name, script.object, it->second, flags});
     }
     if (Lower(s->start_scene) == Lower(s->level)) add(s->level_start, Role::kLevelStart, Kind::kGame);
     if (entries.empty()) return nullptr;

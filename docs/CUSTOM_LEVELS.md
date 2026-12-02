@@ -63,7 +63,7 @@ there is `INVALID / UNSAFE` until it is.
 
 | Kind | State | Problems |
 |---|---|---|
-| missing feature | limited | ActionType 99 (an action script: the action does nothing); ATX jumps, projectiles, plugins (programs are never run) and rules in `ATXconfig.ini`; the extended AI activities other than ActJump and ActDie (`EnableAiActivityEx`, `MaxAiActivateOnRenderDist`), `EnableWoodSapParticles`; Trespasser CE script functions the port does not have yet, scripts it cannot plan or that an earlier version left out (the level runs without a script VM, never with a stub); texhw over a texture the engine draws on the CPU or whose sides are no powers of two (the level's own texture stays); STARS and METEORS sky layers (not drawn) |
+| missing feature | limited | ActionType 99 that names no `ScriptAT` class, or in a level whose scripts get no VM (the action does nothing); ATX jumps, projectiles, plugins (programs are never run) and rules in `ATXconfig.ini`; the extended AI activities other than ActJump and ActDie (`EnableAiActivityEx`, `MaxAiActivateOnRenderDist`), `EnableWoodSapParticles`; Trespasser CE script functions the port does not have yet, scripts it cannot plan or that an earlier version left out (the level runs without a script VM, never with a stub); texhw over a texture the engine draws on the CPU or whose sides are no powers of two (the level's own texture stays); STARS and METEORS sky layers (not drawn) |
 | cannot be confirmed | limited | a file a readme names that is nowhere, a readme instruction that cannot be followed, two files for one game path, pictures that are not 8 bit uncompressed BMP (the grey texture or the game's stands for them), settings files that are unreadable, set twice, in conflict or with a value that is not one of the key |
 | missing required file | invalid | a world, terrain data or texture set the level cannot be built without; none of a world's textures found |
 | damaged file | invalid | a scene or world that cannot be read, an index past its table, two files told apart only by case |
@@ -486,12 +486,34 @@ other twelve activities are not in the port, so a package that sets one of their
 The actions of ATX and Trespasser CE (`src/host/level_actions.c`) are made by the trigger factory as marked objects of the engine's own
 hint action: slow motion (100), game speed (101), map picture (102, shown below the objective by Show Objective, F4 or D-pad Down; never in the minimap), reload (103), health (104), video (105), hint (106), particle
 colour (109), fixed speed of an object and its end (110, 111), controls (112), AI type of the player (113), randomized teleport (114),
-use of an object (115), jump of an animal (116), particles (117), texture swap (118), fire count and probability of a trigger (120) and
-reload of any gun (121). Not supported: scripted actions (99). Where ATX and Trespasser CE differ it is as in Trespasser CE: 120 takes a
-fire count of 0, 121 takes every gun it names. They keep no bytes in scenes or saves of the game's own format; what they set is behind
+use of an object (115), jump of an animal (116), particles (117), texture swap (118), rain (119), fire count and probability of a trigger
+(120), reload of any gun (121) and Trespasser CE's scripted actions (99). Where both ATX and Trespasser CE define a behaviour and they
+differ it is as in Trespasser CE: 100 lays its slow motion over 101's speed, counts game time and takes 1200 ms transitions unless X
+and Y say otherwise (ATX: none), 113 takes any Frame (-1 toggles 5 and 0), 114 takes a main group with names missing, 120 takes a
+fire count of 0, 121 takes every gun it names. Where Trespasser CE refuses or lacks what ATX defines it is as in ATX: 114's location
+groups may leave sub-groups out, and a destination that is not in the level gives way to the sub-group's coordinates as ATX's readme
+says (ATX 2.13 stops the game there, Trespasser CE skips it); a LoopCount of any 118 of the level keeps no swap in saves and leaves
+meshes as they are across loads; 119 is ATX's particle rain. A sub-group that names no destination and lacks a coordinate its flags
+ask for refuses the whole 114, as in both. Two keep ATX's representation where Trespasser CE changed it: 112's Keys 2 turns off
+moving and jumping as ATX's readme says (Trespasser CE 0x0060F9CE keeps the jump), and 120's probability is the game's own fraction
+of the percent, as ATX and the retail trigger keep it (Trespasser CE 0x00612062 writes the percent).
+
+Rain (119) is ATX's: a group of drops every interval of real time while the game runs, round(sqrt(Number)) cells a side over the
+square of the radius around the player, one drop each at a random point and between the two ceilings, inside the radius, falling
+along -Z through the engine's own particles. Its settings are `[RainEffect]` of the package's `ATXconfig.ini` (`FeatureEnabled`,
+`ToggledOn`, `DefaultRadius` 30, `DefaultMaxCeiling` 15, `DefaultMinCeiling` 13, `DefaultDropInterval` 100, `DefaultDropsPerGroup` 200,
+`DefaultThreshold` 0.5, `DefaultParam7` 0.5) and its particles `MAPS/RNE/default.ini`, as ATX reads them; without
+`FeatureEnabled` nothing falls, as in ATX, and 119 still keeps its state. Frame sets it on or off (none leaves it); Sample, a
+CParticles name, replaces the effect with its Radius, ZFree, ZTFree, Interval, Number, Density and Threshold, each 0 when missing.
+ATX 2.13 asks for the threshold by the Sample symbol (`ATYPEX.dll` 0x0150F512), so its custom effects always have 0; the port reads
+Threshold, as ATX's readme and its `DefaultThreshold` name it, a deliberate correction. The state and a custom effect are kept in saves;
+each load of the level starts again from the settings.
+
+A scripted action (99) is an instance of the class its `ScriptAT` names, derived from `ActionType`, made by the level's VM
+([CE_SCRIPTS](CE_SCRIPTS.md)). They keep no bytes in scenes or saves of the game's own format; what they set is behind
 the mark of the package's saves, and what they changed in the game's objects is put back before each load. A video (105) is played on the
 next frame in the game's own video window, from the package's `menu` folder or the game's. Numbers that neither ATX nor Trespasser CE
-knows do nothing, as there; neither do 107, 108 and 119 (rain, an option of ATX's that is off by default). A level's `.sky` (`src/common/jpt_sky.c`) is
+knows do nothing, as there; neither do 107 and 108, which neither defines. A level's `.sky` (`src/common/jpt_sky.c`) is
 drawn by the hardware renderers: DOME, BODY and STRIP layers with the `OPAQUE`, `ALPHA`, `BURN`, `2X_ALPHA` and `2X_BURN` blend modes. A
 level with STARS or METEORS layers is not supported.
 
@@ -503,7 +525,8 @@ Nothing of it outlives the session.
 
 Of ATX's `MAPS` folder the port reads what Trespasser CE reads: the map pictures, `LBG/<level>.tga` (or `LBG/default.tga`), the
 picture while the level loads, and `LVL/<level>.ini`, the sound files it adds. Animals may name 30 kinds of sounds instead of the 1998
-game's 7 (`src/host/ai_vocals.c`). What ATX has off by default is not asked for: `HUD`, `RAN`, `NMD`, `RNE`, the texts of its menus. That
+game's 7 (`src/host/ai_vocals.c`), and `RNE/default.ini`, the rain's particles. What ATX has off by default is not asked for: `HUD`, `RAN`,
+`NMD`, the texts of its menus. That
 a readme requires ATX refuses nothing by itself. A package it says so of is refused for what neither the port nor Trespasser CE has:
 `JMP/<level>.ini`, `SPT/<level>.ini`, plugins, and rules of the game changed in its own `ATXconfig.ini`.
 

@@ -133,6 +133,8 @@ struct PackageAnalysis {
     std::string end_game_ddf;   // fm.ini's EndGameDDF name, empty when it has none
     bool end_game_used = false; // a level ends the game, or a script signals its completion
     unsigned ai_activity_ex = 0; // EnableAiActivityEx's bit mask from the package's trespasser.ini
+    // ATX's rain as ATX reads it: [RainEffect] of ATXconfig.ini (9 numbers) and MAPS\RNE\default.ini (26); empty when absent.
+    std::vector<double> rain, rain_particles;
     std::vector<LevelInfo> levels; // the start level first
     std::vector<std::string> readmes;
     std::string readme;

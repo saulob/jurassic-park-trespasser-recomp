@@ -350,7 +350,17 @@ path on the GPU. The registry shim answers `Use D3D` (1 or 0) and `D3D GUID`
   pixels left by depth-writing draws are darkened, and only on gameplay frames that drew 3D. The fog is part of the
   colour by then, so while AO is on the scene's alpha holds the share of the pixel the vertex fog leaves visible
   (`ps_*_ao`; blended draws mix it through a second blend source) and `ps_apply` darkens only that share, as if the
-  occlusion came before the fog. Off creates nothing and draws nothing. A failure (shaders, resources, device) logs and turns
+  occlusion came before the fog. A source-alpha blended draw that writes depth (`D3D11_PS_BLEND_CLEAR`) discards the pixels
+  whose alpha is 0, so a texture that shows nothing (the last frame of a fade, a mist's empty texels) leaves neither a depth
+  nor a mark for the occlusion to darken what lies behind it; a pixel with any alpha keeps its occlusion, as water and glass do.
+  The Vulkan renderer does the same (`F_BLEND_CLEAR` in `fixed.frag` and `lit.frag`, set by `jpt_vk_renderer_draw` while an occlusion
+  level is on). A textured, source-alpha blended draw that writes depth and whose texture holds partial alpha (a fade, foam, mist; the
+  texture's alpha is read when it is uploaded) is an overlay (`ao_overlay_draw`): it keeps the retail depth test but writes no depth
+  and leaves the stencil alone while occlusion is on, so the occlusion pass sees the scenery under it, not the overlay's own depth steps
+  (the dark rims round foam, the lines along the inside of a fade cube). Cut-out foliage (binary alpha) and untextured panes keep their
+  depth for occlusion. Each Vulkan occlusion stage (linear depth, occlusion, two blurs) is a render pass whose subpass dependencies make
+  its writes visible to the next stage's sampling, so the first frame with occlusion on is already valid; `src/vulkan/vk_shader_spv.inc` is regenerated with `tools/compile_vk_shaders.py` (glslangValidator from PATH or
+  `C:\msys64\clang64\bin`) and `--check` compares it with the sources. Off creates nothing and draws nothing. A failure (shaders, resources, device) logs and turns
   it Off.
 - If the D3D11 device, feature level 10.0 or `d3dcompiler_47.dll` is missing, the host logs it and
   falls back to the software renderer before the game starts.
@@ -721,6 +731,14 @@ that raster's pixels live in the level's paged memory (`0x005FA370` reserves it,
 commits pages as it reads them), so a reactivation there read a page not yet committed (log 148, read of
 `0x1BF80000` in `0x0050AEC0`). While the level load (`0x004142C0`) runs, the game is not sent `WM_ACTIVATEAPP`; when
 it returns the game gets the last one if it differs from what it saw (`activation_defer_t`, `[focus]` lines).
+
+The loader window's pump (`0x00417760`, run by `CLoaderWnd`) loops, sleeping 25 ms, while the manager's active byte
+(`[manager + 4]`) is 0, and returns to the load only when it is set. The automatic start of a launched level can begin the
+load while the game window is not in front (log 517: the first activation message, a display restore, arrived 3 s into the
+load, and every later one was deferred), so a load that began inactive could not advance and the deferred restore could not
+arrive before it ended. `window_host_level_load_begin` reads the byte when a load begins and, if it is 0, delivers
+`WM_ACTIVATEAPP(TRUE)` first (`activation_load_begin`), as the main menu's own restore would; what Windows last said follows the
+load as before. The window is not brought to the front and no timeout is involved.
 
 ### Cursor and the game's screen
 

@@ -218,6 +218,35 @@ static void TestScripts() {
 static std::vector<std::string> g_script_lines;
 static void ScriptLine(const char* line) { g_script_lines.push_back(line); }
 
+static bool Said(const std::string& part) {
+    return std::any_of(g_script_lines.begin(), g_script_lines.end(), [&part](const std::string& l) { return l.find(part) != std::string::npos; });
+}
+
+// A scene whose file name has a character the engine's plain names lack is loaded as LEVELn.SCN; its scripts are listed by the file
+// name (Cloning Facility's TI~ClnFcty.scn), so the VM must be found for the name the game uses.
+static void TestScriptsForRenamedScene() {
+    const fs::path user = Fresh("renamed scripts user");
+    const Files files = Level("Tl/data/", "TI~alpha") +
+                        Files{{"Tl/fm.ini", "[General]\nStartLevel=TI~alpha.scn\n"},
+                              {"Tl/scripts/rules.nut", "class TildeRules extends LevelScript { static SCN = \"TI~alpha.scn\"; function OnLevelStart() { print(\"tilde\"); } }\n"}};
+    const ImportResult result = Install(user, "Renamed", files);
+    CHECK(result.ok() && result.levels == 1);
+    CHECK(Activate(user, result.package, "Tl/data/TI~alpha.scn"));
+    CHECK(std::string(jpt_custom_level_scene()) == "LEVEL1.SCN");
+    CHECK(jpt_custom_level_scene_file_name("LEVEL1.SCN") && std::string(jpt_custom_level_scene_file_name("level1.scn")) == "TI~alpha.scn");
+    CHECK(jpt_custom_level_scene_file_name("TI~alpha.scn") && !jpt_custom_level_scene_file_name("elsewhere.scn"));
+    g_script_lines.clear();
+    jpt_level_scripts_start(JPT_SESSION_CUSTOM, ScriptLine);
+    jpt_script_session* s = jpt_level_scripts_session();
+    CHECK(s != nullptr);
+    jpt_level_scripts_begin(JPT_REASON_INITIAL, "LEVEL1.SCN", nullptr);
+    jpt_level_scripts_ready(1);
+    CHECK(jpt_script_session_has_vm(s) && std::string(jpt_level_scripts_current_level()) == "TI~alpha.scn");
+    CHECK(Said("callback level_start level=TI~alpha.scn") && Said("print: tilde"));
+    CHECK(Said("scene TI~alpha.scn is loaded by the game as LEVEL1.SCN"));
+    jpt_custom_level_deactivate();
+}
+
 static std::string Text(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -443,6 +472,36 @@ static void TestMapPictures() {
     const LevelScene* grove = SceneNamed(user, optional.package, "grove.scn");
     CHECK(optional.ok() && grove && grove->playable() && Runtime(optional, "maps/GROVE_CHART.bmp <- GROVE_CHART.bmp"));
     CHECK(Activate(user, optional.package, "grove.scn") && Mapped(user, optional.package, "grove_chart.bmp") == "GROVE_CHART.bmp");
+    jpt_custom_level_deactivate();
+}
+
+// ATX's rain: [RainEffect] of the package's ATXconfig.ini and MAPS/RNE/default.ini, read as ATX reads them (GetPrivateProfileInt
+// for whole numbers, its defaults for what is missing, a section of another name ignored), through the runtime map.
+static void TestRain() {
+    const fs::path user = Fresh("rain");
+    const ImportResult wet = Install(user, "Wet", Level("", "marsh") +
+                                                      Files{{"ATXconfig.ini", "[Other]\nDefaultRadius=99\n[RainEffect]\nFeatureEnabled=1\nDefaultRadius=12.5\nDefaultDropsPerGroup=50.9\n"},
+                                                            {"MAPS/RNE/default.ini", "[CParticles]\nSolid=1\nDust=1\nR=300\nG=128\nB=64\nLog=3\nPriority=4\n"
+                                                                                     "[CParticlesMin]\nNumber=1\nSpread=90\n[CParticlesMax]\nNumber=2\nThreshold=2.5\n"}});
+    CHECK(wet.ok());
+    const std::string map = Text(CustomLevelsDir(user) / wet.package / JPT_CUSTOM_LEVEL_RUNTIME_MAP);
+    CHECK(map.find("\nrain 1|0|12.5|15|13|100|50|0.5|0.5\n") != std::string::npos && map.find("\nrainpart 1|2916416|0|1|4|0.25|1|0|") != std::string::npos);
+    CHECK(Activate(user, wet.package, "marsh.scn"));
+    jpt_level_rain_t rain{};
+    jpt_custom_level_rain(&rain);
+    CHECK(rain.feature == 1 && rain.toggled_on == 0 && rain.radius == 12.5f && rain.ceiling_high == 15.0f && rain.ceiling_low == 13.0f && rain.interval_ms == 100 &&
+          rain.drops == 50 && rain.threshold == 0.5f && rain.param7 == 0.5f);
+    CHECK(rain.particle_type == 1u && rain.colour == 0x2C8040u && rain.flags == 0 && rain.log == 1 && rain.priority == 4 && rain.unknown == 0.25f);
+    CHECK(rain.min[0] == 1.0f && rain.min[8] == 90.0f && rain.max[0] == 2.0f && rain.max[9] == 2.5f);
+    jpt_custom_level_deactivate();
+    jpt_custom_level_rain(&rain);
+    CHECK(rain.feature == 0 && rain.radius == 30.0f && rain.drops == 200 && rain.particle_type == 2u && rain.unknown == 0.25f);
+
+    const ImportResult dry = Install(user, "Dry", Level("", "dune"));
+    CHECK(dry.ok() && Text(CustomLevelsDir(user) / dry.package / JPT_CUSTOM_LEVEL_RUNTIME_MAP).find("\nrain") == std::string::npos);
+    CHECK(Activate(user, dry.package, "dune.scn"));
+    jpt_custom_level_rain(&rain);
+    CHECK(rain.feature == 0 && rain.interval_ms == 100 && rain.ceiling_low == 13.0f && rain.threshold == 0.5f);
     jpt_custom_level_deactivate();
 }
 
@@ -835,11 +894,13 @@ int main() {
     fs::remove_all(g_scratch, ec);
     g_game = Fresh("game");
     TestScripts();
+    TestScriptsForRenamedScene();
     TestLevelsApart();
     TestCampaignAfterCustom();
     TestBitmaps();
     TestMapPaths();
     TestMapPictures();
+    TestRain();
     TestRestart();
     TestRestartLifecycle();
     TestLevelGuides();

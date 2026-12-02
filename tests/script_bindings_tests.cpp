@@ -89,7 +89,19 @@ static void test_registry_in_runtime() {
     // Inherited along CE's class tree.
     CHECK(Run(vm, "print((\"r3Rot\" in CAnimal) + \" \" + (\"Teleport\" in CBoundaryBox) + \" \" + (\"v3GetHeadPos\" in CInstance));") == JPT_SCRIPT_OK);
     CHECK(Has(Print("true true false")));
-    CHECK(!jpt::script::IsImplemented("DrawBitmap") && !jpt::script::IsImplemented("ActionType") && !jpt::script::IsImplemented("OnActBite"));
+    CHECK(!jpt::script::IsImplemented("DrawBitmap") && jpt::script::IsImplemented("ActionType") && !jpt::script::IsImplemented("OnActBite"));
+    // CE 1.0.135's ESymbolType constants (its binding function at 0x005353A0): each a CE name, in the VM, with the engine's index.
+    std::string constants;
+    int value = 0;
+    size_t count = 0;
+    for (size_t i = 0; const char* name = jpt::script::SymbolConstantAt(i, &value); ++i, ++count) {
+        CHECK(jpt::script::IsCeName(name) && jpt::script::IsImplemented(name));
+        constants += "if (getroottable().rawget(\"" + std::string(name) + "\") != " + std::to_string(value) + ") print(\"wrong " + name + "\");\n";
+    }
+    CHECK(count == 401 && Run(vm, constants) == JPT_SCRIPT_OK && !Contains("wrong"));
+    CHECK(jpt::script::SymbolConstant("esTActionType") == 403 && jpt::script::SymbolConstant("esTActionSample") == 404 && jpt::script::SymbolConstant("esScriptAT") == 1870);
+    CHECK(!strcmp(jpt::script::SymbolName(404), "Sample") && !strcmp(jpt::script::SymbolName(1863), "Threshold") && !strcmp(jpt::script::SymbolName(1890), "ScriptP19"));
+    CHECK(jpt::script::SymbolName(1891) == nullptr && jpt::script::SymbolIndex("XPos") == 423 && jpt::script::SymbolIndex("xpos") == -1);
     jpt_script_vm_destroy(vm);
 }
 

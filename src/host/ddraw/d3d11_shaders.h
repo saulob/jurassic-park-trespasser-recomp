@@ -48,7 +48,8 @@ enum {
     D3D11_PS_DEBUG_TEXTURE = 128,
     D3D11_PS_DEBUG_VERTEX = 256,
     D3D11_PS_DEBUG_DEPTH = 512,
-    D3D11_PS_AO_CLOSED = 1024 /* ambient occlusion never darkens what this draw leaves */
+    D3D11_PS_AO_CLOSED = 1024, /* ambient occlusion never darkens what this draw leaves */
+    D3D11_PS_BLEND_CLEAR = 2048 /* a depth-writing source-alpha blend: a pixel that shows nothing leaves no depth or mark */
 };
 
 /* A world vertex's layer: the slice, which of the batch's texture arrays (t2 onwards), the texture's

@@ -3,6 +3,9 @@
 #ifndef AO_POLICY_H
 #define AO_POLICY_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -50,6 +53,16 @@ typedef struct {
 } ao_frame_t;
 
 int ao_frame_wanted(const ao_frame_t* f);
+
+/* A textured draw blended by its source alpha that writes depth, with a texture holding partial alpha, is a layer laid over the
+ * scene (a fade, foam, mist, a glass tint). Its depth keeps the legacy depth test; the occlusion pass neither takes it for
+ * geometry nor is hidden under it. */
+int ao_overlay_draw(int depth_write, int alpha_blend, unsigned src_blend, unsigned dst_blend, int textured, int graded_alpha);
+/* Whether any texel has an alpha between 0 and 255 (the top byte of each). */
+int ao_texels_graded(const uint32_t* texels, size_t count);
+/* Whether overlays are kept out of the occlusion pass (default); tests and the census turn it off to see the other result. */
+int ao_overlay_policy(void);
+void ao_overlay_policy_set(int on);
 
 #ifdef __cplusplus
 }

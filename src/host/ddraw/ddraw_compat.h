@@ -81,6 +81,7 @@ struct dd_surface {
     int exposed;
     unsigned long long watch_frame;
     int override_id; /* jpt_texhw.h */
+    unsigned short override_tagged, override_cleared; /* DEBUG_SAULO: how often it was set and dropped */
     int guard_alias;  /* page_guard.c alias of section; moves with it at Flip */
     int lock_alias;   /* this Lock handed out the alias */
 };

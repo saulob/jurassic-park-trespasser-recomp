@@ -4720,8 +4720,132 @@ static void test_activation_during_load(void) {
     CHECK(!activation_delivery(&a, 0, &active)); /* a duplicate posted message is ignored */
 }
 
+/* The loader window's pump (0x00417760) returns to the load only while the game is active; a launched level's automatic start can
+ * begin the load with the window not in front. */
+typedef struct {
+    activation_defer_t a;
+    int guest_active, posted, steps;
+} loader_model_t;
+
+static void loader_windows(loader_model_t* m, int loading, int active) {
+    if (activation_message(&m->a, loading, active)) m->guest_active = active;
+}
+
+static void loader_begin(loader_model_t* m, int use_fix) {
+    if (use_fix && activation_load_begin(&m->a, m->guest_active)) m->guest_active = 1;
+}
+
+static void loader_steps(loader_model_t* m, int count) {
+    for (int i = 0; i < count && m->guest_active; i++) m->steps++;
+}
+
+static void loader_end(loader_model_t* m) { m->posted = activation_after_load(&m->a); }
+
+static void loader_pump(loader_model_t* m) {
+    int active;
+    if (m->posted && activation_delivery(&m->a, 0, &active)) m->guest_active = active;
+    m->posted = 0;
+}
+
+/* The window was not active when the load began; focus changes followed while it loaded. */
+static void loader_run_517(loader_model_t* m, int use_fix) {
+    memset(m, 0, sizeof *m);
+    activation_defer_init(&m->a);
+    m->guest_active = 1;
+    loader_windows(m, 0, 0);
+    loader_begin(m, use_fix);
+    loader_steps(m, 5);
+    loader_windows(m, 1, 1);
+    loader_steps(m, 5);
+    loader_windows(m, 1, 0);
+    loader_windows(m, 1, 1);
+    loader_steps(m, 5);
+    loader_windows(m, 1, 0);
+    loader_windows(m, 1, 1);
+    loader_steps(m, 5);
+}
+
+/* The host's own way out while the game is inactive: it tells the game it is active so its pump returns (reactivate_for_quit). */
+static void loader_quit(loader_model_t* m) {
+    if (m->guest_active) return;
+    activation_delivered(&m->a, 1);
+    m->guest_active = 1;
+}
+
+static void test_inactive_load_start(void) {
+    loader_model_t m;
+    activation_defer_t a;
+    loader_run_517(&m, 0);
+    CHECK(m.steps == 0 && !m.guest_active && m.a.wanted == 1 && m.a.deferred); /* before: the loader never advances */
+    loader_run_517(&m, 1);
+    CHECK(m.steps == 20 && m.guest_active); /* the load runs through every focus change */
+    loader_end(&m);
+    CHECK(!m.posted && m.guest_active); /* the window ends in front: nothing left to deliver */
+
+    loader_run_517(&m, 1);
+    loader_windows(&m, 1, 0);
+    loader_steps(&m, 3);
+    CHECK(m.steps == 23 && m.guest_active); /* away again during the load: the game is not told */
+    loader_end(&m);
+    CHECK(m.posted && m.guest_active);
+    loader_pump(&m);
+    CHECK(!m.guest_active); /* the deactivation reaches the game once the load has ended */
+
+    memset(&m, 0, sizeof m);
+    activation_defer_init(&m.a);
+    m.guest_active = 1;
+    loader_windows(&m, 0, 0);
+    loader_windows(&m, 0, 1);
+    loader_begin(&m, 1);
+    CHECK(m.guest_active && !m.a.deferred); /* an active game is left alone */
+
+    memset(&m, 0, sizeof m);
+    activation_defer_init(&m.a);
+    m.guest_active = 1;
+    loader_windows(&m, 0, 0);
+    CHECK(!m.guest_active && m.a.wanted == 0);
+    loader_begin(&m, 1);
+    loader_steps(&m, 2);
+    CHECK(m.steps == 2 && m.guest_active); /* started in the background: it still loads */
+    loader_end(&m);
+    CHECK(m.posted && m.guest_active);
+    loader_pump(&m);
+    CHECK(!m.guest_active); /* and the game is told it is away once the load has ended */
+    activation_defer_init(&a);
+    CHECK(!activation_load_begin(&a, 1) && a.game_active == 1 && !a.deferred);
+
+    /* Closing during the load: the game that began inactive was only released by the way out; started active it needs none. */
+    loader_run_517(&m, 0);
+    CHECK(m.steps == 0 && !m.guest_active);
+    loader_quit(&m);
+    loader_steps(&m, 5);
+    CHECK(m.guest_active && m.steps == 5);
+    loader_run_517(&m, 1);
+    loader_quit(&m);
+    CHECK(m.guest_active && m.steps == 20 && m.a.game_active == 1);
+    loader_end(&m);
+    loader_pump(&m);
+    CHECK(m.guest_active && !m.posted); /* nothing left to deliver after the way out */
+
+    /* A deactivation held back by the load and a delivery that arrives while a second load is already running is kept again. */
+    memset(&m, 0, sizeof m);
+    activation_defer_init(&m.a);
+    m.guest_active = 1;
+    loader_begin(&m, 1);
+    loader_windows(&m, 1, 0);
+    loader_end(&m);
+    CHECK(m.posted);
+    {
+        int active = -1;
+        CHECK(!activation_delivery(&m.a, 1, &active) && m.a.deferred && !m.a.queued && active == -1);
+        CHECK(!activation_message(&m.a, 1, 1) && m.a.wanted == 1);
+        CHECK(!activation_after_load(&m.a) && m.guest_active); /* away and back again: the game never saw it */
+    }
+}
+
 int main(void) {
     test_profile_activate();
+    test_inactive_load_start();
     test_activation_during_load();
     test_activation_frame_loop();
     test_window_title();

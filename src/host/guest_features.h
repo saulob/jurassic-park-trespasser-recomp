@@ -41,6 +41,8 @@ void script_engine_transition_bypass(int on);
 int script_engine_key(unsigned vk, int down, int repeat);
 /* The game read its controls into its SInput: the scripts' input, and a modal script holds the player still. */
 void script_engine_input(uint32_t sinput);
+/* For a fault report: whether script code is running and its last entries, as text lines; the length written. */
+int script_engine_recent(char* out, int cap);
 /* The living animals the game's AI holds, awake (engaged) or not, with their world position; read-only. */
 typedef struct {
     float x, y;

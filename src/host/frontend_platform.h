@@ -112,6 +112,7 @@ static inline int fe_host_file_stamp(const char* path, uint64_t* stamp, uint64_t
 }
 static inline const char* fe_host_user_folder(void) { return io_trace_user_folder(); }
 static inline void fe_host_level_load_begin(void) {
+    window_host_level_load_begin();
     d3dr_texture_polygon_reset();
 }
 static inline void fe_host_level_loaded(void) {

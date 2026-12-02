@@ -114,6 +114,7 @@ void d3dr_surface_cpu_access(dd_surface_t* s, int will_write, cpu_access_t acces
 }
 void d3dr_surface_cpu_written(dd_surface_t* s, const RECT* r) {
     RECT whole = { 0, 0, (LONG)s->width, (LONG)s->height };
+    s->override_id = 0;
     s_written++;
     s_written_rect = r ? *r : whole;
 }
@@ -452,12 +453,15 @@ int main(void) {
     /* Load announces only the rows that changed, so the texture is not invalidated whole; nothing when nothing did. */
     CHECK(SUCCEEDED(vid_tex->lpVtbl->Load(vid_tex, sys_tex)));
     s_written = 0;
+    d3d_surface_from_texture(vid_tex)->override_id = 9;
     CHECK(SUCCEEDED(vid_tex->lpVtbl->Load(vid_tex, sys_tex)) && s_written == 0);
+    CHECK(d3d_surface_from_texture(vid_tex)->override_id == 9); /* a Load that leaves the picture as it was keeps the level's own picture over it */
     CHECK(SUCCEEDED(sys->lpVtbl->Lock(sys, NULL, &lock, DDLOCK_WAIT, NULL)));
     ((WORD*)((BYTE*)lock.lpSurface + (size_t)7 * lock.lPitch))[9] = 0x0BAD;
     CHECK(SUCCEEDED(sys->lpVtbl->Unlock(sys, NULL)));
     s_written = 0;
     CHECK(SUCCEEDED(vid_tex->lpVtbl->Load(vid_tex, sys_tex)) && s_written == 1);
+    CHECK(d3d_surface_from_texture(vid_tex)->override_id == 0); /* one that brings another picture drops it */
     CHECK(s_written_rect.top == 7 && s_written_rect.bottom == 8 && s_written_rect.left <= 9 && s_written_rect.right >= 10);
     CHECK(dev->lpVtbl->DrawPrimitiveVB(dev, D3DPT_TRIANGLEFAN, NULL, 0, 0, 0) == DDERR_UNSUPPORTED);
 

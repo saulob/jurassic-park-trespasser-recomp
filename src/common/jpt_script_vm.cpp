@@ -1,5 +1,6 @@
 #include "jpt_script_vm.h"
 
+#include "jpt_script_engine.h"
 #include "jpt_script_heap.h"
 #include "jpt_script_vm_internal.h"
 
@@ -145,8 +146,21 @@ void Abandon(jpt_script_vm* vm, const std::string& owner, const std::string& cal
     vm->heap->ReleaseAll();
 }
 
+struct EngineScope {
+    const jpt_script_engine* engine;
+    EngineScope(const jpt_script_engine* e, const std::string& owner, const std::string& callback) : engine(e) {
+        if (engine && engine->enter) engine->enter(engine->user, owner.c_str(), callback.c_str());
+    }
+    ~EngineScope() {
+        if (engine && engine->leave) engine->leave(engine->user);
+    }
+    EngineScope(const EngineScope&) = delete;
+    EngineScope& operator=(const EngineScope&) = delete;
+};
+
 template <typename Body>
 jpt_script_result Guarded(jpt_script_vm* vm, const std::string& owner, const std::string& callback, Body body) {
+    EngineScope engine(vm->config.engine, owner, callback);
     ScriptHeapScope scope(vm->heap.get());
     try {
         return body();
@@ -678,6 +692,31 @@ extern "C" void jpt_script_vm_set_stepping(jpt_script_vm* vm, unsigned entity, i
     if (!vm) return;
     if (on) vm->stepping.insert(entity);
     else vm->stepping.erase(entity);
+}
+
+extern "C" void jpt_script_vm_set_props(jpt_script_vm* vm, const jpt_script_prop* props, int count) {
+    if (!vm) return;
+    vm->props.clear();
+    vm->prop_groups.clear();
+    vm->props_open = props != nullptr && count >= 0;
+    for (int i = 0; vm->props_open && i < count; ++i) {
+        jpt_script_vm::Prop p;
+        p.key = props[i].key ? props[i].key : "";
+        p.text = props[i].text ? props[i].text : "";
+        p.type = props[i].type;
+        p.number = props[i].number;
+        p.real = props[i].real;
+        p.parent = props[i].parent >= -1 && props[i].parent < i ? props[i].parent : -2;
+        vm->props.push_back(p);
+    }
+}
+
+extern "C" int jpt_script_vm_action_stepping(const jpt_script_vm* vm, int instance) { return vm && vm->action_stepping.count(instance) != 0; }
+
+extern "C" void jpt_script_vm_set_action_stepping(jpt_script_vm* vm, int instance, int on) {
+    if (!vm) return;
+    if (on) vm->action_stepping.insert(instance);
+    else vm->action_stepping.erase(instance);
 }
 
 jpt_script_result jpt::script::CallFromScript(jpt_script_vm* vm, int instance, const char* method, const SQInteger* at, int count, bool retval) {

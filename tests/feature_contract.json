@@ -1563,6 +1563,11 @@
       "suite": "presentation_tests",
       "file": "tests/presentation_tests.c",
       "pattern": "test_old_frame_never_meets_the_new_window"
+     },
+     {
+      "suite": "host_tests",
+      "file": "tests/host_tests.c",
+      "pattern": "test_inactive_load_start"
      }
     ]
    },
@@ -2243,6 +2248,21 @@
       "suite": "vulkan_render_tests",
       "file": "tests/vulkan_render_tests.c",
       "pattern": "stats\\.ao_passes >= 1"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "run_ao_blended_box_fixture"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "run_real_cloning_facility_fixture"
+     },
+     {
+      "suite": "vulkan_render_tests",
+      "file": "tests/vulkan_render_tests.c",
+      "pattern": "cf_cube"
      }
     ]
    },
@@ -2647,6 +2667,26 @@
       "suite": "ao_fog_tests",
       "file": "tests/ao_fog_tests.c",
       "pattern": "test_fog_exact"
+     },
+     {
+      "suite": "ao_fog_tests",
+      "file": "tests/ao_fog_tests.c",
+      "pattern": "test_fade_crease"
+     },
+     {
+      "suite": "ao_fog_tests",
+      "file": "tests/ao_fog_tests.c",
+      "pattern": "test_real_fade_and_sea"
+     },
+     {
+      "suite": "ao_fog_tests",
+      "file": "tests/ao_fog_tests.c",
+      "pattern": "check_fade_cube"
+     },
+     {
+      "suite": "ao_tests",
+      "file": "tests/ao_tests.cpp",
+      "pattern": "test_overlay_policy"
      }
     ]
    },
@@ -7050,6 +7090,46 @@
      "suite": "custom_level_tests",
      "file": "tests/custom_level_analysis_tests.cpp",
      "pattern": "A reason names where the sentence is"
+    },
+    {
+     "suite": "custom_level_session_tests",
+     "file": "tests/custom_level_session_tests.cpp",
+     "pattern": "TestRain"
+    },
+    {
+     "suite": "level_actions_tests",
+     "file": "tests/level_actions_tests.c",
+     "pattern": "test_hint"
+    },
+    {
+     "suite": "level_actions_tests",
+     "file": "tests/level_actions_tests.c",
+     "pattern": "test_teleport"
+    },
+    {
+     "suite": "level_actions_tests",
+     "file": "tests/level_actions_tests.c",
+     "pattern": "test_saves"
+    },
+    {
+     "suite": "level_actions_tests",
+     "file": "tests/level_actions_tests.c",
+     "pattern": "test_retail_session"
+    },
+    {
+     "suite": "level_actions_tests",
+     "file": "tests/level_actions_tests.c",
+     "pattern": "test_restart"
+    },
+    {
+     "suite": "level_actions_tests",
+     "file": "tests/level_actions_tests.c",
+     "pattern": "test_rain"
+    },
+    {
+     "suite": "level_actions_tests",
+     "file": "tests/level_actions_tests.c",
+     "pattern": "test_scripted"
     }
    ],
    "windows": {
@@ -7076,34 +7156,9 @@
       "pattern": "test_session_end"
      },
      {
-      "suite": "level_actions_tests",
-      "file": "tests/level_actions_tests.c",
-      "pattern": "test_hint"
-     },
-     {
-      "suite": "level_actions_tests",
-      "file": "tests/level_actions_tests.c",
-      "pattern": "test_teleport"
-     },
-     {
-      "suite": "level_actions_tests",
-      "file": "tests/level_actions_tests.c",
-      "pattern": "test_saves"
-     },
-     {
-      "suite": "level_actions_tests",
-      "file": "tests/level_actions_tests.c",
-      "pattern": "test_retail_session"
-     },
-     {
       "suite": "tests\\test_community_levels.py",
       "file": "tests/test_community_levels.py",
       "pattern": "test_only_documented_files_are_put_together"
-     },
-     {
-      "suite": "level_actions_tests",
-      "file": "tests/level_actions_tests.c",
-      "pattern": "test_restart"
      }
     ]
    },
@@ -7353,11 +7408,27 @@
      "suite": "script_session_tests",
      "file": "tests/script_session_tests.cpp",
      "pattern": "test_per_level_files"
+    },
+    {
+     "suite": "custom_level_session_tests",
+     "file": "tests/custom_level_session_tests.cpp",
+     "pattern": "TestScriptsForRenamedScene"
     }
    ],
    "windows": {
     "status": "PASS",
-    "evidence": []
+    "evidence": [
+     {
+      "suite": "script_instance_tests",
+      "file": "tests/script_instance_tests.cpp",
+      "pattern": "test_player_identity"
+     },
+     {
+      "suite": "script_instance_tests",
+      "file": "tests/script_instance_tests.cpp",
+      "pattern": "CheckInputReadKeepsRegisters"
+     }
+    ]
    },
    "linux": {
     "status": "PASS",
@@ -7442,6 +7513,11 @@
      "suite": "script_instance_tests",
      "file": "tests/script_instance_tests.cpp",
      "pattern": "test_budgets"
+    },
+    {
+     "suite": "script_instance_tests",
+     "file": "tests/script_instance_tests.cpp",
+     "pattern": "test_action_scripts"
     }
    ],
    "windows": {

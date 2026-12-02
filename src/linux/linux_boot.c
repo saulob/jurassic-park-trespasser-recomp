@@ -18,6 +18,7 @@
 #include "jpt_lift_meta.h"
 #include "jpt_renderer.h"
 #include "jpt_vpath.h"
+#include "level_actions.h"
 #include "minimap_terrain.h"
 #include "jpt_level_session.h"
 #include "linux_advapi32.h"
@@ -49,6 +50,12 @@
 typedef struct {
     uint32_t entry;
 } entry_call_t;
+
+/* A world file the game is about to read: its terrain for the minimap, its scripted actions. */
+static void world_loaded(const char* path, const jpt_groff_t* world, const uint8_t* bytes, size_t size) {
+    minimap_terrain_world_loaded(path, world, bytes, size);
+    level_actions_world_loaded(world);
+}
 
 static void log_frame_line(const char* line) { lx_log("perf", "%s", line); }
 
@@ -311,7 +318,7 @@ lx_boot_status_t lx_boot_headless(const lx_boot_options_t* o, lx_boot_result_t* 
     char cache_dir[JPT_PATH_MAX];
     snprintf(cache_dir, sizeof cache_dir, "%s/cache", o->user_root ? o->user_root : "user_data");
     minimap_terrain_set_cache_dir(cache_dir);
-    jpt_level_world_set_loaded(minimap_terrain_world_loaded);
+    jpt_level_world_set_loaded(world_loaded);
     jpt_session_set_level_ready(minimap_terrain_level_ready);
     if (o->use_features) lx_lift_register_overrides(image->lift);
     if (o->use_features && !lx_features_start(&settings, mount_dir, o->version, o->settings_file, cache_dir)) {

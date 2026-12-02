@@ -18,6 +18,7 @@
 #include "ddraw/d3d_legacy.h"
 #include "ddraw/renderer_backend.h"
 #include "gamepad.h"
+#include "render_census.h"
 #include "jpt_config.h"
 #include "jpt_custom_level.h"
 #include "debug_menu.h"
@@ -34,6 +35,7 @@
 #include "jpt_level_world.h"
 #include "jpt_renderer.h"
 #include "jpt_user_data.h"
+#include "level_actions.h"
 #include "minimap_terrain.h"
 #include "jpt_level_session.h"
 #include "l10n.h"
@@ -157,6 +159,12 @@ static native32_shim_t s_shims[] = {
 
 
 /* A folder next to the program, whatever the working directory; the bare name when the program's path is unusable. */
+/* A world file the game is about to read: its terrain for the minimap, its scripted actions. */
+static void world_loaded(const char* path, const jpt_groff_t* world, const uint8_t* bytes, size_t size) {
+    minimap_terrain_world_loaded(path, world, bytes, size);
+    level_actions_world_loaded(world);
+}
+
 static const char* beside_program(const char* name, char* out, size_t cap) {
     char* slash;
     DWORD n = GetModuleFileNameA(NULL, out, (DWORD)cap);
@@ -801,7 +809,7 @@ static int host_main(int argc, char** argv) {
         return HOST_EXIT_SETUP;
     }
     minimap_terrain_set_cache_dir(user.cache_dir);
-    jpt_level_world_set_loaded(minimap_terrain_world_loaded);
+    jpt_level_world_set_loaded(world_loaded);
     jpt_session_set_level_ready(minimap_terrain_level_ready);
     milestones_init();
     ddraw_trace_init();
@@ -884,6 +892,7 @@ static int host_main(int argc, char** argv) {
     ce_graphics_install(d3dr_hardware());
     engine_limits_install(d3dr_hardware());
     texture_streaming_install();
+    render_census_install(); /* DEBUG_SAULO */
     engine_heaps_install();
     terrain_quality_install();
     cpu_polygons_install();

@@ -55,6 +55,7 @@ uint32_t g_icall_trace[ICALL_TRACE_SIZE], g_icall_from[ICALL_TRACE_SIZE], g_ical
 #define DEAD_FN 0x00711000u
 #define VOCAL_FN 0x00712000u
 #define ADD_FN 0x00421000u
+#define CLOBBER_FN 0x00713000u
 #define ACTIVITIES 0x14u
 #define EAT_DIE 13
 #define EAT_JUMP 15
@@ -150,6 +151,12 @@ int guest_call(uint32_t va, uint32_t self, const uint32_t* args, int count, int 
     if (va == ADD_FN) {
         g_install_calls++;
         if (result) *result = args[0];
+        return 1;
+    }
+    if (va == CLOBBER_FN) {
+        g_eax = 0xC0DEu, g_ebx = g_ecx = g_edx = g_esi = g_edi = g_ebp = 0xBADu;
+        g_flag_k = g_flag_a = g_flag_b = g_flag_cf = 9u;
+        if (result) *result = g_eax;
         return 1;
     }
     return 0;
@@ -314,6 +321,16 @@ int main(void) {
 
     ai_activities_summary();
     CHECK(strstr(g_log, "2 activity objects") != NULL);
+
+    /* What a game function called from inside another leaves in the registers stays with it (src/host/guest_regs.c). */
+    {
+        uint32_t r = 0;
+        g_eax = 0x11u, g_ebx = 0x22u, g_ecx = 0x33u, g_edx = 0x44u, g_esi = 0x55u, g_edi = 0x66u, g_ebp = 0x77u;
+        g_flag_k = 1u, g_flag_a = 2u, g_flag_b = 3u, g_flag_cf = 1u;
+        CHECK(guest_call_keep(CLOBBER_FN, 0, NULL, 0, &r) && r == 0xC0DEu);
+        CHECK(g_eax == 0x11u && g_ebx == 0x22u && g_ecx == 0x33u && g_edx == 0x44u && g_esi == 0x55u && g_edi == 0x66u && g_ebp == 0x77u);
+        CHECK(g_flag_k == 1u && g_flag_a == 2u && g_flag_b == 3u && g_flag_cf == 1u);
+    }
     printf("ai_activities_tests: %lu checks, %lu failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

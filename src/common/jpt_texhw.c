@@ -68,9 +68,33 @@ static int id_of(const char* path) {
     return ++T.file_count;
 }
 
+/* DEBUG_SAULO: every texture name read, for the render census (src/host/render_census.c). */
+#define CENSUS_NAMES 4096
+static struct {
+    uint32_t hash;
+    char name[64];
+} s_census_names[CENSUS_NAMES];
+static unsigned s_census_name_count;
+
+static void census_note(uint32_t hash, const char* texture) {
+    const char* base = texture;
+    for (const char* p = texture; *p; p++)
+        if (*p == '\\' || *p == '/') base = p + 1;
+    if (s_census_name_count >= CENSUS_NAMES || jpt_texhw_texture_name(hash)) return;
+    s_census_names[s_census_name_count].hash = hash;
+    snprintf(s_census_names[s_census_name_count++].name, sizeof s_census_names[0].name, "%s", base);
+}
+
+const char* jpt_texhw_texture_name(uint32_t hash) {
+    for (unsigned i = 0; i < s_census_name_count; i++)
+        if (s_census_names[i].hash == hash) return s_census_names[i].name;
+    return NULL;
+}
+
 void jpt_texhw_name(uint32_t hash, const char* texture) {
     char path[1024], normal[1024];
     int id;
+    if (texture) census_note(hash, texture);
     if (!jpt_custom_level_requires(JPT_LEVEL_CAP_TEXHW)) return;
     jpt_custom_level_on_end(jpt_texhw_reset);
     if (!jpt_custom_level_texhw(texture, "", path, sizeof path) || (id = id_of(path)) == 0) return;

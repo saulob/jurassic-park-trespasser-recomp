@@ -3722,6 +3722,20 @@
    }
   },
   {
+   "file": "src/host/gamepad_menu.c",
+   "name": "CONTROL_WAIT",
+   "value": "0x34",
+   "struct": "CControlsWnd",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CControlsWnd+CUIDlg+CUIWnd: 154 functions, 0 without a counterpart; +0x34 used by 16 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CControlsWnd+CUIDlg+CUIWnd: 154 functions, 0 without a counterpart; +0x34 used by 16 identical functions"
+   }
+  },
+  {
    "file": "src/host/guest_env.c",
    "name": "HELPER_ARGS",
    "value": "0x2120",
@@ -8796,7 +8810,7 @@
    "value": "0x4",
    "literal": true,
    "lines": [
-    322
+    334
    ],
    "es-117": {
     "status": "unmoved",
@@ -8830,6 +8844,25 @@
     "status": "unmoved",
     "value": "0x4",
     "evidence": "port: the 2 guest functions l10n.c overrides are byte-identical, so is what they read"
+   }
+  },
+  {
+   "file": "src/host/level_actions.c",
+   "name": "@0x4",
+   "value": "0x4",
+   "literal": true,
+   "lines": [
+    1128
+   ],
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "port: the 6 guest functions level_actions.c overrides are byte-identical, so is what they read"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x4",
+    "evidence": "port: the 6 guest functions level_actions.c overrides are byte-identical, so is what they read"
    }
   },
   {

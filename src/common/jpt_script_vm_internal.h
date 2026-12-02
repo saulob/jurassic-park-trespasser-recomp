@@ -40,6 +40,15 @@ struct jpt_script_vm {
     std::vector<std::string> owners;             // of each instance, as its [script] lines name it
     std::vector<int> receivers;                  // game and level scripts, in the order SendLGMessage reaches them
     std::set<uint32_t> stepping;                 // objects whose instance script ActivateSimStep(true) turned on
+    std::set<int> action_stepping;               // ActionType scripts, by instance, that ActivateSimStep(true) turned on
+    struct Prop {
+        std::string key, text;
+        int type = 0, number = 0, parent = -1;
+        float real = 0.0f;
+    };
+    std::vector<Prop> props;      // the action's properties while its OnScriptInit runs
+    bool props_open = false;
+    std::vector<int> prop_groups; // BeginPropGroup's groups: an index of props, -1 the action's own values, -2 none found
     int current = 0;                             // the instance whose code runs now; 0 for none
     int message_depth = 0;
     std::string native_name;

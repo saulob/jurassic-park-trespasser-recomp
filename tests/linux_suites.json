@@ -30,6 +30,7 @@
     "update_network_tests",
     "custom_level_tests",
     "custom_level_session_tests",
+    "level_actions_tests",
     "level_session_tests",
     "minimap_terrain_tests",
     "launch_handoff_tests",

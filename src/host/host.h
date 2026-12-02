@@ -146,6 +146,8 @@ void window_host_presentation_target(int ready);
 void window_host_release_cursor(void);
 /* The host's menu opened or closed: the pointer is freed for it, or captured again for the game. */
 void window_host_input_changed(void);
+/* A level load begins: a game that is inactive is activated first, as the loader does not advance otherwise. */
+void window_host_level_load_begin(void);
 /* A level load ended: the game gets the activation change it was kept from during the load. */
 void window_host_level_load_done(void);
 void window_host_view_size(int* width, int* height);

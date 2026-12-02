@@ -155,6 +155,27 @@ static void test_frame_policy() {
     CHECK(!ao_frame_wanted(&f), "no camera: no effect");
 }
 
+static void test_overlay_policy() {
+    const uint32_t opaque[4] = { 0xFF000000u, 0xFFFFFFFFu, 0xFF123456u, 0xFF000000u };
+    const uint32_t cutout[4] = { 0xFF000000u, 0x00FFFFFFu, 0xFF123456u, 0x00000000u };
+    const uint32_t graded[4] = { 0xFF000000u, 0x00FFFFFFu, 0x01FFFFFFu, 0xFEFFFFFFu };
+    const uint32_t zero[2] = { 0u, 0u };
+    CHECK(!ao_texels_graded(opaque, 4) && !ao_texels_graded(cutout, 4) && !ao_texels_graded(zero, 2),
+          "opaque, cut-out (alpha 0 or 255) and fully transparent textures are not graded");
+    CHECK(ao_texels_graded(graded, 4) && ao_texels_graded(graded + 2, 1) && !ao_texels_graded(graded, 0),
+          "any alpha between 0 and 255 is graded (a fade, foam, mist)");
+    CHECK(ao_overlay_draw(1, 1, 5, 6, 1, 1), "textured, source-alpha blended, depth-writing, graded: an overlay");
+    CHECK(!ao_overlay_draw(0, 1, 5, 6, 1, 1), "a draw that writes no depth leaves nothing to keep out");
+    CHECK(!ao_overlay_draw(1, 0, 5, 6, 1, 1) && !ao_overlay_draw(1, 1, 2, 6, 1, 1) && !ao_overlay_draw(1, 1, 5, 2, 1, 1),
+          "other blends are not overlays");
+    CHECK(!ao_overlay_draw(1, 1, 5, 6, 0, 1) && !ao_overlay_draw(1, 1, 5, 6, 1, 0),
+          "an untextured pane and a cut-out texture (foliage) keep their depth for occlusion");
+    ao_overlay_policy_set(0);
+    CHECK(!ao_overlay_draw(1, 1, 5, 6, 1, 1) && !ao_overlay_policy(), "the policy can be switched off");
+    ao_overlay_policy_set(1);
+    CHECK(ao_overlay_draw(1, 1, 5, 6, 1, 1) && ao_overlay_policy(), "and on again");
+}
+
 /* ---- WARP ---- */
 
 static ID3D11Device* g_dev;
@@ -626,6 +647,7 @@ int main() {
     test_projection();
     test_aspects();
     test_frame_policy();
+    test_overlay_policy();
     if (!load_hlsl()) {
         CHECK(0, "third_party/assao/ASSAO.hlsl is readable");
     } else if (!make_device(D3D_FEATURE_LEVEL_11_0, &g_dev, &g_ctx) || !make_scene_gpu()) {

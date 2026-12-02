@@ -110,6 +110,9 @@ const char* jpt_custom_level_script_file(int index);
 int jpt_custom_level_script_reference(int index, const char** scene, const char** class_name, const char** object, int* action);
 /* The script files a level's VM loads, in load order, as the launcher found them: a level without any reads none. */
 int jpt_custom_level_script_use(int index, const char** scene, const char** file);
+/* The file name a scene of the package is stored under (what its map lines and scripts name), given the name the game
+ * loads it as (a name outside the engine's plain file names is LEVELn.SCN); NULL when the package has no such scene. */
+const char* jpt_custom_level_scene_file_name(const char* name);
 /* The scene being loaded or played, a file of the package; "" for a level of the original game. */
 const char* jpt_custom_level_current_scene(void);
 /* The package's files, and the launcher's records of it (runtime.map, .runtime): the same folder unless it is linked. */
@@ -157,6 +160,24 @@ int jpt_custom_level_ending_active(void);
 const char* jpt_custom_level_end_game_name(void);
 /* EnableAiActivityEx's bit mask from the package; 0 when it has none. */
 unsigned jpt_custom_level_ai_activities(void);
+
+/* ATX's rain: [RainEffect] of the package's ATXconfig.ini and the CParticles of its MAPS\RNE\default.ini, as ATX reads them, with
+ * ATX's own values for what is not there (the feature off). min and max: Number, UnknownEuler, Size, Length, Velocity, Lifespan,
+ * StuckGravity, Gravity, Spread, Threshold, angles in degrees. */
+typedef struct {
+    int feature, toggled_on;
+    float radius, ceiling_high, ceiling_low;
+    int interval_ms, drops;
+    float threshold, param7;
+    uint32_t particle_type, colour;
+    int flags, log, priority;
+    float unknown, min[10], max[10];
+} jpt_level_rain_t;
+#define JPT_LEVEL_RAIN_LINE "rain"
+#define JPT_LEVEL_RAIN_PARTICLES_LINE "rainpart"
+void jpt_custom_level_rain_defaults(jpt_level_rain_t* out);
+/* The session's; ATX's defaults without a session. */
+void jpt_custom_level_rain(jpt_level_rain_t* out);
 /* An engine limit the package asks for ("mesh_faces", "mesh_heap_mb", "terrain_nodes", "texture_pool_mb", "terrain_cull_mm"); 0 when it does not. */
 unsigned jpt_custom_level_limit(const char* name);
 

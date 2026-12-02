@@ -12,6 +12,7 @@
 
 #include <d3d11.h>
 
+#include "ao_policy.h"
 #include "ddraw/d3d11_render_thread.h"
 #include "ddraw/d3d11_shaders.h"
 #include "ddraw/d3d_legacy.h"
@@ -28,6 +29,8 @@
 #include "jpt_texhw.h"
 #include "resource_workers.h"
 #include "texhw_fixture.h"
+#include "cloning_facility_assets.h"
+#include "fade_cube_geometry.h"
 
 #define W 320
 #define H 240
@@ -39,6 +42,8 @@
 #define FOG_COLOR 0xFFC8D2DCu
 #define DARK 0xFF203018u
 #define LEAF_TEXELS 16
+#define FADE_TEXELS 8
+#define FADE_CREASE 100.0f
 
 extern int g_stub_frames_allowed;
 extern guest_ui_t g_stub_ui;
@@ -154,9 +159,10 @@ typedef struct {
 static const jpt_win_backend_ops_t* ops = &jpt_d3d11_backend_ops;
 static struct {
     dd_device_t dd;
-    dd_surface_t front, target, zbuffer, leaf;
+    dd_surface_t front, target, zbuffer, leaf, fade[16];
     d3d_device_t dev;
     uint16_t leaf_texels[LEAF_TEXELS * LEAF_TEXELS];
+    uint16_t fade_texels[16][FADE_TEXELS * FADE_TEXELS];
 } G;
 
 static void configure(unsigned box_w, unsigned box_h, unsigned msaa) {
@@ -191,6 +197,25 @@ static void make_leaf(void) {
     G.leaf.pitch = LEAF_TEXELS * 2;
     G.leaf.bits = (BYTE*)G.leaf_texels;
     G.leaf.device = &G.dd;
+}
+
+/* 8x8 ARGB4444 textures of one colour; the alpha of each is its index, 0 to 15. */
+static void make_fades(unsigned rgb) {
+    for (unsigned alpha = 0; alpha < 16; alpha++) {
+        dd_surface_t* s = &G.fade[alpha];
+        for (int i = 0; i < FADE_TEXELS * FADE_TEXELS; i++) G.fade_texels[alpha][i] = (uint16_t)(alpha << 12 | rgb);
+        s->width = s->height = FADE_TEXELS;
+        s->caps = DDSCAPS_TEXTURE;
+        s->format.dwFlags = DDPF_RGB | DDPF_ALPHAPIXELS;
+        s->format.dwRGBBitCount = 16;
+        s->format.dwRBitMask = 0x0F00;
+        s->format.dwGBitMask = 0x00F0;
+        s->format.dwBBitMask = 0x000F;
+        s->format.dwRGBAlphaBitMask = 0xF000;
+        s->pitch = FADE_TEXELS * 2;
+        s->bits = (BYTE*)G.fade_texels[alpha];
+        s->device = &G.dd;
+    }
 }
 
 static void set(DWORD state, DWORD value) {
@@ -331,6 +356,12 @@ static int difference(int x0, int y0, int x1, int y1) {
     return worst;
 }
 
+/* The presented colour of one pixel of the first picture, in the game's pixels. */
+static uint32_t shown_at(int x, int y) {
+    const int sx = (int)(P.w / W), sy = (int)(P.h / H);
+    return g_picture[0][(y * sy) * P.w + x * sx] & 0xFFFFFFu;
+}
+
 static int darkening(void) { return difference(W / 3, (int)WALL_BOTTOM - 6, W * 2 / 3, (int)WALL_BOTTOM + 6); }
 static int anywhere(void) { return difference(0, 0, W, H); }
 
@@ -376,6 +407,15 @@ static void scene_pane(unsigned visible) {
     set(D3DRENDERSTATE_ALPHABLENDENABLE, 1);
     quad(40, 60, 280, WALL_BOTTOM, 5.8f, 5.8f, 0x80406080u, visible, visible);
     quad(40, WALL_BOTTOM, 280, 220, 5.8f, 3.0f, 0x80406080u, visible, visible);
+}
+
+/* A room with a depth-writing blended crease in front of it, its ARGB4444 texture of the given alpha (0 to 15). */
+static void scene_fade_crease(unsigned alpha) {
+    room(DARK, 255);
+    set(D3DRENDERSTATE_ALPHABLENDENABLE, 1);
+    G.dev.texture = &G.fade[alpha & 15];
+    quad(40, 20, 280, FADE_CREASE, 3.0f, 3.0f, 0xFFFFFFFFu, 255, 255);
+    quad(40, FADE_CREASE, 280, 150, 3.0f, 2.0f, 0xFFFFFFFFu, 255, 255);
 }
 
 /* The sky and other draws without depth writes over the whole room, opaque then translucent. */
@@ -491,6 +531,394 @@ static void test_translucent(void) {
     CHECK(darkening() < clear, "and less of it in fog (%d, %d)", darkening(), clear);
     pair(JPT_AO_HIGH, scene_pane, 0);
     CHECK(anywhere() == 0, "and none in full fog (%d)", anywhere());
+}
+
+static int fade_crease_darkening(void) { return difference(W / 3, (int)FADE_CREASE - 6, W * 2 / 3, (int)FADE_CREASE + 6); }
+
+/* The alphas of the fade frames, 0 / 51 / 102 / 153 / 204 / 255 as 4-bit values: the room with the crease in front of it, occlusion off and on. */
+static void check_fade_crease(const char* label) {
+    uint32_t room_alone;
+    int previous = 256;
+    pair(JPT_AO_HIGH, scene_room, 255);
+    room_alone = shown_at(W / 2, (int)FADE_CREASE);
+    CHECK(fade_crease_darkening() == 0, "%s: the room alone has no occlusion where the crease will be (%d)", label, fade_crease_darkening());
+    for (unsigned alpha = 0; alpha <= 15; alpha += 3) {
+        pair(JPT_AO_HIGH, scene_fade_crease, alpha);
+        {
+            const int shown = (int)((shown_at(W / 2, (int)FADE_CREASE) >> 8) & 0xFFu);
+            const int wanted = (int)(((room_alone >> 8) & 0xFFu) * (15 - alpha) / 15);
+            CHECK(abs(shown - wanted) <= 3 && shown < previous + 1, "%s alpha %u: the fade blends black over the room (%d, want %d)", label, alpha, shown, wanted);
+            previous = shown;
+        }
+        if (alpha == 0) {
+            CHECK(shown_at(W / 2, (int)FADE_CREASE) == room_alone, "%s: a fully transparent crease shows nothing (%06X, room %06X)", label,
+                  shown_at(W / 2, (int)FADE_CREASE), room_alone);
+            CHECK(fade_crease_darkening() == 0, "%s: and leaves no occlusion over the room (%d)", label, fade_crease_darkening());
+        } else if (alpha < 15) {
+            CHECK(fade_crease_darkening() <= 1, "%s alpha %u: a translucent crease is a layer over the room: no occlusion of its own (%d)", label, alpha,
+                  fade_crease_darkening());
+        } else {
+            CHECK(shown_at(W / 2, (int)FADE_CREASE) == 0, "%s: an opaque black crease hides the room (%06X)", label, shown_at(W / 2, (int)FADE_CREASE));
+        }
+    }
+}
+
+static void test_fade_crease(void) { check_fade_crease("1x"); }
+
+/* Cloning Facility's sea seen from the beach: OcnShallow-00 (eshore00t2, opaque) and 1 cm above it Full_ShoreLine-00, the
+ * foam of eshorewave00t2 (ARGB4444, alpha 0 over half of it) blended with depth writes, as the 1998 renderer draws them. */
+#define SEA_HORIZON 60
+#define SEA_EYE 2.60f
+#define SEA_FOAM 2.59f
+enum { SEA_FOAM_FIRST = 1 };
+
+static cf_texture_t s_sea_pictures[2];
+static dd_surface_t s_sea[2];
+
+static void sea_surface(dd_surface_t* s, const cf_texture_t* t) {
+    memset(s, 0, sizeof *s);
+    s->width = t->width;
+    s->height = t->height;
+    s->caps = DDSCAPS_TEXTURE;
+    s->format.dwFlags = DDPF_RGB | (t->alpha ? DDPF_ALPHAPIXELS : 0);
+    s->format.dwRGBBitCount = 16;
+    s->format.dwRBitMask = t->alpha ? 0x0F00 : 0xF800;
+    s->format.dwGBitMask = t->alpha ? 0x00F0 : 0x07E0;
+    s->format.dwBBitMask = t->alpha ? 0x000F : 0x001F;
+    s->format.dwRGBAlphaBitMask = t->alpha ? 0xF000 : 0;
+    s->pitch = t->width * 2;
+    s->bits = (BYTE*)t->texels;
+    s->device = &G.dd;
+}
+
+static float sea_depth(float below_eye, int row) { return below_eye * ((float)H / 2.0f / TAN_HALF) / (float)(row - SEA_HORIZON); }
+
+static int s_sea_x0, s_sea_x1 = W;
+
+static void sea_plane(int foam) {
+    const float below = foam ? SEA_FOAM : SEA_EYE;
+    set(D3DRENDERSTATE_ALPHABLENDENABLE, foam);
+    G.dev.texture = &s_sea[foam];
+    quad((float)s_sea_x0, SEA_HORIZON + 4, (float)s_sea_x1, H, sea_depth(below, SEA_HORIZON + 4), sea_depth(below, H), 0xFFFFFFFFu, 255, 255);
+}
+
+static void scene_sea(unsigned order) {
+    G.dev.stage[0][D3DTSS_ADDRESSU] = G.dev.stage[0][D3DTSS_ADDRESSV] = 1;
+    s_sea_x0 = 0;
+    s_sea_x1 = W;
+    sea_plane((order & SEA_FOAM_FIRST) != 0);
+    sea_plane((order & SEA_FOAM_FIRST) == 0);
+}
+
+/* The mean red of a picture between two rows of the game's pixels. */
+static double mean_red(int slot, int y0, int y1) {
+    const int sx = (int)(P.w / W), sy = (int)(P.h / H);
+    double sum = 0.0;
+    for (int y = y0 * sy; y < y1 * sy; y++)
+        for (int x = 0; x < W * sx; x++) sum += channel(g_picture[slot][y * P.w + x], 16);
+    return sum / ((double)(y1 - y0) * sy * W * sx);
+}
+
+static void use_threading(int on, unsigned frames);
+
+/* A new device and level target with this MSAA and threading; 0 when WARP has no such MSAA. */
+static int reopen(unsigned msaa, int threaded) {
+    jpt_win_renderer_cfg_t cfg;
+    UINT quality = 0;
+    close_game();
+    memset(&cfg, 0, sizeof cfg);
+    cfg.requested = JPT_RENDERER_D3D11;
+    cfg.filter = D3DR_FILTER_POINT;
+    cfg.box_w = W;
+    cfg.box_h = H;
+    cfg.msaa = msaa;
+    cfg.threaded = threaded;
+    cfg.frame_queue = threaded ? 1 : 0;
+    ops->configure(&cfg);
+    ops->device_lost();
+    release_device();
+    s_sea[0].gpu_texture = s_sea[1].gpu_texture = NULL;
+    CHECK(make_device() && open_game(), "a device at %ux, threaded %d", msaa, threaded);
+    return msaa == 1 || (SUCCEEDED(ID3D11Device_CheckMultisampleQualityLevels(P.dev, DXGI_FORMAT_B8G8R8A8_UNORM, msaa, &quality)) && quality);
+}
+
+/* As the 1998 hardware path orders them (the opaque batch, then the depth-sorted alpha polygons), the sea with occlusion on
+ * is the sea without it. Drawn the other way round, the foam's fully transparent texels no longer hide the sea under them. */
+static void check_real_sea(const char* label) {
+    pair(JPT_AO_MEDIUM, scene_sea, 0);
+    CHECK(mean_red(0, SEA_HORIZON + 4, H) < 120.0, "%s: the sea's own texture shows under the foam (%.0f)", label, mean_red(0, SEA_HORIZON + 4, H));
+    CHECK(fabs(mean_red(1, SEA_HORIZON + 4, H) - mean_red(0, SEA_HORIZON + 4, H)) < 1.0, "%s: occlusion leaves the flat sea as it is (%.1f, %.1f)", label,
+          mean_red(1, SEA_HORIZON + 4, H), mean_red(0, SEA_HORIZON + 4, H));
+    pair(JPT_AO_MEDIUM, scene_sea, SEA_FOAM_FIRST);
+    CHECK(mean_red(1, SEA_HORIZON + 4, H) < mean_red(0, SEA_HORIZON + 4, H) - 50.0, "%s: foam drawn first leaves the sea under its transparent texels (%.0f, %.0f)",
+          label, mean_red(1, SEA_HORIZON + 4, H), mean_red(0, SEA_HORIZON + 4, H));
+}
+
+/* Cloning Facility's opening fade: its own frames (efader00t2 to efader05t2, alpha 15 to 0) on the crease in front of the room,
+ * three frames each while the view moves a pixel a frame, read back from the very first frame with occlusion on. */
+#define FADE_STEPS 18
+static cf_texture_t s_fade_pictures[6];
+static dd_surface_t s_fade_frames[6];
+static uint32_t* s_fade_off[FADE_STEPS];
+static uint32_t* s_faded[3];
+static int s_fade_shift;
+
+static void scene_real_fade(unsigned frame) {
+    G.dev.stage[0][D3DTSS_ADDRESSU] = G.dev.stage[0][D3DTSS_ADDRESSV] = 1;
+    quad((float)s_fade_shift, 0, W + (float)s_fade_shift, WALL_BOTTOM, WALL_Z, WALL_Z, DARK, 255, 255);
+    quad((float)s_fade_shift, WALL_BOTTOM, W + (float)s_fade_shift, H, WALL_Z, FLOOR_Z, DARK, 255, 255);
+    if (frame > 5) return;
+    set(D3DRENDERSTATE_ALPHABLENDENABLE, 1);
+    G.dev.texture = &s_fade_frames[frame];
+    quad(40.0f + (float)s_fade_shift, 20, 280.0f + (float)s_fade_shift, FADE_CREASE, 3.0f, 3.0f, 0xFFFFFFFFu, 255, 255);
+    quad(40.0f + (float)s_fade_shift, FADE_CREASE, 280.0f + (float)s_fade_shift, 150, 3.0f, 2.0f, 0xFFFFFFFFu, 255, 255);
+}
+
+static void fade_sequence(const char* label) {
+    ops->configure_ao(JPT_AO_OFF);
+    for (int f = 0; f < FADE_STEPS; f++) {
+        s_fade_shift = f;
+        frame(scene_real_fade, (unsigned)(f / 3));
+        CHECK(read_back(0), "%s frame %d: presented", label, f);
+        s_fade_off[f] = (uint32_t*)realloc(s_fade_off[f], g_picture_pixels * 4);
+        memcpy(s_fade_off[f], g_picture[0], g_picture_pixels * 4);
+    }
+    ops->configure_ao(JPT_AO_MEDIUM);
+    for (int f = 0; f < FADE_STEPS; f++) {
+        const unsigned alpha = 15u - 3u * (unsigned)(f / 3);
+        s_fade_shift = f;
+        frame(scene_real_fade, (unsigned)(f / 3));
+        CHECK(read_back(1), "%s frame %d: presented", label, f);
+        memcpy(g_picture[0], s_fade_off[f], g_picture_pixels * 4);
+        CHECK(mean_red(1, 0, H) >= mean_red(0, 0, H) * 0.9, "%s frame %d: the picture is the fade over the room, not darker (%.1f, %.1f)", label, f,
+              mean_red(1, 0, H), mean_red(0, 0, H));
+        /* Texel (0, 0) of every fade frame is black: the opening fade hides the room. */
+        if (alpha == 15) CHECK(shown_at(41 + f, 21) == 0, "%s frame %d: the opening fade is black (%06X)", label, f, shown_at(41 + f, 21));
+        if (alpha == 0) {
+            s_faded[f - 15] = (uint32_t*)realloc(s_faded[f - 15], g_picture_pixels * 4);
+            memcpy(s_faded[f - 15], g_picture[1], g_picture_pixels * 4);
+        }
+    }
+    /* Faded out, the picture is the room's own with occlusion on (frame 6: the room alone). */
+    for (int f = 15; f < FADE_STEPS; f++) {
+        s_fade_shift = f;
+        frame(scene_real_fade, 6);
+        CHECK(read_back(1), "%s frame %d: the room alone", label, f);
+        memcpy(g_picture[0], s_faded[f - 15], g_picture_pixels * 4);
+        CHECK(fade_crease_darkening() == 0, "%s frame %d: the faded-out crease leaves no line (%d)", label, f, fade_crease_darkening());
+        CHECK(difference(40 + f, 20, 280 + f, 150) <= 2, "%s frame %d: nor any darkening where it was (%d)", label, f, difference(40 + f, 20, 280 + f, 150));
+    }
+}
+
+/* What lies behind the fade: sky and sea with its foam on the left, terrain and a leaf cut-out on the right, all with the room's fog. */
+static void scene_beach(unsigned unused) {
+    (void)unused;
+    G.dev.stage[0][D3DTSS_ADDRESSU] = G.dev.stage[0][D3DTSS_ADDRESSV] = 1;
+    set(D3DRENDERSTATE_ZWRITEENABLE, 0);
+    G.dev.texture = NULL;
+    quad(0, 0, W / 2, SEA_HORIZON + 4, 900.0f, 900.0f, 0xFF7088A0u, 255, 255);
+    set(D3DRENDERSTATE_ZWRITEENABLE, 1);
+    s_sea_x0 = 0;
+    s_sea_x1 = W / 2;
+    sea_plane(0);
+    sea_plane(1);
+    set(D3DRENDERSTATE_ALPHABLENDENABLE, 0);
+    G.dev.texture = NULL;
+    quad(W / 2, 0, W, WALL_BOTTOM, WALL_Z, WALL_Z, DARK, 255, 255);
+    quad(W / 2, WALL_BOTTOM, W, H, WALL_Z, FLOOR_Z, DARK, 255, 255);
+    set(D3DRENDERSTATE_ALPHATESTENABLE, 1);
+    G.dev.texture = &G.leaf;
+    quad(W / 2 + 40, 40, W - 40, 160, 4.0f, 4.0f, 0xFFFFFFFFu, 255, 255);
+    set(D3DRENDERSTATE_ALPHATESTENABLE, 0);
+}
+
+#define FADE_NEAR_BOX 140, 100, 180, 140
+#define FADE_ROLL 0.2f
+#define FADE_STATES 6
+
+/* The fade's frames with the RGB of the override picture (black), and as the level's own texture has them (stray texels). */
+static cf_texture_t s_black_pictures[6];
+static dd_surface_t s_black_frames[6];
+static dd_surface_t* s_cube_frames = s_black_frames;
+
+static void draw_fade_cube(dd_surface_t* texture) {
+    fade_triangle_t tris[FADE_CUBE_TRIANGLES];
+    const int count = fade_cube(W, H, TAN_HALF, FADE_ROLL, tris, FADE_CUBE_TRIANGLES);
+    set(D3DRENDERSTATE_ALPHABLENDENABLE, 1);
+    G.dev.texture = texture;
+    for (int i = 0; i < count; i++) {
+        vertex_t v[3];
+        for (int c = 0; c < 3; c++) {
+            const fade_vertex_t* s = &tris[i].v[c];
+            const vertex_t d = { s->x, s->y, s->z, s->rhw, 0xFFFFFFFFu, 255u << 24, s->u * 8.0f, s->v * 8.0f };
+            v[c] = d;
+        }
+        ops->draw(&G.dev, D3DT_PT_TRIANGLELIST, FVF, v, 3, NULL, 0);
+    }
+}
+
+/* alpha 0..5 are the fade's frames (255 to 0); 6 is no fade at all. A green polygon nearer than the cube is drawn in every one. */
+static void scene_fade_cube(unsigned state) {
+    scene_beach(0);
+    set(D3DRENDERSTATE_ALPHABLENDENABLE, 0);
+    G.dev.texture = NULL;
+    quad(FADE_NEAR_BOX, 1.0f, 1.0f, 0xFF206020u, 255, 255);
+    if (state < FADE_STATES) draw_fade_cube(&s_cube_frames[state]);
+}
+
+static uint32_t* s_cube_picture[2][FADE_STATES + 1];
+
+static void keep_pictures(int level_slot, unsigned state) {
+    s_cube_picture[level_slot][state] = (uint32_t*)realloc(s_cube_picture[level_slot][state], g_picture_pixels * 4);
+    memcpy(s_cube_picture[level_slot][state], g_picture[1], g_picture_pixels * 4);
+}
+
+static int in_near_box(int x, int y) { return x >= 140 - 1 && x < 180 + 1 && y >= 100 - 1 && y < 140 + 1; }
+
+/* The fade over the world with occlusion on is the world with occlusion on, faded: its cube adds no occlusion of its own. The worst
+ * pixel's distance from that, over every frame of the fade. */
+static int fade_cube_deviation(int on_slot, int* worst_state, int* scenery_darkening) {
+    int worst = 0;
+    *scenery_darkening = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            for (int c = 0; c < 24; c += 8) {
+                const int d = abs(channel(s_cube_picture[0][FADE_STATES][y * P.w + x], c) - channel(s_cube_picture[1][FADE_STATES][y * P.w + x], c));
+                if (d > *scenery_darkening) *scenery_darkening = d;
+            }
+    for (unsigned state = 0; state < FADE_STATES; state++) {
+        const int alpha_levels = (int)(15u - 3u * state);
+        const int keep = 15 - alpha_levels;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                if (in_near_box(x, y)) continue;
+                for (int c = 0; c < 24; c += 8) {
+                    const int scenery = channel(s_cube_picture[on_slot][FADE_STATES][y * P.w + x], c) * keep / 15;
+                    const int d = abs(channel(s_cube_picture[on_slot][state][y * P.w + x], c) - scenery);
+                    if (d > worst) {
+                        worst = d;
+                        *worst_state = (int)state;
+                    }
+                }
+            }
+    }
+    return worst;
+}
+
+static void render_fade_states(int level, int slot) {
+    for (unsigned state = 0; state <= FADE_STATES; state++) {
+        CHECK(render(1, level, scene_fade_cube, state), "fade frame %u presented", state);
+        keep_pictures(slot, state);
+    }
+}
+
+static void check_fade_cube(const char* label) {
+    int worst_on, worst_off, state_on = -1, state_off = -1, darkening, off_darkening, near_on = 0;
+    int dark_x = 0, dark_y = 0;
+    render_fade_states(JPT_AO_OFF, 0);
+    render_fade_states(JPT_AO_MEDIUM, 1);
+    worst_on = fade_cube_deviation(1, &state_on, &darkening);
+    CHECK(darkening >= 4, "%s: occlusion darkens the world behind the fade (%d)", label, darkening);
+    CHECK(worst_on <= 3, "%s: the fade over the world is the world with its own occlusion, faded: no occlusion of the cube (%d at fade frame %d)", label,
+          worst_on, state_on);
+    for (int y = 0; y < H && !dark_y; y++)
+        for (int x = 0; x < W; x++)
+            if (!in_near_box(x, y) && channel(s_cube_picture[1][0][y * P.w + x], 0) + channel(s_cube_picture[1][0][y * P.w + x], 8) + channel(s_cube_picture[1][0][y * P.w + x], 16) > 3) {
+                dark_x = x, dark_y = y + 1;
+                break;
+            }
+    CHECK(!dark_y, "%s: the full black fade shows nothing but what is nearer than the cube (%d, %d lit)", label, dark_x, dark_y - 1);
+    for (int y = 102; y < 138; y++)
+        for (int x = 142; x < 178; x++) near_on += channel(s_cube_picture[1][0][y * P.w + x], 8) < 0x40;
+    CHECK(near_on == 0, "%s: an object nearer than the cube is not covered by it (%d dark pixels)", label, near_on);
+    ao_overlay_policy_set(0);
+    render_fade_states(JPT_AO_MEDIUM, 1);
+    ao_overlay_policy_set(1);
+    worst_off = fade_cube_deviation(1, &state_off, &off_darkening);
+    CHECK(worst_off >= 4, "%s: without the policy the cube's own occlusion shows (%d at fade frame %d)", label, worst_off, state_off);
+    printf("%s: fade cube deviation from the faded world %d with the policy, %d without (fade frame %d)\n", label, worst_on, worst_off, state_off);
+    render_fade_states(JPT_AO_MEDIUM, 1);
+}
+
+/* The level's own fade texture has a green texel the black override hides: at alpha 255 the cube shows polygons of it. */
+static void check_fade_texture_texels(const char* label) {
+    int green_real = 0, green_override = 0;
+    s_cube_frames = s_fade_frames;
+    render(1, JPT_AO_OFF, scene_fade_cube, 0);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            if (!in_near_box(x, y) && channel(g_picture[1][y * P.w + x], 8) > 0x20 && channel(g_picture[1][y * P.w + x], 16) < 0x08) green_real++;
+    s_cube_frames = s_black_frames;
+    render(1, JPT_AO_OFF, scene_fade_cube, 0);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            if (!in_near_box(x, y) && channel(g_picture[1][y * P.w + x], 8) > 0x20) green_override++;
+    CHECK(green_real > 0 && green_override == 0, "%s: the level's own fade texture shows its green texel at alpha 255 (%d px), its override picture does not (%d)",
+          label, green_real, green_override);
+}
+
+static void check_foam_rims(const char* label) {
+    int with_policy, without_policy;
+    s_sea_x0 = 0;
+    s_sea_x1 = W;
+    pair(JPT_AO_MEDIUM, scene_sea, 0);
+    with_policy = difference(0, SEA_HORIZON + 4, W, H);
+    ao_overlay_policy_set(0);
+    pair(JPT_AO_MEDIUM, scene_sea, 0);
+    without_policy = difference(0, SEA_HORIZON + 4, W, H);
+    ao_overlay_policy_set(1);
+    CHECK(with_policy <= 1, "%s: occlusion leaves the sea and its foam as drawn, no dark rim round the foam (%d)", label, with_policy);
+    CHECK(without_policy >= 4, "%s: without the policy the foam's depth rims the sea with occlusion (%d)", label, without_policy);
+    printf("%s: foam rim darkening %d with the policy, %d without\n", label, with_policy, without_policy);
+}
+
+static void test_real_fade_and_sea(void) {
+    static const unsigned k_msaa[3] = { 1, 4, 8 };
+    char name[32];
+    if (!cf_texture("eshore00t2.bmp", &s_sea_pictures[0]) || !cf_texture("eshorewave00t2.bmp", &s_sea_pictures[1])) {
+        printf("real fade and sea: skipped (DATA UNAVAILABLE: no Cloning Facility texture set at %s)\n", cf_data_folder());
+        return;
+    }
+    for (int i = 0; i < 6; i++) {
+        snprintf(name, sizeof name, "ti~clnfcty\\efader%02dt2.bmp", i);
+        CHECK(cf_texture(name, &s_fade_pictures[i]) && s_fade_pictures[i].alpha && s_fade_pictures[i].texels[0] >> 12 == 15u - 3u * (unsigned)i,
+              "fade frame %d of the level's texture set", i);
+        if (!s_fade_pictures[i].texels) return;
+        sea_surface(&s_fade_frames[i], &s_fade_pictures[i]);
+        s_black_pictures[i] = s_fade_pictures[i];
+        s_black_pictures[i].texels = (uint16_t*)malloc((size_t)s_fade_pictures[i].width * s_fade_pictures[i].height * 2u);
+        for (unsigned k = 0; k < s_fade_pictures[i].width * s_fade_pictures[i].height; k++) s_black_pictures[i].texels[k] = s_fade_pictures[i].texels[k] & 0xF000u;
+        sea_surface(&s_black_frames[i], &s_black_pictures[i]);
+    }
+    printf("real fade and sea: %s\n", cf_data_folder());
+    sea_surface(&s_sea[0], &s_sea_pictures[0]);
+    sea_surface(&s_sea[1], &s_sea_pictures[1]);
+    for (unsigned run = 0; run < 6; run++) {
+        char label[32];
+        snprintf(label, sizeof label, "%ux %s", k_msaa[run % 3], run >= 3 ? "threaded" : "immediate");
+        for (int i = 0; i < 6; i++) s_fade_frames[i].gpu_texture = s_black_frames[i].gpu_texture = NULL;
+        if (!reopen(k_msaa[run % 3], run >= 3)) {
+            printf("WARP has no %ux MSAA: skipped\n", k_msaa[run % 3]);
+            continue;
+        }
+        check_real_sea(label);
+        check_foam_rims(label);
+        check_fade_texture_texels(label);
+        check_fade_cube(label);
+        fade_sequence(label);
+        close_game();
+        CHECK(open_game(), "%s: the level target again", label);
+        fade_sequence(label);
+    }
+    for (int i = 0; i < FADE_STEPS; i++) {
+        free(s_fade_off[i]);
+        s_fade_off[i] = NULL;
+    }
+    for (int i = 0; i < 3; i++) {
+        free(s_faded[i]);
+        s_faded[i] = NULL;
+    }
+    use_threading(0, 0);
 }
 
 /* A custom level's picture in place of a texture: told for the surface, gone when it is written, and kept to its format's alpha. */
@@ -694,6 +1122,11 @@ static void test_msaa(void) {
         CHECK(anywhere() == 0, "%ux: no silhouette edge returns in full fog (%d)", samples, anywhere());
         pair(JPT_AO_HIGH, scene_leaves, 0 | LEAVES_BLEND | LEAVES_OVER_ROOM);
         CHECK(anywhere() == 0, "%ux: leaves stay in full fog (%d)", samples, anywhere());
+        if (samples > 1) {
+            char label[8];
+            snprintf(label, sizeof label, "%ux", samples);
+            check_fade_crease(label);
+        }
     }
     close_game();
     configure(W, H, 1);
@@ -887,7 +1320,7 @@ static void scene_read_midway(unsigned visible) {
     quad(40, 60, 280, WALL_BOTTOM, 5.8f, 5.8f, 0x80406080u, visible, visible);
 }
 
-#define THREAD_SCENES 6
+#define THREAD_SCENES 8
 static const struct {
     scene_fn scene;
     unsigned parameter;
@@ -896,6 +1329,7 @@ static const struct {
     { scene_room, 255, JPT_AO_OFF },          { scene_halves, 0, JPT_AO_MEDIUM },
     { scene_leaves, 255 | LEAVES_BLEND | LEAVES_OVER_ROOM, JPT_AO_HIGH },
     { scene_pane, 180, JPT_AO_OFF },          { scene_repainted, 0, JPT_AO_OFF },
+    { scene_fade_crease, 0, JPT_AO_HIGH },    { scene_fade_crease, 6, JPT_AO_HIGH },
     { scene_read_midway, 200, JPT_AO_OFF },
 };
 
@@ -1273,6 +1707,7 @@ int main(void) {
     g_stub_ui = GUEST_UI_GAMEPLAY;
     gamma_ramp(1.0);
     make_leaf();
+    make_fades(0x0000);
     if (!make_device()) {
         printf("FAIL ao_fog_tests: no WARP device at feature level 11.0\n");
         return 1;
@@ -1289,6 +1724,8 @@ int main(void) {
     test_near_and_far();
     test_vegetation();
     test_translucent();
+    test_fade_crease();
+    test_real_fade_and_sea();
     test_never_darkened();
     test_off_and_toggles();
     test_gamma();

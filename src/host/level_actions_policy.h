@@ -14,9 +14,10 @@
 #define LA_FIXED_MAX 64
 #define LA_SWAPS_MAX 64
 #define LA_RESETS_MAX 32
-#define LA_STATE_MAX (256 + LA_TEXT_MAX + LA_RUNS_MAX * 4 + LA_FIXED_MAX * 20 + LA_SWAPS_MAX * 12 + LA_RESETS_MAX * 8)
+#define LA_STATE_MAX (320 + LA_TEXT_MAX + LA_RUNS_MAX * 4 + LA_FIXED_MAX * 20 + LA_SWAPS_MAX * 12 + LA_RESETS_MAX * 8)
 
 enum {
+    LA_SCRIPTED = 99,
     LA_SLOW = 100,
     LA_SPEED = 101,
     LA_MAP = 102,
@@ -34,11 +35,12 @@ enum {
     LA_JUMP = 116,
     LA_PARTICLES = 117,
     LA_TEXTURE = 118,
+    LA_RAIN = 119,
     LA_TRIGGER = 120,
     LA_RELOAD_GUNS = 121
 };
 
-/* Whether Trespasser CE gives a trigger an action for the type, and the bytes its scenes of that version keep of it. */
+/* Whether ATX or Trespasser CE gives a trigger an action for the type, and the bytes CE's scenes of that version keep of it. */
 int la_creates(int type);
 uint32_t la_scene_bytes(int type, int scene_version);
 
@@ -113,9 +115,10 @@ float la_fixed_seconds(int interval_ms);
 /* Takes time off; 0 when it is over. */
 int la_fixed_step(la_fixed_t* f, float seconds);
 
-/* 113: the AI type of a part that has the type now; -1 goes between seen (5) and unseen (0). */
-#define LA_AI_NONE (-2)
-int la_ai_valid(int type);
+/* 113: the AI type of a part that has the type now; -1 goes between seen (5) and unseen (0), any other value is set as it is.
+ * A save gives back only 0 to 7, as Trespasser CE loads it. */
+#define LA_AI_NONE INT32_MIN
+int la_ai_saved(int type);
 int la_ai_type(int type, int now);
 
 /* 115: the rounds after one is taken by hand; -1 is empty and clicked. */
@@ -138,6 +141,24 @@ typedef struct {
 /* 120: the engine's number for a probability in percent. */
 uint32_t la_probability(int percent);
 
+/* 119: ATX's rain. Ceilings are above the player; particles is a CParticles name hash, 0 for ATX's own rain particles. */
+typedef struct {
+    float radius, ceiling_low, ceiling_high;
+    int32_t interval_ms, drops;
+    uint32_t particles;
+    float threshold, density;
+} la_rain_effect_t;
+
+typedef struct {
+    int32_t enabled;
+    la_rain_effect_t effect;
+} la_rain_t;
+
+#define LA_RAIN_DROPS_MAX 1024
+/* One group of drops around the player, as ATX lays them: a grid of round(sqrt(drops)) cells a side over the square of the
+ * radius, one drop at a random point of each cell and between the ceilings, kept inside the radius. The number written. */
+int la_rain_drops(const la_rain_effect_t* e, const float player[3], uint32_t* seed, float (*out)[3], int cap);
+
 /* What a save keeps; runs: of each action, by its place in the level. */
 typedef struct {
     la_speed_t speed;
@@ -152,6 +173,8 @@ typedef struct {
     la_reset_t resets[LA_RESETS_MAX];
     uint32_t fixed_count, swap_count, reset_count;
     int32_t player_ai;
+    la_rain_t rain;
+    int rain_saved; /* read from a save that has it */
 } la_state_t;
 
 /* 0 when the object already keeps one and replace is not set, or there are too many. */

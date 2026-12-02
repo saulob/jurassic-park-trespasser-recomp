@@ -55,3 +55,21 @@ int ao_frame_wanted(const ao_frame_t* f) {
     return f->level > JPT_AO_OFF && f->level < JPT_AO_COUNT && f->ready && f->masked && f->scene && f->gameplay &&
            f->tan_half_h > 0.0f;
 }
+
+static int s_overlay_policy = 1;
+
+int ao_overlay_policy(void) { return s_overlay_policy; }
+
+void ao_overlay_policy_set(int on) { s_overlay_policy = on != 0; }
+
+int ao_overlay_draw(int depth_write, int alpha_blend, unsigned src_blend, unsigned dst_blend, int textured, int graded_alpha) {
+    return s_overlay_policy && depth_write && alpha_blend && src_blend == 5u && dst_blend == 6u && textured && graded_alpha;
+}
+
+int ao_texels_graded(const uint32_t* texels, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        const uint32_t a = texels[i] >> 24;
+        if (a != 0u && a != 255u) return 1;
+    }
+    return 0;
+}

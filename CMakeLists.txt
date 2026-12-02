@@ -195,6 +195,7 @@ set(HOST_SOURCES
   src/host/cheats.c
   src/host/cheats_policy.c
   src/host/guest_call.c
+  src/host/guest_regs.c
   src/host/save_preview.c
   src/host/engine_limits.c
   src/host/engine_heaps.c
@@ -206,6 +207,7 @@ set(HOST_SOURCES
   src/host/profiles/guest_profile_data.c
   src/host/profiles/guest_gsub_tables.c
   src/host/texture_streaming.c
+  src/host/render_census.c
   src/host/texhw_guest.c
   src/host/terrain_quality.c
   src/host/cpu_polygons.c
@@ -223,6 +225,7 @@ set(HOST_SOURCES
   src/host/sky_layers.c
   src/host/ddraw/sky_draw.c
   src/host/level_actions.c
+  src/host/level_actions_world.c
   src/host/level_actions_policy.c
   src/host/level_session.c
   src/host/script_engine.c
@@ -1177,14 +1180,13 @@ set_source_files_properties(tests/engine_heaps_tests.c PROPERTIES COMPILE_OPTION
 set_source_files_properties(${HEAPS_LIFTED} ${HEAPS_USERS} PROPERTIES COMPILE_OPTIONS "/w;${TRESPASSER_GEN_OPT}")
 target_link_options(engine_heaps_tests PRIVATE /BASE:0x00400000 /DYNAMICBASE:NO /FIXED)
 
-# The actions of ATX and Trespasser CE over a fake guest (headless): ninja -C <build dir> level_actions_tests
+# The actions of ATX and Trespasser CE over a fake guest, for each supported build (headless): ninja -C <build dir> level_actions_tests
 add_executable(level_actions_tests EXCLUDE_FROM_ALL tests/level_actions_tests.c src/host/level_actions.c src/host/level_actions_policy.c src/host/minimap.c
-  src/host/level_session.c src/common/jpt_level_session.c src/common/jpt_picture.c src/common/jpt_fs_win.c)
+  src/host/level_session.c src/host/host_code.c src/common/jpt_level_session.c src/common/jpt_picture.c src/common/jpt_fs_win.c)
 target_include_directories(level_actions_tests PRIVATE src/common)
 target_include_directories(level_actions_tests PRIVATE src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
-target_compile_definitions(level_actions_tests PRIVATE _CRT_SECURE_NO_WARNINGS RECOMP_FLAT_MEMORY RECOMP_LOCAL_REGS ${TRESPASSER_X87_MODEL})
+target_compile_definitions(level_actions_tests PRIVATE _CRT_SECURE_NO_WARNINGS RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS ${TRESPASSER_X87_MODEL})
 target_compile_options(level_actions_tests PRIVATE /W3)
-target_link_options(level_actions_tests PRIVATE /BASE:0x00400000 /DYNAMICBASE:NO /FIXED)
 
 # EndGameDDF's name, path and window file (headless): ninja -C <build dir> endgame_tests
 add_executable(endgame_tests EXCLUDE_FROM_ALL tests/endgame_tests.c src/common/jpt_endgame.c)
@@ -1193,7 +1195,7 @@ target_compile_definitions(endgame_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_compile_options(endgame_tests PRIVATE /W3)
 
 # ActJump and ActDie over a fake guest (headless): ninja -C <build dir> ai_activities_tests
-add_executable(ai_activities_tests EXCLUDE_FROM_ALL tests/ai_activities_tests.c src/host/ai_activities.c src/host/host_code.c)
+add_executable(ai_activities_tests EXCLUDE_FROM_ALL tests/ai_activities_tests.c src/host/ai_activities.c src/host/guest_regs.c src/host/host_code.c)
 target_include_directories(ai_activities_tests PRIVATE src/common src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
 target_compile_definitions(ai_activities_tests PRIVATE _CRT_SECURE_NO_WARNINGS RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS ${TRESPASSER_X87_MODEL})
 target_compile_options(ai_activities_tests PRIVATE /W3)

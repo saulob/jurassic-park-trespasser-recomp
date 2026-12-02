@@ -298,6 +298,7 @@ static struct {
     unsigned batch_arrays;
     d3dr_texture_t* batch_tex;
     int batch_has_texture;
+    int batch_overlay;           /* ao_overlay_draw of the batch */
     int batch_effect;            /* EFFECT_* */
     dd_surface_t* batch_water;   /* the water texture of an EFFECT_WATER batch */
     struct {
@@ -431,6 +432,7 @@ static struct {
     struct {
         int level, capable, marking;
         ID3D11DepthStencilState* depth[2][2][9];
+        ID3D11DepthStencilState* overlay[2][9]; /* no depth writes, stencil kept: a layer over the scene */
         ID3D11DepthStencilState* cpu;
         ID3D11BlendState* blend[14][14];
         ID3D11BlendState* blend_opaque;
@@ -963,6 +965,8 @@ static void release_static_objects(void) {
                 SAFE_RELEASE(R.depth[a][b][c]);
                 SAFE_RELEASE(R.ao.depth[a][b][c]);
             }
+    for (int a = 0; a < 2; a++)
+        for (int c = 0; c < 9; c++) SAFE_RELEASE(R.ao.overlay[a][c]);
     SAFE_RELEASE(R.depth_write_always);
     SAFE_RELEASE(R.ao.cpu);
     ao_stop();
@@ -2210,10 +2214,11 @@ static ID3D11BlendState* blend_for(const d3d_device_t* dev) {
 
 static ID3D11DepthStencilState* depth_for(const d3d_device_t* dev, int has_depth, int read_only) {
     int enable = has_depth && dev->render[D3DRENDERSTATE_ZENABLE] != D3DZB_FALSE;
-    int write = !read_only && dev->render[D3DRENDERSTATE_ZWRITEENABLE] != 0;
+    int overlay = !read_only && R.ao.marking && R.batch_overlay;
+    int write = !read_only && !overlay && dev->render[D3DRENDERSTATE_ZWRITEENABLE] != 0;
     int mark = !read_only && R.ao.marking;
     int func = d3dt_compare(dev->render[D3DRENDERSTATE_ZFUNC]);
-    ID3D11DepthStencilState** slot = mark ? &R.ao.depth[enable][write][func] : &R.depth[enable][write][func];
+    ID3D11DepthStencilState** slot = overlay ? &R.ao.overlay[enable][func] : mark ? &R.ao.depth[enable][write][func] : &R.depth[enable][write][func];
     state_lookup(!*slot);
     if (!*slot) {
         D3D11_DEPTH_STENCIL_DESC d;
@@ -2221,7 +2226,7 @@ static ID3D11DepthStencilState* depth_for(const d3d_device_t* dev, int has_depth
         d.DepthEnable = enable;
         d.DepthWriteMask = write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
         d.DepthFunc = func ? (D3D11_COMPARISON_FUNC)func : D3D11_COMPARISON_LESS_EQUAL;
-        if (mark) stencil_writes(&d, enable && write ? D3D11_STENCIL_OP_ZERO : D3D11_STENCIL_OP_INCR_SAT);
+        if (mark) stencil_writes(&d, overlay ? D3D11_STENCIL_OP_KEEP : enable && write ? D3D11_STENCIL_OP_ZERO : D3D11_STENCIL_OP_INCR_SAT);
         ID3D11Device_CreateDepthStencilState(R.dev, &d, slot);
     }
     return *slot;
@@ -2577,6 +2582,7 @@ static d3dr_texture_t* make_override(const jpt_picture_t* p, int format) {
     t->generation = R.generation;
     t->world = jpt_session_world_generation();
     t->bytes = d3dt_mip_chain_texels(p->width, p->height, levels) * 4;
+    t->alpha_kind = d3dt_format_has_alpha(format) && ao_texels_graded((const uint32_t*)p->bgra, (size_t)p->width * p->height) ? D3DT_ALPHA_BLENDED : D3DT_ALPHA_OPAQUE;
     R.texture_memory += t->bytes;
     R.textures_alive++;
     for (UINT i = 0; i < levels; i++) {
@@ -2730,6 +2736,7 @@ static d3dr_texture_t* texture_for(dd_surface_t* s) {
     } else if ((rows = upload_rows((size_t)(box.right - box.left) * (box.bottom - box.top))) != NULL) {
         int64_t converted;
         convert_rows(s, format, palette, &box, rows);
+        if (d3dt_format_has_alpha(format) && ao_texels_graded(rows, (size_t)(box.right - box.left) * (box.bottom - box.top))) t->alpha_kind = D3DT_ALPHA_BLENDED;
         converted = ticks();
         R.upload_convert_ms += ticks_ms(upload_start, converted);
         uploaded = 1;
@@ -3316,6 +3323,9 @@ static void flush(void) {
     writes_depth = has_depth && dev->render[D3DRENDERSTATE_ZENABLE] != D3DZB_FALSE && dev->render[D3DRENDERSTATE_ZWRITEENABLE];
     d3dt_draw_constants((const uint32_t*)dev->render, &dc);
     if (R.ao.marking && !writes_depth) dc.flags |= D3D11_PS_AO_CLOSED;
+    if (R.ao.marking && writes_depth && dev->render[D3DRENDERSTATE_ALPHABLENDENABLE] &&
+        dev->render[D3DRENDERSTATE_SRCBLEND] == D3DBLEND_SRCALPHA && dev->render[D3DRENDERSTATE_DESTBLEND] == D3DBLEND_INVSRCALPHA)
+        dc.flags |= D3D11_PS_BLEND_CLEAR;
     if (R.debug_output) dc.flags |= D3D11_PS_DEBUG_TEXTURE << (R.debug_output - 1);
     if (!R.draw_cb_valid || memcmp(&dc, &R.draw_cb, sizeof dc)) {
         update_constants(R.cb_draw, &dc, sizeof dc);
@@ -3445,7 +3455,7 @@ static HRESULT draw_translate(d3d_device_t* dev, int type, DWORD fvf, const void
     d3dr_texture_t* tex;
     ID3D11ShaderResourceView* srv;
     uint32_t tex_flags;
-    int slot = 0, normal_slot = 0, effect;
+    int slot = 0, normal_slot = 0, effect, overlay;
     dd_surface_t* water;
     const BYTE* src = (const BYTE*)vertices;
     const jpt_lit_draw_t* lit;
@@ -3481,13 +3491,17 @@ static HRESULT draw_translate(d3d_device_t* dev, int type, DWORD fvf, const void
     srv = tex ? texture_view(tex) : NULL;
     tex_flags = texture_flags(dev, tex);
     effect = draw_effect(dev);
+    overlay = R.ao.marking && effect == EFFECT_NONE &&
+              ao_overlay_draw(dev->target->zbuffer != NULL && dev->render[D3DRENDERSTATE_ZENABLE] != D3DZB_FALSE && dev->render[D3DRENDERSTATE_ZWRITEENABLE],
+                              dev->render[D3DRENDERSTATE_ALPHABLENDENABLE], dev->render[D3DRENDERSTATE_SRCBLEND], dev->render[D3DRENDERSTATE_DESTBLEND],
+                              srv != NULL, tex && tex->alpha_kind == D3DT_ALPHA_BLENDED);
     water = effect == EFFECT_WATER ? dev->texture : NULL;
     lit = effect == EFFECT_NONE && srv && !indices && !R.debug_output && tex != dev->texture->gpu_texture ? jpt_lit_draw(count) : NULL;
     if (lit && (normal = override_picture(lit->normal, JPT_TEXHW_NORMAL, D3DT_FMT_ARGB8888)) != NULL && texture_view(normal)) effect = EFFECT_LIT;
     if (s_draw_timed) s_draw_stage[1] = ticks();
     R.detail.draw_primitive_calls++;
     if (R.batch_dev != dev || R.batch_topology != topology ||
-        (R.nindices && (R.batch_effect != effect || R.batch_water != water))) {
+        (R.nindices && (R.batch_effect != effect || R.batch_water != water || R.batch_overlay != overlay))) {
         count_flush(R.batch_dev != dev ? FLUSH_DEVICE : R.batch_topology != topology ? FLUSH_TOPOLOGY : FLUSH_EFFECT);
         flush();
         R.batch_dev = dev;
@@ -3514,6 +3528,7 @@ static HRESULT draw_translate(d3d_device_t* dev, int type, DWORD fvf, const void
     gpu_write(t);
     R.batch_effect = effect;
     R.batch_water = water;
+    R.batch_overlay = overlay;
     R.batch_tex = tex;
     if (dev->texture) R.batch_has_texture = 1;
     if (tex) tex->batch = R.batch_serial;

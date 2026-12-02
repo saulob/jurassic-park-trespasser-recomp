@@ -6,7 +6,7 @@
 #include "jpt_level_features.h"
 
 /* Features of jpt_level_features that the runtime leaves out when it does not have them: each was checked where it would take
- * effect. ActionType 99 makes an action that does nothing; scripts the port cannot plan get no VM; texhw over a CPU-drawn or
+ * effect. ActionType 99 does nothing in a level whose scripts get no VM; scripts the port cannot plan get no VM; texhw over a CPU-drawn or
  * odd-sized texture only changes how a GPU picture looks; STARS and METEORS layers are not drawn; the settings and files of
  * ATX and Trespasser CE named here are not read. */
 static const char* const k_left_out[] = {

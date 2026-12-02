@@ -410,6 +410,14 @@ void AddWorldIssues(const std::string& world, const WorldFacts& facts, std::vect
         const std::string subject = "ActionType " + std::to_string(type), used = std::to_string(count) + " trigger(s) of " + world;
         if (!feature) issues.push_back({"UNDEFINED_ACTION", subject, used + "; neither ATX nor Trespasser CE gives it an effect", IssuePolicy::kInfo});
         else if (!jpt_level_feature_playable(feature->name)) issues.push_back({"UNSUPPORTED_ACTION", subject, used + ", " + feature->title + ": " + feature->note, IssuePolicy::kUnsupported});
+        else if (type == 99) {
+            // Trespasser CE refuses an action 99 without a ScriptAT class (CScriptedAction's constructor): it does nothing there either.
+            unsigned scripted = 0;
+            for (const ScriptUse& use : facts.scripts) scripted += use.action ? use.count : 0u;
+            if (count > scripted)
+                issues.push_back({"UNSUPPORTED_ACTION", subject, used + ", " + std::to_string(count - scripted) + " of them naming no ScriptAT class: such an action does nothing, as in Trespasser CE",
+                                  IssuePolicy::kUnsupported});
+        }
     }
     for (const std::string& name : RequiredByWorld(facts)) {
         const jpt_level_feature_t* feature = jpt_level_feature(name.c_str());

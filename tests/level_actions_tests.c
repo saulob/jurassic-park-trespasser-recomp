@@ -1,14 +1,21 @@
 /* The ActionTypes of ATX and Trespasser CE: the rules, and the hooks over a fake guest whose triggers, instances and particles are
- * made here. No window, no game data. The guest addresses live in g_window, which the fixed image base puts there. */
-#include "test_profile.h"
+ * made here. No window, no game data. The guest window is mapped at RECOMP_MEM_BASE; every test runs for each supported build. */
+#include "active_profile.h"
 
 #include <math.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "guest_abi.h"
+#include "host_code.h"
 #include "jpt_custom_level.h"
 #include "jpt_level_scripts.h"
 #include "jpt_save.h"
@@ -28,7 +35,10 @@ uint16_t g_fpu_cw = 0x027F;
 uint32_t g_cur_func, g_alias_entry;
 uint32_t g_icall_trace[ICALL_TRACE_SIZE], g_icall_from[ICALL_TRACE_SIZE], g_icall_trace_idx, g_icall_count;
 
+#define WINDOW_LO 0x00400000u
 #define WINDOW_HI 0x00800000u
+#define SCRATCH_AT 0x007A0000u
+#define PATH_TEXT_AT 0x007A8000u
 #define STACK_TOP 0x007EF000u
 #define HEAP 0x00750000u
 #define HEAP_END 0x007A0000u
@@ -38,8 +48,9 @@ uint32_t g_icall_trace[ICALL_TRACE_SIZE], g_icall_from[ICALL_TRACE_SIZE], g_ical
 #define SYM(index) (LOADER + 0x2A8u + 8u * (index))
 #define SYM_A(n) SYM(89u + (n))
 
-static uint8_t g_window[0x600000];
 static unsigned long g_checks, g_failures;
+static const char* g_profile = "en-116";
+static char g_temp_hint[512], g_temp_map[512];
 static int g_session, g_full_restart, g_scene_version;
 static uint32_t g_types;
 static char g_hint_file[260];
@@ -100,6 +111,18 @@ int jpt_custom_level_play_video(const char* name) {
 }
 static guest_ui_view_t g_front;
 int guest_ui_probe(guest_ui_view_t* out) { return *out = g_front, 1; }
+static uint32_t g_now = 5000u;
+uint32_t jpt_time_ms(void) { return g_now; }
+/* ATX's [RainEffect] defaults (ATX_SOURCE components/core/configsettings), the feature as the test sets it. */
+static jpt_level_rain_t g_rain;
+void jpt_custom_level_rain(jpt_level_rain_t* out) { *out = g_rain; }
+static void rain_defaults(int feature) {
+    memset(&g_rain, 0, sizeof g_rain);
+    g_rain.feature = feature;
+    g_rain.radius = 30.0f, g_rain.ceiling_high = 15.0f, g_rain.ceiling_low = 13.0f;
+    g_rain.interval_ms = 100, g_rain.drops = 200, g_rain.threshold = 0.5f, g_rain.param7 = 0.5f;
+    g_rain.particle_type = 2u, g_rain.unknown = 0.25f;
+}
 static void (*g_end)(void);
 void jpt_custom_level_on_end(void (*ended)(void)) { g_end = ended; }
 
@@ -114,6 +137,20 @@ void jpt_level_scripts_begin(jpt_level_reason_t reason, const char* scene, const
 void jpt_level_scripts_ready(int ok) { g_scripts.readies++, g_scripts.ok = ok; }
 void jpt_level_scripts_step(float seconds) { g_scripts.steps++, g_scripts.seconds = seconds; }
 void jpt_level_scripts_transition_step(void) {}
+static int g_script_actions, g_script_runs[8], g_script_props;
+static char g_script_class[64], g_script_owner[64];
+static unsigned g_script_trigger;
+int jpt_level_scripts_add_action(const char* class_name, const char* owner, unsigned trigger, const jpt_script_prop* props, int count) {
+    snprintf(g_script_class, sizeof g_script_class, "%s", class_name);
+    snprintf(g_script_owner, sizeof g_script_owner, "%s", owner);
+    g_script_trigger = trigger;
+    g_script_props = count && props && !strcmp(props[0].key, "ActionType") ? count : -1;
+    return ++g_script_actions;
+}
+void jpt_level_scripts_run_action(int id) {
+    if (id > 0 && id < 8) g_script_runs[id]++;
+}
+float jpt_level_scripts_action_duration(int id) { return id == 1 ? 2.5f : 0.0f; }
 
 static size_t (*g_write_state)(uint8_t*, size_t);
 static uint8_t g_saved[LA_STATE_MAX];
@@ -127,11 +164,10 @@ size_t jpt_save_read_state(const char* path, uint8_t* out, size_t cap) {
     return g_saved_size;
 }
 
-int guest_read32(uint32_t va, uint32_t* out) { return va >= 0x400000u && va < WINDOW_HI ? (*out = MEM32(va), 1) : 0; }
-int guest_read_string(uint32_t va, char* out, int cap) { return snprintf(out, (size_t)cap, "%s", (const char*)(uintptr_t)va) >= 0; }
+int guest_read32(uint32_t va, uint32_t* out) { return va >= WINDOW_LO && va < WINDOW_HI ? (*out = MEM32(va), 1) : 0; }
+int guest_read_string(uint32_t va, char* out, int cap) { return snprintf(out, (size_t)cap, "%s", (const char*)ADDR(va)) >= 0; }
 int guest_host_path(const char* path, char* out, size_t cap) { return snprintf(out, cap, "%s", path) > 0; }
-static uint8_t g_scratch[2048];
-uint32_t guest_scratch(unsigned slot, uint32_t size) { return (void)slot, size <= sizeof g_scratch ? (uint32_t)(uintptr_t)g_scratch : 0; }
+uint32_t guest_scratch(unsigned slot, uint32_t size) { return (void)slot, size <= 2048u ? SCRATCH_AT : 0; }
 
 static recomp_func_t g_factory, g_start, g_load, g_save, g_load_world, g_restart;
 static unsigned g_lifted_starts, g_lifted_loads, g_lifted_restarts, g_worlds;
@@ -140,12 +176,11 @@ static void lifted_factory(void) { g_esp += 4; }
 static void lifted_start(void) { g_lifted_starts++, g_esp += 4; }
 static void lifted_load(void) { g_lifted_loads++, g_eax = GUEST_ARG(0) + 4u, GUEST_RETURN_STDCALL(1); }
 static uint32_t nested(recomp_func_t fn, uint32_t self, uint32_t a0, uint32_t a1, uint32_t a2);
-static uint8_t g_path_text[260];
 /* The game's Restart Level (0x00414480): bLoadScene of the data folder and the application's scene, no loading window. */
 static void lifted_restart(void) {
     g_lifted_restarts++;
-    snprintf((char*)g_path_text, sizeof g_path_text, "C:\\data\\%s", (const char*)(uintptr_t)(GVA(0x0066E338) + 0xA));
-    g_eax = nested(g_load_world, 0x00700100u, (uint32_t)(uintptr_t)g_path_text, 0, 0);
+    snprintf((char*)ADDR(PATH_TEXT_AT), 260, "C:\\data\\%s", (const char*)ADDR(GVA(0x0066E338) + 0xA));
+    g_eax = nested(g_load_world, 0x00700100u, PATH_TEXT_AT, 0, 0);
     g_esp += 4;
 }
 static void build_level(void);
@@ -191,7 +226,7 @@ static void world_read(const char* path) {
 static void lifted_load_world(void) {
     const uint32_t esp = g_esp;
     g_worlds++;
-    world_read((const char*)(uintptr_t)GUEST_ARG(0));
+    world_read((const char*)ADDR(GUEST_ARG(0)));
     if (g_world_triggers) build_level();
     g_esp = esp;
     g_eax = (uint32_t)g_world_result;
@@ -239,14 +274,14 @@ static uint32_t alloc(uint32_t size) {
     const uint32_t at = g_heap;
     g_heap += (size + 15u) & ~15u;
     if (g_heap > HEAP_END) printf("heap\n"), exit(2);
-    memset((void*)(uintptr_t)at, 0, size);
+    memset((void*)ADDR(at), 0, size);
     return at;
 }
 
 static uint32_t put(uint32_t symbol, uint32_t type, const void* data, size_t size) {
     const uint32_t v = alloc(0x60);
     MEM32(v + 4) = type;
-    memcpy((void*)(uintptr_t)(v + 0x28), data, size);
+    memcpy((void*)ADDR(v + 0x28), data, size);
     g_values[g_value_count++] = (entry_t){ g_group, symbol, v };
     return v;
 }
@@ -256,7 +291,7 @@ static void put_float(uint32_t symbol, float value) { put(symbol, 4, &value, 4);
 static void put_bool(uint32_t symbol, int value) { put(symbol, 1, &(uint8_t){ (uint8_t)value }, 1); }
 static void put_string(uint32_t symbol, const char* text) {
     const uint32_t chars = alloc((uint32_t)strlen(text) + 1u), v = put(symbol, 5, "", 0);
-    strcpy((char*)(uintptr_t)chars, text);
+    strcpy((char*)ADDR(chars), text);
     MEM32(v + 0x2C) = (uint32_t)strlen(text) + 1u;
     MEM32(v + 0x40) = chars;
 }
@@ -280,7 +315,7 @@ static uint32_t instance(const char* name, float x, float y, float z, uint32_t v
     const uint32_t at = alloc(0x120);
     const float place[7] = { x, y, z, 1.0f, 0.0f, 0.0f, 0.0f };
     MEM32(at) = vtable;
-    memcpy((void*)(uintptr_t)(at + 0x30), place, sizeof place);
+    memcpy((void*)ADDR(at + 0x30), place, sizeof place);
     g_instances[g_instance_count].hash = hash_of(name);
     g_instances[g_instance_count++].at = at;
     return at;
@@ -293,7 +328,7 @@ typedef struct {
 } teleported_t;
 static teleported_t g_teleports[64];
 static int g_teleport_count, g_effects, g_purges, g_level_loads, g_menu_sounds_off;
-static float g_effect[8];
+static float g_effect[8], g_drops[512][8];
 static uint32_t g_effect_self;
 static char g_loaded_path[260];
 
@@ -331,13 +366,13 @@ int guest_call_virtual(uint32_t self, uint32_t slot, const uint32_t* args, int c
         break;
     case 0x0C:
         g_sent++;
-        memcpy(g_sent_message, (const void*)(uintptr_t)self, sizeof g_sent_message);
+        memcpy(g_sent_message, (const void*)ADDR(self), sizeof g_sent_message);
         break;
     case 0x04: g_deleted++; break;
     case 0x00:
         CHECK(kind == INFO_KIND);
         value = alloc(0x20);
-        memcpy((void*)(uintptr_t)value, (const void*)(uintptr_t)self, 0x14);
+        memcpy((void*)ADDR(value), (const void*)ADDR(self), 0x14);
         MEM32(value + 4) |= 1u;
         break;
     default: printf("unexpected slot %X\n", slot); return 0;
@@ -353,9 +388,9 @@ int guest_call(uint32_t va, uint32_t self, const uint32_t* args, int count, int 
         for (int i = 0; i < g_value_count; i++)
             if (g_values[i].group == args[1] && g_values[i].symbol == args[0]) value = g_values[i].value;
     } else if (va == GVA(0x005F6100)) {
-        value = hash_of((const char*)(uintptr_t)args[0]);
+        value = hash_of((const char*)ADDR(args[0]));
     } else if (va == GVA(0x0043DA80)) {
-        value = hash_of((const char*)(uintptr_t)args[0]) ^ 1u;
+        value = hash_of((const char*)ADDR(args[0])) ^ 1u;
     } else if (va == GVA(0x00607C10)) {
         for (int i = 0; i < g_instance_count; i++)
             if (g_instances[i].hash == args[0]) value = g_instances[i].at;
@@ -365,24 +400,25 @@ int guest_call(uint32_t va, uint32_t self, const uint32_t* args, int count, int 
         MEM32(self + 0x54 + 4 * MEM32(self + 0x9C)) = args[0];
         MEM32(self + 0x9C)++;
     } else if (va == GVA(0x00470A70)) {
-        memcpy(&g_teleports[g_teleport_count++ % 64], (const void*)(uintptr_t)self, sizeof g_teleports[0]);
+        memcpy(&g_teleports[g_teleport_count++ % 64], (const void*)ADDR(self), sizeof g_teleports[0]);
     } else if (va == GVA(0x006230F0)) {
         value = args[0] == (hash_of("Sparks") ^ 1u) ? 0x00712340u : 0;
     } else if (va == GVA(0x0053E350)) {
         g_effects++, g_effect_self = self;
         memcpy(g_effect, args, sizeof g_effect);
         CHECK(count == 8);
+        if (g_effects <= (int)(sizeof g_drops / sizeof g_drops[0])) memcpy(g_drops[g_effects - 1], args, sizeof g_drops[0]);
     } else if (va == GVA(0x00604DD0)) {
         g_purges++;
         world_purge();
     } else if (va == GVA(0x00411B30)) {
-        strcpy((char*)(uintptr_t)args[1], "C:\\data\\");
+        strcpy((char*)ADDR(args[1]), "C:\\data\\");
     } else if (va == GVA(0x00466900)) {
-        memcpy(&g_physics[g_physics_count++ % 64], (const void*)(uintptr_t)self, sizeof g_physics[0]);
+        memcpy(&g_physics[g_physics_count++ % 64], (const void*)ADDR(self), sizeof g_physics[0]);
     } else if (va == GVA(0x00611D50)) {
         if (!(MEM32(self + 4) & 8u)) {
             const uint32_t own = alloc(0x18);
-            memcpy((void*)(uintptr_t)own, (const void*)(uintptr_t)MEM32(self + 0x10), 0x18);
+            memcpy((void*)ADDR(own), (const void*)ADDR(MEM32(self + 0x10)), 0x18);
             MEM32(self + 0x10) = own;
             MEM32(self + 4) |= 8u;
         }
@@ -401,7 +437,7 @@ int guest_call(uint32_t va, uint32_t self, const uint32_t* args, int count, int 
     } else if (va == GVA(0x00418AE0)) {
         g_videos++;
         CHECK(g_paused == 1 && g_video_windows == 1);
-        snprintf(g_video_name, sizeof g_video_name, "%s", (const char*)(uintptr_t)args[0]);
+        snprintf(g_video_name, sizeof g_video_name, "%s", (const char*)ADDR(args[0]));
         snprintf(g_video_served, sizeof g_video_served, "%s", g_served_video);
         level_actions_step();
         value = 1;
@@ -410,10 +446,10 @@ int guest_call(uint32_t va, uint32_t self, const uint32_t* args, int count, int 
         CHECK(self == GVA(0x0066E338));
     } else if (va == GVA(0x004142C0)) {
         /* The level load: CLoaderWnd, the scene name kept by the application, bLoadScene through its override. */
-        const char* scene = args[1] ? (const char*)(uintptr_t)args[1] : "";
+        const char* scene = args[1] ? (const char*)ADDR(args[1]) : "";
         g_level_loads++;
-        snprintf(g_loaded_path, sizeof g_loaded_path, "%s", (const char*)(uintptr_t)args[0]);
-        if (scene[0]) snprintf((char*)(uintptr_t)(GVA(0x0066E338) + 0xA), 16, "%s", scene);
+        snprintf(g_loaded_path, sizeof g_loaded_path, "%s", (const char*)ADDR(args[0]));
+        if (scene[0]) snprintf((char*)ADDR(GVA(0x0066E338) + 0xA), 16, "%s", scene);
         jpt_session_level_begin(jpt_session_reason(strstr(g_loaded_path, "SAVEGAME") != NULL, 0), scene[0] ? scene : g_loaded_path,
                                 level_session_source(scene[0] ? scene : g_loaded_path));
         value = g_load_world ? nested(g_load_world, 0x00700100u, args[0], 0, 0) : 0;
@@ -459,7 +495,7 @@ static uint32_t new_group(int type) {
 static void start(uint32_t action) { enter(g_start, action, 0); }
 static void load_world(const char* path, int triggers) {
     const uint32_t text = alloc(64);
-    strcpy((char*)(uintptr_t)text, path);
+    strcpy((char*)ADDR(text), path);
     g_world_triggers = triggers;
     enter(g_load_world, 0x00700100u, 3, text, 0u, 0u);
     CHECK(g_esp == STACK_TOP);
@@ -467,7 +503,7 @@ static void load_world(const char* path, int triggers) {
 
 static float game_speed(void) {
     float f;
-    memcpy(&f, (const void*)(uintptr_t)GVA(0x0066B6FC), 4);
+    memcpy(&f, (const void*)ADDR(GVA(0x0066B6FC)), 4);
     return f;
 }
 
@@ -477,14 +513,15 @@ static void fresh(uint32_t types) {
     g_package_video[0] = 0;
     memset(&g_front, 0, sizeof g_front);
     g_heap = HEAP;
-    memset((void*)(uintptr_t)TRIGGER, 0, 0x200);
+    memset((void*)ADDR(TRIGGER), 0, 0x200);
     g_session = 1, g_types = types, g_full_restart = 0, g_scene_version = 0, g_saved_size = 0, g_hint_file[0] = 0;
     memset(&W, 0, sizeof W);
-    level_session_start("en-116", "d3d11", "en");
+    level_session_start(g_profile, "d3d11", "en");
     MEM32(GVA(0x0073F444)) = 0x00700100u;
     MEM32(GVA(0x0066EF64)) = PLAYER_AT;
-    memset((void*)(uintptr_t)PLAYER_AT, 0, 0x1000);
-    memcpy((void*)(uintptr_t)GVA(0x0066B6FC), &(float){ 1.0f }, 4);
+    memset((void*)ADDR(PLAYER_AT), 0, 0x1000);
+    memcpy((void*)ADDR(GVA(0x0066B6FC)), &(float){ 1.0f }, 4);
+    rain_defaults(0);
     level_actions_install();
     g_world_result = 0;
     load_world("C:\\data\\own.scn", 0);
@@ -493,7 +530,7 @@ static void fresh(uint32_t types) {
 #define BIT(type) (1u << ((type) - 99))
 
 static void build_level(void) {
-    memset((void*)(uintptr_t)(TRIGGER + 0x54), 0, 0x4C);
+    memset((void*)ADDR(TRIGGER + 0x54), 0, 0x4C);
     for (int i = 0; i < 2; i++) {
         new_group(LA_RELOAD);
         put_int(SYM(416), 2);
@@ -531,7 +568,7 @@ static void test_speed(void) {
     put_bool(SYM(581), 1);
     a = add(g_group);
     start(a);
-    memcpy((void*)(uintptr_t)GVA(0x0066B6FC), &(float){ 1.0f }, 4);
+    memcpy((void*)ADDR(GVA(0x0066B6FC)), &(float){ 1.0f }, 4);
     start(a);
     CHECK(game_speed() == 1.0f);
     load_world("C:\\data\\own.scn", 0);
@@ -596,12 +633,12 @@ static void test_hint(void) {
     start(a);
     CHECK(level_actions_hint(18007, text, sizeof text) && !strcmp(text, "Look around. Now") && !level_actions_hint(18008, text, sizeof text));
     CHECK(MEM32(GVA(0x0066F01C)) == 7);
-    f = fopen("level_actions_tests.txt", "wb");
+    f = fopen(g_temp_hint, "wb");
     fwrite(strings, 1, strlen(strings), f);
     fclose(f);
-    strcpy(g_hint_file, "level_actions_tests.txt");
+    strcpy(g_hint_file, g_temp_hint);
     CHECK(level_actions_hint(18007, text, sizeof text) && !strcmp(text, "Olha em volta"));
-    remove("level_actions_tests.txt");
+    remove(g_temp_hint);
     g_hint_file[0] = 0;
     /* The game's own hint takes its place. */
     g_lifted_starts = 0;
@@ -635,9 +672,9 @@ static void test_controls(void) {
         memset(sinput, 0, sizeof sinput);                               \
         values[1] = values[2] = values[3] = values[4] = 1.0f;           \
         sinput[5] = sinput[6] = 0x1F0000FFu;                            \
-        memcpy((void*)(uintptr_t)guest, sinput, sizeof sinput);         \
+        memcpy((void*)ADDR(guest), sinput, sizeof sinput);         \
         level_actions_input(guest);                                     \
-        memcpy(sinput, (const void*)(uintptr_t)guest, sizeof sinput);   \
+        memcpy(sinput, (const void*)ADDR(guest), sizeof sinput);   \
     } while (0)
     READ_INPUT();
     CHECK(sinput[5] == 0x1F0000FFu && values[1] == 1.0f && values[3] == 1.0f);
@@ -764,6 +801,46 @@ static void test_teleport(void) {
     top = new_group(LA_TELEPORT);
     start(add(top));
     CHECK(g_teleport_count == 0);
+
+    /* ATX 2.13 (AT114 codeatinit .exitinit) and CE (0x006104B5): a sub-group without a destination that lacks a coordinate its
+     * flags ask for fails the whole action, the other instances included. */
+    fresh(BIT(114));
+    instance("Crate", 0, 0, 0, 0);
+    instance("Barrel", 0, 0, 0, 0);
+    top = new_group(LA_TELEPORT);
+    parent = enter_group(SYM_A(0));
+    put_int(SYM(581), 1), put_int(SYM(404), 2), put_string(SYM_A(1), "Crate"), put_string(SYM_A(2), "Barrel");
+    g_group = parent;
+    enter_group(SYM_A(1));
+    put_int(SYM(416), 1);
+    group = g_group;
+    enter_group(SYM_A(1)), place(1.0f, NULL);
+    g_group = group;
+    enter_group(SYM_A(2)), put_float(SYM(490), 4.0f), put_float(SYM(491), 5.0f), put_float(SYM(492), 6.0f);
+    start(add(top));
+    CHECK(g_teleport_count == 0);
+
+    /* The readme's fallback: a destination that is not in the level gives way to the sub-group's own coordinates. A missing name
+     * of the main group leaves that instance alone (CE 0x0060FEBD), the others move. */
+    fresh(BIT(114));
+    instance("Crate", 0, 0, 0, 0);
+    instance("Barrel", 0, 0, 0, 0);
+    top = new_group(LA_TELEPORT);
+    parent = enter_group(SYM_A(0));
+    put_int(SYM(581), 1), put_int(SYM(404), 3), put_string(SYM_A(1), "Crate"), put_string(SYM_A(3), "Barrel");
+    g_group = parent;
+    enter_group(SYM_A(1));
+    put_int(SYM(416), 1);
+    group = g_group;
+    enter_group(SYM_A(1)), place(1.0f, NULL), put_string(SYM(467), "Gone");
+    g_group = group;
+    enter_group(SYM_A(3)), place(0.0f, "Gone");
+    a = add(top);
+    start(a);
+    CHECK(g_teleport_count == 1 && g_teleports[0].name == hash_of("Crate") && g_teleports[0].position[0] == 1.0f && g_teleports[0].position[1] == 2.0f);
+    instance("Gone", 3.0f, 3.0f, 3.0f, 0);
+    start(a);
+    CHECK(g_teleport_count == 3 && g_teleports[1].position[0] == 3.0f && g_teleports[2].name == hash_of("Barrel") && g_teleports[2].position[0] == 3.0f);
 }
 
 static void test_particles(void) {
@@ -800,11 +877,11 @@ static void test_map(void) {
     FILE* f;
     bmp[10] = 54, bmp[14] = 40, bmp[18] = 4, bmp[22] = 4, bmp[26] = 1, bmp[28] = 24;
     for (int i = 0; i < 16; i++) bmp[54 + i * 3 + (i < 8 ? 0 : 2)] = 255;
-    f = fopen("level_actions_map.bmp", "wb");
+    f = fopen(g_temp_map, "wb");
     fwrite(bmp, 1, sizeof bmp, f);
     fclose(f);
     fresh(BIT(102));
-    strcpy(g_map_file, "level_actions_map.bmp");
+    strcpy(g_map_file, g_temp_map);
     new_group(LA_MAP);
     put_string(SYM(404), "map.bmp\" ignored");
     put_float(SYM(423), -100.0f), put_float(SYM(424), 200.0f), put_float(SYM(490), 100.0f), put_float(SYM(491), -200.0f);
@@ -814,7 +891,7 @@ static void test_map(void) {
     map = level_actions_map();
     CHECK(map && map->cols == 4 && map->rows == 4 && map->x0 == -100.0f && map->y0 == 200.0f && map->x1 == 100.0f && map->y1 == -200.0f && map->cells[0] == 0xFFFF0000u && map->cells[15] == 0xFF0000FFu);
     minimap_frame(&frame, 100.0f, 100.0f, 50.0f, 0.0f, 0.0f, 1.0f);
-    CHECK(map && minimap_picture_run(&frame, map, 1, 0, 4, points) >= 3 && !minimap_picture_run(&frame, &(minimap_picture_t){ 5000.0f, 10.0f, 6000.0f, 0.0f, 1, 1, map->cells }, 0, 0, 1, points));
+    CHECK(map && minimap_picture_run(&frame, map, 1, 0, 4, points) >= 3 && !minimap_picture_run(&frame, &(minimap_picture_t){ 5000.0f, 10.0f, 6000.0f, 0.0f, 1, 1, map->cells, 0 }, 0, 0, 1, points));
     g_saved_size = g_write_state(g_saved, sizeof g_saved);
     CHECK(la_state_read(&state, g_saved, g_saved_size) && !strcmp(state.map, "map.bmp") && state.map_corners[3] == -200.0f);
     load_world("C:\\data\\own.scn", 0);
@@ -834,13 +911,13 @@ static void test_map(void) {
 
 static float floats_at(uint32_t at) {
     float f;
-    memcpy(&f, (const void*)(uintptr_t)at, 4);
+    memcpy(&f, (const void*)ADDR(at), 4);
     return f;
 }
 
 static void put_health(float now, float most) {
-    memcpy((void*)(uintptr_t)(PLAYER_AT + 0x50), &now, 4);
-    memcpy((void*)(uintptr_t)(PLAYER_AT + 0x54), &most, 4);
+    memcpy((void*)ADDR(PLAYER_AT + 0x50), &now, 4);
+    memcpy((void*)ADDR(PLAYER_AT + 0x54), &most, 4);
 }
 
 static void test_health(void) {
@@ -884,7 +961,7 @@ static uint32_t with_physics(uint32_t instance, uint32_t shape) {
 
 static void step_game(float seconds) {
     float now = floats_at(GVA(0x0073F34C)) + seconds;
-    memcpy((void*)(uintptr_t)GVA(0x0073F34C), &now, 4);
+    memcpy((void*)ADDR(GVA(0x0073F34C)), &now, 4);
     g_esp = STACK_TOP;
     level_actions_step();
     CHECK(g_esp == STACK_TOP);
@@ -984,10 +1061,23 @@ static void test_player_ai(void) {
     CHECK(PART_AI(0u) == 5 && PART_AI(1u) == 5);
     load_world("D:\\SAVEGAME.001", 0);
     CHECK(PART_AI(0u) == 0 && PART_AI(1u) == 0);
-    CHECK(!la_ai_valid(8) && !la_ai_valid(-2) && la_ai_type(3, 5) == 3);
+    /* Trespasser CE 0x0060FB10: only -1 toggles; any other Frame is written as it is. Its load (0x0060FBA0) takes 0..7 alone. */
+    CHECK(la_ai_type(-1, 5) == 0 && la_ai_type(-1, 0) == 5 && la_ai_type(-1, 3) == 5 && la_ai_type(-2, 5) == -2 && la_ai_type(3, 5) == 3);
+    CHECK(la_ai_saved(0) && la_ai_saved(7) && !la_ai_saved(8) && !la_ai_saved(-1) && !la_ai_saved(LA_AI_NONE));
     new_group(LA_PLAYER_AI), put_int(SYM(581), 99);
     start(add(g_group));
-    CHECK(PART_AI(0u) == 0);
+    CHECK(PART_AI(0u) == 99 && PART_AI(1u) == 99);
+    new_group(LA_PLAYER_AI);
+    start(add(g_group));
+    CHECK(PART_AI(0u) == 5);
+    new_group(LA_PLAYER_AI), put_float(SYM(581), 0.0f);
+    start(add(g_group));
+    CHECK(PART_AI(0u) == 5);
+    new_group(LA_PLAYER_AI), put_int(SYM(581), 9);
+    start(add(g_group));
+    g_saved_size = g_write_state(g_saved, sizeof g_saved);
+    load_world("D:\\SAVEGAME.002", 0);
+    CHECK(PART_AI(0u) == 5);
 }
 
 static void test_use(void) {
@@ -1034,6 +1124,16 @@ static void test_jump(void) {
     CHECK(g_physics_count == 1 && g_physics[0].target == dino && g_physics[0].impulse == 1 && !g_physics[0].frozen && g_physics[0].push == 400.0f && !g_physics[0].emitter);
     CHECK(g_physics[0].position[0] == 1.0f && g_physics[0].position[2] == -97.0f);
     CHECK(fabsf(g_physics[0].facing[0]) < 1e-5f && fabsf(g_physics[0].facing[1] - 0.70710678f) < 1e-5f && fabsf(g_physics[0].facing[2] - 0.70710678f) < 1e-5f);
+
+    /* ATX ForceDinoJump: emitter rotation = QuaternionMul(animal, X-axis pitch), facing +Y through it (retail 0x004CD090). An
+     * animal turned 90 degrees about Z and a 30 degree jump: +Y pitched up to (0, cos 30, sin 30), then turned to (-cos 30, 0, sin 30). */
+    {
+        const float turned[7] = { 1.0f, 2.0f, 3.0f, 0.70710678f, 0.0f, 0.0f, 0.70710678f };
+        memcpy((void*)ADDR(dino + 0x30), turned, sizeof turned);
+        new_group(LA_JUMP), put_string(SYM(38), "Dino"), put_float(SYM(1208), 10.0f), put_float(SYM(581), 30.0f), start(add(g_group));
+        CHECK(g_physics_count == 2 && fabsf(g_physics[1].facing[0] + 0.8660254f) < 1e-5f && fabsf(g_physics[1].facing[1]) < 1e-5f &&
+              fabsf(g_physics[1].facing[2] - 0.5f) < 1e-5f && g_physics[1].position[2] == -97.0f);
+    }
 }
 
 static uint32_t texture(void) {
@@ -1081,6 +1181,184 @@ static void test_texture(void) {
     new_group(LA_TEXTURE), put_string(SYM_A(0), "Wall");
     start(add(g_group));
     CHECK(MEM32(flat + 0x38) == 0);
+
+    /* ATX: bool LoopCount = true on any swap of the level keeps no swap in saves and leaves meshes as they are across loads
+     * (AT118EnableFastLoadNoSave). */
+    fresh(BIT(118));
+    mesh = alloc(0xC0), textures = alloc(8), frames = alloc(8);
+    MEM32(mesh) = MESH_KIND;
+    MEM32(mesh + 0x38) = 2, MEM32(mesh + 0x3C) = textures, MEM32(mesh + 0xA8) = 2, MEM32(mesh + 0xAC) = frames;
+    MEM32(textures) = texture(), MEM32(textures + 4) = texture(), MEM32(frames) = texture(), MEM32(frames + 4) = texture();
+    with_physics(instance("Screen", 0, 0, 0, 0), mesh);
+    new_group(LA_TEXTURE), put_string(SYM_A(0), "Screen"), put_int(SYM(404), 1), put_int(SYM(581), 1), a = add(g_group);
+    new_group(LA_TEXTURE), put_string(SYM_A(0), "Screen"), put_bool(SYM(416), 1), add(g_group);
+    {
+        const uint32_t original = MEM32(textures), second = MEM32(frames + 4);
+        start(a);
+        CHECK(MEM32(textures) == second && MEM32(second + 4) == 2 && MEM32(original + 4) == 0 && g_deleted == 1);
+        g_saved_size = g_write_state(g_saved, sizeof g_saved);
+        CHECK(la_state_read(&state, g_saved, g_saved_size) && state.swap_count == 0);
+        load_world("C:\\data\\own.scn", 0);
+        CHECK(MEM32(textures) == second);
+    }
+}
+
+static int drops_inside(int from, int to, const float player[3], float radius, float low, float high) {
+    for (int i = from; i < to && i < (int)(sizeof g_drops / sizeof g_drops[0]); i++) {
+        const float dx = g_drops[i][0] - player[0], dy = g_drops[i][1] - player[1];
+        if (dx * dx + dy * dy > radius * radius + 1e-3f || g_drops[i][2] < player[2] + low - 1e-4f || g_drops[i][2] > player[2] + high + 1e-4f) return 0;
+        if (g_drops[i][3] != 0.0f || g_drops[i][4] != 0.0f || g_drops[i][5] != -1.0f) return 0;
+    }
+    return 1;
+}
+
+static void test_rain(void) {
+    static float drops[LA_RAIN_DROPS_MAX][3];
+    const float at[3] = { 100.0f, 200.0f, 10.0f };
+    la_rain_effect_t e = { 30.0f, 13.0f, 15.0f, 100, 200, 0, 0.5f, 0.5f };
+    uint32_t seed = 7, on, off, custom, empty, rain;
+    la_state_t state;
+    int n, before;
+    /* ATX RainEffectCalcGridSizes: round(sqrt(200)) = 14 cells a side over the square of the radius; drops outside the circle
+     * (pi/4 of the square) are not made. */
+    n = la_rain_drops(&e, at, &seed, drops, LA_RAIN_DROPS_MAX);
+    CHECK(n > 120 && n <= 196);
+    for (int i = 0; i < n; i++)
+        CHECK((drops[i][0] - 100.0f) * (drops[i][0] - 100.0f) + (drops[i][1] - 200.0f) * (drops[i][1] - 200.0f) <= 900.0f && drops[i][2] >= 23.0f && drops[i][2] <= 25.0f);
+    e.drops = 6;
+    CHECK(la_rain_drops(&e, at, &seed, drops, LA_RAIN_DROPS_MAX) <= 4);
+    e.drops = 0;
+    CHECK(la_rain_drops(&e, at, &seed, drops, LA_RAIN_DROPS_MAX) == 0);
+    e.drops = -5;
+    CHECK(la_rain_drops(&e, at, &seed, drops, LA_RAIN_DROPS_MAX) == 0);
+    e.drops = 200, e.radius = -30.0f;
+    CHECK(la_rain_drops(&e, at, &seed, drops, 3) == 3);
+
+    /* Without FeatureEnabled in the package's ATXconfig.ini the action keeps its state and nothing falls, as in ATX by default. */
+    fresh(BIT(119));
+    memcpy((void*)ADDR(PLAYER_AT + 0x30), at, sizeof at);
+    new_group(LA_RAIN), put_int(SYM(581), 1), on = add(g_group);
+    CHECK(on != 0);
+    start(on);
+    g_now += 1000u;
+    step_game(0.1f);
+    CHECK(g_effects == 0);
+
+    rain_defaults(1);
+    level_actions_install();
+    new_group(LA_RAIN), put_int(SYM(581), 1), on = add(g_group);
+    new_group(LA_RAIN), put_int(SYM(581), 0), off = add(g_group);
+    new_group(LA_RAIN), put_string(SYM(404), "Sparks"), put_float(SYM(519), 5.0f), put_float(SYM(513), 1.0f), put_float(SYM(510), 2.0f),
+        put_int(SYM(518), 50), put_int(SYM(1855), 4), put_float(SYM(1863), 0.9f), put_float(SYM(18), 1.0f), custom = add(g_group);
+    new_group(LA_RAIN), put_string(SYM(404), "Sparks"), empty = add(g_group);
+    g_now += 1000u;
+    step_game(0.1f);
+    CHECK(g_effects == 0);
+    start(on);
+    g_now += 1000u;
+    step_game(0.1f);
+    CHECK(g_effects > 120 && g_effect_self != 0 && g_effect_self != 0x00712340u && drops_inside(0, g_effects, at, 30.0f, 13.0f, 15.0f));
+    CHECK(MEM32(g_effect_self) == 2u && floats_at(g_effect_self + 0xC) == 0.25f && g_effect[6] == 0.5f && g_effect[7] == 0.5f);
+    before = g_effects;
+    g_now += 99u;
+    step_game(0.1f);
+    CHECK(g_effects == before);
+    g_now += 1u;
+    step_game(0.0f);
+    CHECK(g_effects == before);
+    step_game(0.1f);
+    CHECK(g_effects > before);
+
+    /* A Sample changes the effect and leaves the state. Threshold is read by its own symbol: ATX 2.13 reads the Sample symbol there
+     * (ATYPEX.dll 0x0150F512) and would leave 0. */
+    start(custom);
+    g_effects = 0;
+    g_now += 50u;
+    step_game(0.1f);
+    CHECK(g_effects > 0 && g_effects <= 4 && g_effect_self == 0x00712340u && g_effect[6] == 1.0f && g_effect[7] == 0.9f);
+    CHECK(drops_inside(0, g_effects, at, 5.0f, 1.0f, 2.0f));
+    g_saved_size = g_write_state(g_saved, sizeof g_saved);
+    CHECK(la_state_read(&state, g_saved, g_saved_size) && state.rain_saved && state.rain.enabled == 1 && state.rain.effect.drops == 4 &&
+          state.rain.effect.particles == (hash_of("Sparks") ^ 1u));
+    start(off);
+    before = g_effects;
+    g_now += 1000u;
+    step_game(0.1f);
+    CHECK(g_effects == before);
+
+    /* A load of the level: ATX's defaults, the rain as the configuration has it. A save: its state and its own effect. */
+    load_world("C:\\data\\own.scn", 0);
+    g_now += 1000u;
+    step_game(0.1f);
+    CHECK(g_effects == before);
+    load_world("D:\\SAVEGAME.001", 0);
+    g_now += 1000u;
+    step_game(0.1f);
+    CHECK(g_effects > before && g_effect_self == 0x00712340u);
+    /* The other values of a Sample without them are 0: no drop. */
+    start(empty);
+    before = g_effects;
+    g_now += 1000u;
+    step_game(0.1f);
+    CHECK(g_effects == before);
+    new_group(LA_RAIN), rain = add(g_group);
+    CHECK(rain != 0);
+}
+
+/* CTrigger's constructor (retail 0x0046A53C) calls the factory for Action00, Action01, ... in order with its CGroffObjectName,
+ * whose first field is the object's name. */
+static uint32_t add_named(uint32_t group, uint32_t at, const char* trigger) {
+    const uint32_t chars = alloc(32), name = alloc(8);
+    strcpy((char*)ADDR(chars), trigger);
+    MEM32(name) = chars;
+    enter(g_factory, 0, 5, at, name, group, 0u, LOADER);
+    return MEM32(at + 0x9C) ? MEM32(at + 0x54 + 4 * (MEM32(at + 0x9C) - 1)) : 0;
+}
+
+static void test_scripted(void) {
+    const jpt_script_prop props[2] = { { "ActionType", 3, 99, 0.0f, NULL, -1 }, { "ScriptAT", 5, 0, 0.0f, "Opener", -1 } };
+    uint32_t opener, closer, other;
+    fresh(BIT(99) | BIT(101));
+    g_script_actions = 0;
+    memset(g_script_runs, 0, sizeof g_script_runs);
+    CHECK(level_actions_scripted("Trig-00", 1, "Opener", props, 2) && level_actions_scripted("Trig-00", 2, "Closer", props, 2));
+    CHECK(level_actions_scripted("Trig-01", 0, "Single", props, 2));
+    for (uint32_t k = 0; k < 8u; k++) MEM32(GVA(0x0064AF64) - 4u + 4u * k) = 0xC0DE0000u + k;
+    new_group(LA_SPEED), add_named(g_group, TRIGGER, "Trig-00");
+    new_group(LA_SCRIPTED), opener = add_named(g_group, TRIGGER, "Trig-00");
+    CHECK(opener && g_script_actions == 1 && !strcmp(g_script_class, "Opener") && !strcmp(g_script_owner, "Trig-00#1") && g_script_trigger == hash_of("Trig-00") &&
+          g_script_props == 2);
+    new_group(LA_SCRIPTED), closer = add_named(g_group, TRIGGER, "Trig-00");
+    CHECK(g_script_actions == 2 && !strcmp(g_script_owner, "Trig-00#2"));
+    start(opener), start(closer), start(opener);
+    CHECK(g_script_runs[1] == 2 && g_script_runs[2] == 1);
+    /* CE's CScriptedAction answers its script's GetDuration in CAction's duration slot (vtable + 0x10, 0x006127E0); the hint
+     * action's own (0x00465EB0) loads 0. The other slots stay the hint action's. */
+    {
+        const uint32_t vtable = MEM32(opener);
+        const recomp_func_t duration = guest_host_code_find(MEM32(vtable + 0x10u));
+        CHECK(vtable != GVA(0x0064AF64) && MEM32(vtable - 4u) == MEM32(GVA(0x0064AF64) - 4u) && MEM32(vtable + 8u) == MEM32(GVA(0x0064AF64) + 8u));
+        CHECK(duration != NULL && MEM32(closer) == vtable);
+        if (duration) {
+            enter(duration, opener, 0);
+            CHECK(RECOMP_X87_POP() == 2.5 && g_esp == STACK_TOP);
+            enter(duration, closer, 0);
+            CHECK(RECOMP_X87_POP() == 0.0 && g_esp == STACK_TOP);
+        }
+    }
+    /* Another trigger counts from its own Action00; a group no world file names makes no script. */
+    memset((void*)ADDR(TRIGGER + 0x400), 0, 0x200);
+    new_group(LA_SCRIPTED), other = add_named(g_group, TRIGGER + 0x400, "Trig-01");
+    CHECK(g_script_actions == 3 && !strcmp(g_script_class, "Single") && !strcmp(g_script_owner, "Trig-01#0"));
+    new_group(LA_SCRIPTED), add_named(g_group, TRIGGER + 0x400, "Trig-01");
+    CHECK(g_script_actions == 3);
+    start(other);
+    CHECK(g_script_runs[3] == 1);
+    /* A load forgets the groups of the world before. */
+    load_world("C:\\data\\own.scn", 0);
+    memset((void*)ADDR(TRIGGER), 0, 0x200);
+    new_group(LA_SCRIPTED), add_named(g_group, TRIGGER, "Trig-01");
+    CHECK(g_script_actions == 3);
 }
 
 static void test_trigger(void) {
@@ -1184,7 +1462,7 @@ static void test_video(void) {
 
 /* Only what the package needs runs, unknown types add nothing, and a full trigger takes no more. */
 static void test_gating(void) {
-    static const int k_none[] = { 0, 35, 36, 98, 107, 108, 119, 122, 1000 };
+    static const int k_none[] = { 0, 35, 36, 98, 107, 108, 122, 1000 };
     uint32_t a;
     fresh(0);
     new_group(LA_SPEED);
@@ -1248,6 +1526,18 @@ static void test_saves(void) {
         first[3] = 0x31;
         CHECK(la_state_read(&state, first, g_saved_size) && state.speed.base == 0.5f && !state.fixed_count && state.player_ai == LA_AI_NONE);
     }
+    {
+        /* A save of the previous format: no rain block, and -2 where it had no AI type of the player. */
+        const uint8_t none[4] = { 0x00, 0x00, 0x00, 0x80 }, second_none[4] = { 0xFE, 0xFF, 0xFF, 0xFF };
+        uint8_t second[LA_STATE_MAX];
+        size_t at = 0;
+        memcpy(second, g_saved, g_saved_size);
+        second[3] = 0x32;
+        while (at + 4 <= g_saved_size && memcmp(second + at, none, 4)) at++;
+        CHECK(at + 4 <= g_saved_size);
+        memcpy(second + at, second_none, 4);
+        CHECK(la_state_read(&state, second, g_saved_size - 36) && state.player_ai == LA_AI_NONE && !state.rain_saved && state.speed.base == 0.5f);
+    }
     load_world("C:\\data\\own.scn", 0);
     MEM32(gun + 0x6C) = 0;
     CHECK(game_speed() == 1.0f);
@@ -1278,8 +1568,8 @@ static void play_file(const char* path, const char* scene) {
     uint32_t args[2], result = 0;
     args[0] = alloc(96);
     args[1] = alloc(32);
-    strcpy((char*)(uintptr_t)args[0], path);
-    strcpy((char*)(uintptr_t)args[1], scene);
+    strcpy((char*)ADDR(args[0]), path);
+    strcpy((char*)ADDR(args[1]), scene);
     CHECK(guest_call(GVA(0x004142C0), GVA(0x0066E338), args, 2, 0, &result));
 }
 
@@ -1389,7 +1679,7 @@ static void test_restart(void) {
     CHECK(level_actions_install() && g_installs == 1);
     g_line_count = 0;
     memset(&g_scripts, 0, sizeof g_scripts);
-    level_session_start("en-116", "d3d11", "en");
+    level_session_start(g_profile, "d3d11", "en");
     CHECK(g_scripts.starts == 1 && g_scripts.kind == JPT_SESSION_CAMPAIGN);
     g_purges = g_level_loads = g_lifted_restarts = g_restarts_told = 0;
     play("be.scn");
@@ -1421,14 +1711,32 @@ static void test_session_end(void) {
     CHECK(game_speed() == 1.0f);
 }
 
-int main(void) {
-    const uintptr_t lo = (uintptr_t)g_window;
-    setvbuf(stdout, NULL, _IONBF, 0);
-    test_profile_activate();
-    if (lo > 0x00645000u || lo + sizeof g_window < WINDOW_HI) {
-        printf("the guest window is at %08X\n", (unsigned)lo);
-        return 2;
-    }
+/* The guest window at RECOMP_MEM_BASE: the images' globals, the fake world's heap and objects. */
+static int map_window(void) {
+    void* at = (void*)ADDR(WINDOW_LO);
+#ifdef _WIN32
+    void* window = VirtualAlloc(at, WINDOW_HI - WINDOW_LO, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void* window = mmap(at, WINDOW_HI - WINDOW_LO, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (window == MAP_FAILED) window = NULL;
+#endif
+    return window == at;
+}
+
+static void temp_files(void) {
+    const char* dir = getenv("TEMP");
+    if (!dir || !dir[0]) dir = getenv("TMPDIR");
+    if (!dir || !dir[0]) dir = "/tmp";
+#ifdef _WIN32
+    const unsigned id = (unsigned)GetCurrentProcessId();
+#else
+    const unsigned id = (unsigned)getpid();
+#endif
+    snprintf(g_temp_hint, sizeof g_temp_hint, "%s/jpt_level_actions_%u.txt", dir, id);
+    snprintf(g_temp_map, sizeof g_temp_map, "%s/jpt_level_actions_%u.bmp", dir, id);
+}
+
+static void run_all(void) {
     test_retail_session();
     test_speed();
     test_hint();
@@ -1443,6 +1751,8 @@ int main(void) {
     test_use();
     test_jump();
     test_texture();
+    test_rain();
+    test_scripted();
     test_trigger();
     test_reload_guns();
     test_colour();
@@ -1453,6 +1763,62 @@ int main(void) {
     test_script_step();
     test_restart();
     test_session_end();
-    printf("level_actions_tests: %lu checks, %lu failures\n", g_checks, g_failures);
+}
+
+/* One build per process: the guest addresses come from its own guest map, and a profile is chosen once per run. */
+static int run_profile(const char* id) {
+    char error[256];
+    setvbuf(stdout, NULL, _IONBF, 0);
+    g_profile = id;
+    if (!jpt_profile_activate(jpt_game_version_by_id(id), error, sizeof error)) {
+        printf("FAILED: cannot activate %s: %s\n", id, error);
+        return 1;
+    }
+    if (!map_window()) {
+        printf("the guest window cannot be mapped at %p\n", (void*)ADDR(WINDOW_LO));
+        return 2;
+    }
+    temp_files();
+    run_all();
+    printf("level_actions_tests %s: %lu checks, %lu failures\n", id, g_checks, g_failures);
     return g_failures ? 1 : 0;
+}
+
+#ifdef _WIN32
+#define popen _popen
+#define pclose _pclose
+#endif
+
+int main(int argc, char** argv) {
+    static const char* const k_profiles[] = { "en-116", "ru-116", "es-117", "ptbr-117" };
+    unsigned long checks = 0, failures = 0;
+    for (size_t i = 0; argc > 1 && i < sizeof k_profiles / sizeof k_profiles[0]; i++)
+        if (!strcmp(argv[1], k_profiles[i])) return run_profile(argv[1]);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    for (size_t i = 0; i < sizeof k_profiles / sizeof k_profiles[0]; i++) {
+        char command[1200], line[512];
+        unsigned long c = 0, f = 0;
+        int counted = 0;
+        FILE* run;
+#ifdef _WIN32
+        snprintf(command, sizeof command, "\"\"%s\" %s\"", argv[0], k_profiles[i]);
+#else
+        snprintf(command, sizeof command, "'%s' %s", argv[0], k_profiles[i]);
+#endif
+        if ((run = popen(command, "r")) == NULL) {
+            printf("FAILED: %s could not run\n", k_profiles[i]);
+            failures++;
+            continue;
+        }
+        while (fgets(line, sizeof line, run)) {
+            char id[32];
+            fputs(line, stdout);
+            if (sscanf(line, "level_actions_tests %31s %lu checks, %lu failures", id, &c, &f) == 3) counted = 1;
+        }
+        if (pclose(run) != 0 && !f) f = 1;
+        if (!counted) printf("FAILED: %s reported no result\n", k_profiles[i]), f += !f;
+        checks += c, failures += f;
+    }
+    printf("level_actions_tests: %lu checks, %lu failures\n", checks, failures);
+    return failures ? 1 : 0;
 }

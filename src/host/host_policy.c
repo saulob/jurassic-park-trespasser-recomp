@@ -273,6 +273,12 @@ int activation_delivery(activation_defer_t* a, int loading, int* active) {
 
 void activation_delivered(activation_defer_t* a, int active) { a->game_active = active != 0; }
 
+int activation_load_begin(activation_defer_t* a, int guest_active) {
+    a->game_active = 1;
+    if (!a->wanted) a->deferred = 1;
+    return !guest_active;
+}
+
 void open_press_keydown(open_press_t* p, unsigned vk, int repeat, int gameplay, unsigned depth) {
     if (repeat || (vk != VK_ESC && vk != VK_F1_)) return;
     p->armed = gameplay != 0;

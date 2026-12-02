@@ -109,6 +109,22 @@ void jpt_script_vm_set_receiver(jpt_script_vm* vm, int instance);
 /* ActivateSimStep of an object's instance script. */
 int jpt_script_vm_stepping(const jpt_script_vm* vm, unsigned entity);
 void jpt_script_vm_set_stepping(jpt_script_vm* vm, unsigned entity, int on);
+
+/* A property of an action 99 as its world file holds it: type is a jpt_groff_value_type_t (1 bool, 3 int, 4 float, 5 text, 6
+ * group); parent is the index of its group in the same list, -1 for the action's own values. */
+typedef struct {
+    const char* key;
+    int type;
+    int number;
+    float real;
+    const char* text;
+    int parent;
+} jpt_script_prop;
+/* The properties an ActionType script's OnScriptInit reads through GetProp*; count 0 ends that. They are copied. */
+void jpt_script_vm_set_props(jpt_script_vm* vm, const jpt_script_prop* props, int count);
+/* ActivateSimStep of an ActionType script, by its instance. */
+int jpt_script_vm_action_stepping(const jpt_script_vm* vm, int instance);
+void jpt_script_vm_set_action_stepping(jpt_script_vm* vm, int instance, int on);
 /* Calls a method and keeps its result as a number (a bool is 0 or 1): JPT_SCRIPT_OK with *has 1 when it returned a number,
  * 2 when a bool. */
 jpt_script_result jpt_script_vm_invoke_number(jpt_script_vm* vm, int instance, const char* owner, const char* method, const jpt_script_arg* args,

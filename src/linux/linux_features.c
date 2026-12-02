@@ -230,15 +230,17 @@ static void clear_result(uint32_t sinput) {
 /* CInput::tinReadDefaultControls(this): the gamepad's own hook runs around the original, then a menu of the host empties the result
  * and the cheats that take the input (the free camera) do. */
 static void cinput_read(void) {
-    uint32_t self = g_ecx;
+    uint32_t self = g_ecx, result;
     if (g_alias_entry) {
         s_cinput_lifted();
         return;
     }
     lx_gamepad_read_around(self, s_cinput_lifted);
+    result = g_eax; /* the caller copies the SInput from it (sub_005F7EA0) */
     level_actions_input(self + SINPUT_IN_CINPUT);
     if (!overlay_blocks_gameplay()) script_engine_input(self + SINPUT_IN_CINPUT);
     if (overlay_blocks_gameplay() || cheats_take_input(self + SINPUT_IN_CINPUT)) clear_result(self + SINPUT_IN_CINPUT);
+    g_eax = result;
 }
 
 int lx_features_install_cinput(void) {

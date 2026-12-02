@@ -42,6 +42,17 @@ int guest_reservation_fits(uint32_t bytes);
 int guest_call(uint32_t va, uint32_t self, const uint32_t* args, int count, int caller_pops, uint32_t* result);
 int guest_call_virtual(uint32_t self, uint32_t slot, const uint32_t* args, int count, uint32_t* result);
 
+/* The registers and flags of a lifted function the host runs inside: a guest call made there must leave them as they were, or the
+ * function returns another value than its own (eax) to its caller. */
+typedef struct {
+    uint32_t eax, ebx, ecx, edx, esi, edi, ebp;
+    uint32_t flag_k, flag_a, flag_b, flag_cf;
+} guest_regs_t;
+void guest_regs_save(guest_regs_t* out);
+void guest_regs_restore(const guest_regs_t* in);
+/* guest_call that keeps the caller's registers and flags. */
+int guest_call_keep(uint32_t va, uint32_t self, const uint32_t* args, int count, uint32_t* result);
+
 int guest_read32(uint32_t va, uint32_t* out);
 int guest_readable(uint32_t va, uint32_t bytes);
 int guest_writable(uint32_t va, uint32_t bytes);

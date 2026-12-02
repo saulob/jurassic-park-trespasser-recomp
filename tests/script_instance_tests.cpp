@@ -3,6 +3,11 @@
 // MoveWithFixedVelocity, objects gone from the world, Restart, saves and loads of their nvram, and errors kept to one script.
 #include <math.h>
 
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+
+#include "jpt_groff.h"
 #include "jpt_script_plan.h"
 #include "script_fixtures.h"
 #include "script_world.h"
@@ -313,8 +318,343 @@ static void test_message_depth() {
     Close(s);
 }
 
+// ActionType 99 (CE ScriptingReadme "ActionType extension interface"): the properties of its world group in OnScriptInit, by
+// ESymbolType constant or name, groups, defaults and types; OnPostLoad; Run queued during the load and run after; OnSimStep
+// while activated; nvram in saves by trigger and group; GetProp* outside OnScriptInit refused. An instance script's constructor
+// reads its object's own properties (CE 0x00543B80); its OnScriptInit may not.
+static const char* kActions =
+    "class Opener extends ActionType {\n"
+    "  nvram = null; strDoor = null; iTimes = 0; fWait = 0.0; bLoud = false; strInner = null; iInner = 0;\n"
+    "  constructor() { nvram = { runs = 0 }; }\n"
+    "  function OnScriptInit(ptrig) {\n"
+    "    strDoor = GetPropString(esTActionSample);\n"
+    "    iTimes = GetPropInt(\"LoopCount\", 7);\n"
+    "    fWait = GetPropFloat(esInterval, 1.5);\n"
+    "    bLoud = GetPropBool(esScriptP00 + 0, false);\n"
+    "    if (BeginPropGroup(esA00)) { strInner = GetPropString(esTActionSample); iInner = GetPropInt(esFrame, -1); }\n"
+    "    EndPropGroup();\n"
+    "    local none = BeginPropGroup(\"A01\");\n"
+    "    local hidden = GetPropString(esTActionSample);\n"
+    "    EndPropGroup();\n"
+    "    print(\"init \" + ptrig.GetInstanceName() + \" \" + strDoor + \" \" + iTimes + \" \" + fWait + \" \" + bLoud + \" \" + strInner + \" \" + iInner + \" \" + none + \" \" + hidden + \" \" + GetPropString(esTarget));\n"
+    "    local t = GetGroffObjTransform(\"Marker\");\n"
+    "    print(format(\"groff %.1f %.1f %.1f %.5f %.5f %.5f %.5f %.1f %s %s\", t[0].x, t[0].y, t[0].z, t[1].w, t[1].x, t[1].y, t[1].z, t[2],\n"
+    "                 GetGroffObjTransform(\"Nobody\") == null ? \"null\" : \"x\", GetGroffObjTransform(\"\") == null ? \"null\" : \"x\"));\n"
+    "    try { GetPropString(esTActionSample, \"x\"); } catch (e) { print(\"strdefault \" + e); }\n"
+    "  }\n"
+    "  function OnPostLoad(bSaveGame) { print(\"post \" + bSaveGame + \" runs=\" + nvram.runs); }\n"
+    "  function GetDuration() { return iTimes * 0.5; }\n"
+    "  function Run() {\n"
+    "    nvram.runs++; print(\"run \" + strDoor + \" \" + nvram.runs); ActivateSimStep(true);\n"
+    "    try { GetGroffObjTransform(\"Marker\"); } catch (e) { print(\"outside \" + e); }\n"
+    "  }\n"
+    "  function OnSimStep(fStep) { print(\"step \" + strDoor + \" \" + bIsSimStepActive()); ActivateSimStep(false); }\n"
+    "}\n"
+    "class Late extends ActionType { function Run() { GetPropInt(esFrame); } }\n"
+    "class Picker extends CInstance {\n"
+    "  strMap = null; iFrame = 0; fScale = 0.0;\n"
+    "  constructor() { strMap = GetPropString(esScriptP00); iFrame = GetPropInt(\"Frame\", 5); fScale = GetGroffObjTransform(\"Marker\")[2]; }\n"
+    "  function OnScriptInit(bSaveGame) {\n"
+    "    local e = \"none\";\n"
+    "    try { GetPropString(esScriptP00); } catch (x) { e = x; }\n"
+    "    print(format(\"picker %s %s %d %.1f %s\", GetInstanceName(), strMap == null ? \"null\" : strMap, iFrame, fScale, e));\n"
+    "  }\n"
+    "}\n";
+
+// A world file's object as CE's GetGroffObjTransform reads it (position, angles about X, Y, Z in radians, scale).
+static int GroffMarker(void*, const char* name, float position[3], float euler[3], float* scale) {
+    if (strcmp(name, "Marker")) return 0;
+    const float p[3] = {1.0f, 2.0f, 3.0f}, e[3] = {0.3f, -0.7f, 1.1f};
+    memcpy(position, p, sizeof p);
+    memcpy(euler, e, sizeof e);
+    *scale = 2.0f;
+    return 1;
+}
+
+static void test_action_scripts() {
+    jpt_script_session* s = Session({{"scripts/actions.nut", kActions}});
+    jpt_script_session_destroy(s);
+    MakeWorld();
+    const uint32_t trigger = g_world.Add("Trig-00", "CInstance");
+    const uint32_t map1 = g_world.Add("Map-01", "CInstance"), map2 = g_world.Add("Map-02", "CInstance");
+    g_engine = EngineOf(g_world);
+    g_engine.groff_transform = GroffMarker;
+    jpt_script_session_config config;
+    memset(&config, 0, sizeof config);
+    config.log = Capture;
+    config.read = Read;
+    config.instructions = 200000;
+    config.allocator = &kFake;
+    config.engine = &g_engine;
+    s = jpt_script_session_create(&config);
+    jpt_script_session_add_file(s, "scripts/actions.nut");
+    jpt_script_session_add_reference(s, "ops.scn", "Opener", "Trig-00", 1);
+    jpt_script_session_add_reference(s, "ops.scn", "Late", "Trig-00", 1);
+    jpt_script_session_add_reference(s, "ops.scn", "Picker", "Map-01", 0);
+    jpt_script_session_add_reference(s, "ops.scn", "Picker", "Map-02", 0);
+    const jpt_script_prop map_props[] = {{"Script", 5, 0, 0.0f, "Picker", -1}, {"ScriptP00", 5, 0, 0.0f, "map0", -1}, {"Frame", 3, 3, 0.0f, nullptr, -1}};
+    const jpt_script_prop props[] = {{"ActionType", 3, 99, 0.0f, nullptr, -1}, {"ScriptAT", 5, 0, 0.0f, "Opener", -1}, {"Sample", 5, 0, 0.0f, "Gate", -1},
+                                     {"LoopCount", 3, 3, 0.0f, nullptr, -1},   {"ScriptP00", 1, 1, 0.0f, nullptr, -1},     {"Interval", 3, 2, 0.0f, nullptr, -1},
+                                     {"A00", 6, 0, 0.0f, nullptr, -1},         {"Sample", 5, 0, 0.0f, "Inner", 6},          {"Frame", 3, 4, 0.0f, nullptr, 6}};
+    const int n = static_cast<int>(sizeof props / sizeof props[0]);
+    g_lines.clear();
+    CHECK(!jpt_script_level_add_action(s, "Opener", "Trig-00#0", trigger, props, n));
+    Begin(s, "ops.scn", JPT_SCRIPT_BEGIN_NEW_GAME);
+    const int id = jpt_script_level_add_action(s, "Opener", "Trig-00#0", trigger, props, n);
+    const int late = jpt_script_level_add_action(s, "Late", "Trig-00#1", trigger, nullptr, 0);
+    jpt_script_level_add_instance_props(s, "Map-01", map_props, 3);
+    CHECK(id == 1 && late == 2);
+    jpt_script_level_run_action(s, id);
+    CHECK(!Contains("run Gate"));
+    jpt_script_level_ready(s, 1);
+    const std::string init = Print("init " + Hex(trigger) + " Gate 3 1.5 true Inner 4 false null null");
+    CHECK(Has(init));
+    CHECK(InOrder({init.c_str(), "[script] print: post false runs=0", "[script] print: run Gate 1"}));
+    // The rotation CE 1.0.135's own code builds for those angles (0x0045F4A0 per axis, 0x0041E230 for Z * (Y * X)), executed.
+    CHECK(Has(Print("groff 1.0 2.0 3.0 0.76506 0.29689 -0.21567 0.52917 2.0 null null")));
+    CHECK(Has(Print("outside ActionType.GetGroffObjTransform() called outside of ActionType or CInstance OnScriptInit()")));
+    const std::string outside = " 2.0 GetPropString() called outside of ActionType or CInstance OnScriptInit()";
+    CHECK(Has(Print("picker " + Hex(map1) + " map0 3" + outside)));
+    CHECK(Has(Print("picker " + Hex(map2) + " null 5" + outside)));
+    CHECK(Has(Print("strdefault GetPropString(symbol): expects an ESymbolType constant or a symbol name")));
+    CHECK(jpt_script_level_action_duration(s, id) == 1.5f && jpt_script_level_action_duration(s, late) == 0.0f && jpt_script_level_action_duration(s, 9) == 0.0f);
+    jpt_script_level_step(s, 0.1f);
+    jpt_script_level_step(s, 0.1f);
+    CHECK(Count(Print("step Gate true")) == 1);
+    jpt_script_level_run_action(s, id);
+    CHECK(Has(Print("run Gate 2")));
+    jpt_script_level_run_action(s, late);
+    CHECK(Contains("GetPropInt() called outside of ActionType or CInstance OnScriptInit()"));
+    // A save keeps the action's nvram by its trigger and group, and its stepping.
+    const std::vector<uint8_t> saved = SaveOf(s);
+    Begin(s, "ops.scn", JPT_SCRIPT_BEGIN_SAVE, &saved);
+    CHECK(jpt_script_level_add_action(s, "Opener", "Trig-00#0", trigger, props, n) == 1);
+    jpt_script_level_add_instance_props(s, "Map-01", map_props, 3);
+    g_lines.clear();
+    jpt_script_level_ready(s, 1);
+    CHECK(Has(Print("post true runs=2")));
+    CHECK(Has(Print("picker " + Hex(map1) + " map0 3" + outside)));
+    jpt_script_level_step(s, 0.1f);
+    CHECK(Has(Print("step Gate true")));
+    // Restart: the script starts from its constructor.
+    Begin(s, "ops.scn", JPT_SCRIPT_BEGIN_RESTART);
+    jpt_script_level_add_action(s, "Opener", "Trig-00#0", trigger, props, n);
+    g_lines.clear();
+    jpt_script_level_ready(s, 1);
+    CHECK(Has(Print("post false runs=0")));
+    Close(s);
+}
+
+// The scripts of a real package (Cloning Facility), read only from the folder named; the scene is listed under its file name as the
+// runtime map lists it, and the world is the model's.
+static char* ReadDisk(void*, const char* path, size_t* size) {
+    std::ifstream in(path, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (!in && text.empty()) return nullptr;
+    char* bytes = static_cast<char*>(malloc(text.size() + 1));
+    memcpy(bytes, text.data(), text.size());
+    *size = text.size();
+    return bytes;
+}
+
+// An object's values in its world file, as src/host/level_actions_world.c gives them to the session.
+static void WorldProps(const jpt_groff_t* world, const void* group, int parent, std::vector<jpt_script_prop>& out) {
+    jpt_groff_value_t v;
+    for (unsigned i = 0; jpt_groff_value_at(world, group, i, &v); i++) {
+        const int at = static_cast<int>(out.size());
+        out.push_back({v.key ? v.key : "", v.type, v.number, v.real, v.text, parent});
+        if (v.type == JPT_GROFF_VALUE_GROUP) WorldProps(world, v.group, at, out);
+    }
+}
+
+static std::vector<jpt_script_prop> ObjectProps(const jpt_groff_t* world, const char* name) {
+    std::vector<jpt_script_prop> props;
+    for (unsigned i = 0; i < jpt_groff_object_count(world); i++) {
+        jpt_groff_object_t o;
+        jpt_groff_object(world, i, &o);
+        if (o.name && !strcmp(o.name, name) && o.has_values) WorldProps(world, o.values, -1, props);
+    }
+    return props;
+}
+
+// The game's registers as the host keeps them across script code (src/host/script_engine.c): bDead's native calls into the game,
+// which leaves its answer (0, alive) in eax, inside the input read whose eax the game then copies its SInput from (sub_005F7EA0).
+static uint32_t g_guest_eax, g_kept_eax;
+static int g_script_depth, g_health_depth, g_health_calls;
+
+static void KeepEnter(void*, const char*, const char*) {
+    if (g_script_depth++ == 0) g_kept_eax = g_guest_eax;
+}
+
+static void KeepLeave(void*) {
+    if (--g_script_depth == 0) g_guest_eax = g_kept_eax;
+}
+
+static int GuestHealth(void* user, uint32_t handle, float* hit_points, int* dead) {
+    g_health_calls++;
+    g_health_depth = g_script_depth;
+    g_guest_eax = 0;
+    return WorldHealth(user, handle, hit_points, dead);
+}
+
+static void CheckInputReadKeepsRegisters(jpt_script_session* s) {
+    const jpt_script_input in{0u, 0u, 0.0f, 1.0f};
+    jpt_script_input_result out{};
+    const uint32_t sinput = 0x00710008u;
+    g_engine.health = GuestHealth;
+    g_engine.enter = KeepEnter;
+    g_engine.leave = KeepLeave;
+    g_health_calls = 0;
+    g_guest_eax = sinput;
+    jpt_script_level_input(s, &in, &out);
+    CHECK(g_health_calls == 1 && g_health_depth >= 1);
+    CHECK(g_script_depth == 0 && g_guest_eax == sinput);
+    g_engine.enter = nullptr;
+    g_engine.leave = nullptr;
+    jpt_script_level_input(s, &in, &out);
+    CHECK(g_health_calls == 2 && g_guest_eax == 0); // unbracketed: the read would return a null SInput
+    g_engine.enter = KeepEnter;
+    g_engine.leave = KeepLeave;
+}
+
+static void test_real_cloning_facility_scripts() {
+    const char* folder = getenv("TRESPASSER_TEST_CLONING_FACILITY_SCRIPTS");
+    if (!folder || !folder[0]) folder = "build/user_data/custom_levels/Cloning-Facility/TI~levels/scripts";
+    if (!fs::exists(fs::path(folder) / "gamescript_hud.nut")) {
+        printf("real package scripts: skipped (DATA UNAVAILABLE: no Cloning Facility at %s; TRESPASSER_TEST_CLONING_FACILITY_SCRIPTS names another)\n", folder);
+        return;
+    }
+    printf("real package scripts: %s\n", folder);
+    static const char* const kFiles[] = {"gamescript_hud.nut", "gamescript_inv.nut", "gamescript_map.nut", "instancescript_items.nut",
+                                         "instancescript_player.nut", "levelscript_spitter.nut"};
+    static const char* const kUsed[] = {"gamescript_hud.nut", "gamescript_inv.nut", "instancescript_player.nut", "levelscript_spitter.nut"};
+    std::vector<std::string> paths;
+    for (const char* file : kFiles) paths.push_back((fs::path(folder) / file).string());
+    std::ifstream grf_file(fs::path(folder).parent_path() / "data" / "TI~ClnFcty.grf", std::ios::binary);
+    const std::vector<uint8_t> grf((std::istreambuf_iterator<char>(grf_file)), std::istreambuf_iterator<char>());
+    char problem_text[256];
+    jpt_groff_t* world = grf.empty() ? nullptr : jpt_groff_open("TI~ClnFcty.grf", grf.data(), grf.size(), problem_text, sizeof problem_text);
+    CHECK(world != nullptr);
+    if (!world) return;
+    const std::vector<jpt_script_prop> anne = ObjectProps(world, "Anne");
+    CHECK(std::any_of(anne.begin(), anne.end(), [](const jpt_script_prop& p) { return !strcmp(p.key, "Class") && p.text && !strcmp(p.text, "Player"); }));
+    CHECK(std::any_of(anne.begin(), anne.end(), [](const jpt_script_prop& p) { return !strcmp(p.key, "Script") && p.text && !strcmp(p.text, "CPlayerTI"); }));
+    // As the retail world holds it: the level's Player-class object "Anne" merged into the one pre-made player, named "Player".
+    g_world = World{};
+    g_player = g_world.Add("Player", "CPlayer");
+    g_world.player = g_player;
+    g_engine = EngineOf(g_world);
+    jpt_script_session_config config;
+    memset(&config, 0, sizeof config);
+    config.log = Capture;
+    config.read = ReadDisk;
+    config.instructions = 2000000;
+    config.per_level_files = 1;
+    config.allocator = &kFake;
+    config.engine = &g_engine;
+    jpt_script_session* s = jpt_script_session_create(&config);
+    for (const std::string& path : paths) jpt_script_session_add_file(s, path.c_str());
+    for (const char* file : kUsed) jpt_script_session_add_level_file(s, "TI~ClnFcty.scn", (fs::path(folder) / file).string().c_str());
+    jpt_script_session_add_reference(s, "TI~ClnFcty.scn", "CPlayerTI", "Anne", 0);
+    // CPlayerTI's fGetSpeedFactor: 1.1 times the request at full stamina; a save starts with OnScriptInit(true), not OnLevelStart.
+    const auto started = [&](const char* how) {
+        int stepping = 0;
+        CHECK(jpt_script_session_has_vm(s));
+        CHECK(Contains("[script] level=TI~ClnFcty.scn script=CPlayerTI:Anne object=player"));
+        CHECK(Contains("callback level_start level=TI~ClnFcty.scn scripts=3") || Contains("callback script_init level=TI~ClnFcty.scn save=1 scripts=3"));
+        CHECK(!Contains("result=disabled") && !Contains("result=missing") && !Contains("result=vm_disabled") && !Contains("error") && !Contains("skipped"));
+        CHECK(jpt_script_session_scripts(s, &stepping) == 3 && stepping >= 1);
+        CHECK(jpt_script_level_drives_player(s));
+        CHECK(fabsf(jpt_script_level_speed_factor(s, g_player, 1.0f) - 1.1f) < 1e-4f);
+        CHECK(jpt_script_level_jump_factor(s, g_player) > 0.0f);
+        jpt_script_level_jump(s, g_player);
+        jpt_script_level_step(s, 0.05f);
+        jpt_script_level_step(s, 0.05f);
+        CHECK(!Contains("error"));
+        CheckInputReadKeepsRegisters(s);
+        printf("real package scripts: CPlayerTI on the player after %s\n", how);
+    };
+    g_lines.clear();
+    Begin(s, "TI~ClnFcty.scn", JPT_SCRIPT_BEGIN_NEW_GAME);
+    jpt_script_level_add_instance_props(s, "Anne", anne.data(), static_cast<int>(anne.size()));
+    jpt_script_level_ready(s, 1);
+    started("a new game");
+
+    const std::vector<uint8_t> saved = SaveOf(s);
+    std::vector<jpt::script::Entry> entries;
+    std::string problem;
+    CHECK(jpt::script::DecodeState(saved.data(), saved.size(), entries, problem));
+    CHECK(std::any_of(entries.begin(), entries.end(), [](const jpt::script::Entry& e) {
+        return e.kind == static_cast<uint8_t>(jpt::script::Kind::kInstance) && e.class_name == "CPlayerTI" && e.object == "Anne";
+    }));
+
+    g_lines.clear();
+    Begin(s, "TI~ClnFcty.scn", JPT_SCRIPT_BEGIN_SAVE, &saved);
+    jpt_script_level_add_instance_props(s, "Anne", anne.data(), static_cast<int>(anne.size()));
+    jpt_script_level_ready(s, 1);
+    started("a loaded save");
+    g_lines.clear();
+    Begin(s, "TI~ClnFcty.scn", JPT_SCRIPT_BEGIN_RESTART);
+    jpt_script_level_add_instance_props(s, "Anne", anne.data(), static_cast<int>(anne.size()));
+    jpt_script_level_ready(s, 1);
+    started("a restart");
+    Begin(s, "TI~MegaJungle.scn", JPT_SCRIPT_BEGIN_TRANSITION);
+    jpt_script_level_ready(s, 1);
+    CHECK(!jpt_script_session_has_vm(s));
+    g_lines.clear();
+    Begin(s, "TI~ClnFcty.scn", JPT_SCRIPT_BEGIN_TRANSITION);
+    jpt_script_level_add_instance_props(s, "Anne", anne.data(), static_cast<int>(anne.size()));
+    jpt_script_level_ready(s, 1);
+    started("a level transition");
+    Close(s);
+    jpt_groff_close(world);
+}
+
+// A CPlayer script for the level's player object finds the game's player and reads that object's own properties.
+static void test_player_identity() {
+    static const char* const kScript =
+        "class Hero extends CPlayer {\n"
+        "  body = null;\n"
+        "  constructor() { body = GetPropString(\"Body\"); }\n"
+        "  function OnScriptInit(bSaveGame) { print(\"hero \" + body + \" \" + (u4GetUniqueHandle() & 0xFFFF)); }\n"
+        "}\n";
+    jpt_script_session* s = Session({{"scripts/hero.nut", kScript}});
+    jpt_script_session_destroy(s);
+    g_world = World{};
+    g_player = g_world.Add("Player", "CPlayer");
+    g_world.player = g_player;
+    g_engine = EngineOf(g_world);
+    jpt_script_session_config config;
+    memset(&config, 0, sizeof config);
+    config.log = Capture;
+    config.read = Read;
+    config.instructions = 200000;
+    config.allocator = &kFake;
+    config.engine = &g_engine;
+    s = jpt_script_session_create(&config);
+    jpt_script_session_add_file(s, "scripts/hero.nut");
+    jpt_script_session_add_reference(s, "hero.scn", "Hero", "Anne", 0);
+    jpt_script_session_add_reference(s, "hero.scn", "Hero", "Nobody", 0);
+    g_lines.clear();
+    jpt_script_level_begin(s, "hero.scn", JPT_SCRIPT_BEGIN_NEW_GAME, nullptr, 0);
+    const jpt_script_prop anne[] = {{"Class", 5, 0, 0.0f, "Player", -1}, {"Body", 5, 0, 0.0f, "$AnneBody", -1}};
+    const jpt_script_prop nobody[] = {{"Class", 5, 0, 0.0f, "CInstance", -1}};
+    jpt_script_level_add_instance_props(s, "Anne", anne, 2);
+    jpt_script_level_add_instance_props(s, "Nobody", nobody, 1);
+    jpt_script_level_ready(s, 1);
+    CHECK(Has(Print("hero $AnneBody " + std::to_string(g_player & 0xFFFFu))));
+    CHECK(Contains("[script] level=hero.scn script=Hero:Anne object=player"));
+    // Only the level's Player-class object stands for the player: any other missing object is still reported.
+    CHECK(Contains("[script] level=hero.scn script=Hero:Nobody result=missing error=the world has no object of that name"));
+    CHECK(!Contains("script=Hero:Nobody object=player"));
+    Close(s);
+}
+
 int main() {
+    test_real_cloning_facility_scripts();
+    test_player_identity();
     test_spitter();
+    test_action_scripts();
     test_messages_and_steps();
     test_message_depth();
     test_lifecycle();

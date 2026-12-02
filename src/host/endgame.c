@@ -22,14 +22,6 @@ static struct {
     uint32_t screen;
 } E;
 
-static int call_keep(uint32_t va, uint32_t self, const uint32_t* args, int count, uint32_t* result) {
-    const uint32_t eax = g_eax, ebx = g_ebx, esi = g_esi, edi = g_edi, ebp = g_ebp;
-    const uint32_t fk = g_flag_k, fa = g_flag_a, fb = g_flag_b, fcf = g_flag_cf;
-    const int ok = guest_call(va, self, args, count, 0, result);
-    g_eax = eax, g_ebx = ebx, g_esi = esi, g_edi = edi, g_ebp = ebp;
-    g_flag_k = fk, g_flag_a = fa, g_flag_b = fb, g_flag_cf = fcf;
-    return ok;
-}
 
 static int same_name(const char* a, const char* b) {
     while (*a && *b) {
@@ -94,7 +86,7 @@ void endgame_end_play(uint32_t video, const char* name) {
         return;
     }
     screen = guest_persist(END_SCREEN_BYTES);
-    if (!screen || !call_keep(QUIT_WND_CTOR, screen, &manager, 1, &result) || !guest_read32(screen, &result) ||
+    if (!screen || !guest_call_keep(QUIT_WND_CTOR, screen, &manager, 1, &result) || !guest_read32(screen, &result) ||
         !result) {
         jpt_custom_level_end_ending();
         host_log("endgame", "EndGameDDF=%s: the game's window could not be made, the original ending stays", E.name);
@@ -108,7 +100,7 @@ void endgame_end_play(uint32_t video, const char* name) {
     }
     host_log("endgame", "showing menu/%s.ddf after the credits", E.name);
     E.screen = screen;
-    call_keep(start, screen, NULL, 0, &result);
+    guest_call_keep(start, screen, NULL, 0, &result);
     E.screen = 0;
     jpt_custom_level_end_ending();
 }
