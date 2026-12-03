@@ -30,6 +30,7 @@
 #include "save_preview.h"
 
 #define LEVEL_LOAD_VA GVA(0x004142C0)
+#define NEW_GAME_SCENE GVA(0x00661290)
 #define LOADER_DRAW_VA GVA(0x00415AD0)
 #define SCREEN_MESSAGE_VA GVA(0x00413040)
 #define LOADING_LEVEL_STRING 37u
@@ -592,6 +593,31 @@ static int refused(void) {
     return 1;
 }
 
+/* New Game is the one load the game names by its own static scene string. In a custom session the package's start scene replaces
+ * it. The path is the handler's own local buffer; the name is read through a pointer, so it is kept in guest memory for the run. */
+static int new_game_target(void) {
+    static uint32_t name_slot;
+    char path[MAX_PATH], scene[JPT_CUSTOM_LEVEL_SCENE_CAP];
+    const uint32_t at = MEM32(g_esp + 4);
+    size_t head = 0;
+    if (!jpt_custom_level_active() || MEM32(g_esp + 8) != NEW_GAME_SCENE || !jpt_custom_level_new_game_scene(scene, sizeof scene)) return 1;
+    if (!at || !guest_read_string(at, path, sizeof path)) path[0] = 0;
+    for (size_t i = 0; path[i]; i++)
+        if (path[i] == '\\' || path[i] == '/') head = i + 1;
+    if (!name_slot) name_slot = guest_persist(sizeof scene);
+    if (!path[0] || !name_slot || head + strlen(scene) >= sizeof path) {
+        host_log("custom-level", "New Game: the start scene %s cannot be loaded from %s", scene, path);
+        g_eax = (uint32_t)-1;
+        GUEST_RETURN_STDCALL(2);
+        return 0;
+    }
+    memcpy((char*)ADDR(at) + head, scene, strlen(scene) + 1);
+    memcpy((void*)ADDR(name_slot), scene, strlen(scene) + 1);
+    MEM32(g_esp + 8) = name_slot;
+    host_log("custom-level", "New Game of %s: loading %s", jpt_custom_level_package(), scene);
+    return 1;
+}
+
 static int from_main_menu(void) {
     guest_ui_view_t front;
     return guest_ui_probe(&front) && front.kind == GUEST_WND_MAIN_MENU;
@@ -624,7 +650,7 @@ static void level_load(void) {
         L.level_lifted();
         return;
     }
-    if (refused()) return;
+    if (!new_game_target() || refused()) return;
     if (jpt_custom_level_active()) tell_custom_level();
     begin_level();
     if (fe_host_layer_available()) {

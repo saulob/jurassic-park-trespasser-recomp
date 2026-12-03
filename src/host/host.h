@@ -51,6 +51,7 @@ void shim_CloseHandle(void);
 void shim_GetFileAttributesA(void);
 void shim_FindFirstFileA(void);
 void shim_FindNextFileA(void);
+void shim_FindClose(void);
 void shim_LZOpenFileA(void);
 void shim_LZRead(void);
 void shim_LZSeek(void);

@@ -1814,6 +1814,12 @@
    "votes": 1,
    "where": "src/host/loading_hd.c:37"
   },
+  "00661290": {
+   "class": "data",
+   "to": "006630C0",
+   "votes": 1,
+   "where": "src/host/loading_hd.c:33"
+  },
   "00661298": {
    "class": "data",
    "to": "006630C8",

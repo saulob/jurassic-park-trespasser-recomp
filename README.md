@@ -62,7 +62,7 @@ The launcher's **Custom Levels** page plays community levels and fan missions, o
 2. Select **Custom Levels** in the sidebar.
 3. Choose **Import ZIP / 7z / RAR** or **Import Folder** and select the level package, or **Link External Folder** to play a folder where it is.
 4. Check the status of each level: **Ready** (green), **Limited Compatibility** (yellow) or **Invalid / Unsafe** (red), and open **Compatibility details** for the reasons.
-5. Press **Play** on a Ready level, or **Play Anyway** on a Limited Compatibility level and confirm the warning.
+5. Press **Play** on a Ready level, or **Play Anyway** on a Limited Compatibility level and confirm the warning. The game opens on the main menu of that package, as with a Trespasser CE mod: **New Game** starts what the package's `fm.ini` names (`StartLevel`, as in Trespasser CE; the level you chose for a package without an `fm.ini`), **Load** lists the package's own saves, and the game's Level Select (Ctrl+Shift+Q+W) lists the scenes of the package and of the game.
 
 - **Checked before installing.** Every level of a package is judged on its own: missing files, damaged or unsupported archives, unsupported features and readme instructions are reported per level. A package installs when at least one of its levels is Ready or Limited Compatibility; a package with only Invalid / Unsafe levels, or with an unsafe file, is refused.
 - **Ready** means that the automated compatibility scanner found no known blocking issues. It does not guarantee full gameplay compatibility: most Ready levels have not been played from start to finish in the port.

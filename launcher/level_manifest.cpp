@@ -141,7 +141,7 @@ std::string ManifestJson(const PackageManifest& manifest) {
     json.Text("display_name", a.display_name.empty() ? manifest.package_id : a.display_name);
     json.Text("source_hash", manifest.origin.source_hash).Text("source_type", manifest.origin.source_type).Text("source_name", manifest.origin.source_name);
     json.Text("imported_at", manifest.origin.imported_at ? DateText(manifest.origin.imported_at) : "");
-    json.Text("layout_type", a.layout).Text("mod_root", a.root).Text("start_level", a.start_level).Flag("skip_win_movie", a.skip_win_movie);
+    json.Text("layout_type", a.layout).Text("mod_root", a.root).Text("start_level", a.start_level).Flag("skip_win_movie", a.skip_win_movie).Flag("skip_new_game_movie", a.skip_new_game_movie);
     WriteLevels(json, a);
     json.List("readmes", a.readmes);
     json.Open("configs", '{');
@@ -227,6 +227,7 @@ std::string RuntimeMap(const PackageAnalysis& a, const std::vector<LevelVerdict>
     for (const SessionOverride& o : a.overrides) line("set", {o.key, o.value});
     for (const SessionLimit& l : a.limits) line("limit", {l.key, std::to_string(l.value)});
     if (a.skip_win_movie) line("skip", {"win"});
+    if (a.fm_ini) line("newgame", {a.new_game_start.empty() ? "-" : a.new_game_start, a.skip_new_game_movie ? "0" : "1"});
     if (a.end_game_used) line("endgame", {a.end_game_ddf});
     if (a.ai_activity_ex) line("aiex", {std::to_string(a.ai_activity_ex)});
     const auto numbers = [&map](const char* kind, const std::vector<double>& values) {

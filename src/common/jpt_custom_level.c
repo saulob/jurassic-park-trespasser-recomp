@@ -111,6 +111,9 @@ static struct {
     } script_uses[SCRIPT_REFS_MAX];
     int script_use_count;
     int compat_known, experimental;
+    int new_game_configured;    /* the package has an fm.ini: Trespasser CE's New Game rule holds */
+    const char* new_game_start; /* its StartLevel; empty for Trespasser CE's default, BE.SCN */
+    int new_game_movie;
 } C;
 
 static jpt_custom_level_game_fn s_game;
@@ -145,6 +148,13 @@ static const char* extension(const char* path) {
 }
 
 static int is_scene(const char* path) { return !_stricmp(extension(path), ".scn"); }
+
+static const char* base_name_of(const char* path) {
+    const char* base = path;
+    for (const char* p = path; *p; p++)
+        if (*p == '/' || *p == '\\') base = p + 1;
+    return base;
+}
 
 int jpt_custom_level_scene_name(const char* file_name, int index, char* out, size_t cap) {
     size_t n = strlen(file_name);
@@ -510,6 +520,10 @@ static void map_line(const char* kind, char* rest) {
     } else if (!strcmp(kind, "uses") && a && b && (file = own_file(b)) != NULL && C.script_use_count < SCRIPT_REFS_MAX) {
         C.script_uses[C.script_use_count].scene = a;
         C.script_uses[C.script_use_count++].file = file;
+    } else if (!strcmp(kind, "newgame") && a && b) {
+        C.new_game_configured = 1;
+        C.new_game_start = strcmp(a, "-") ? a : "";
+        C.new_game_movie = strcmp(b, "0") != 0;
     } else if (!strcmp(kind, "skip") && a && !strcmp(a, "win")) {
         C.skip_win = 1;
         C.map_caps |= bit(JPT_LEVEL_CAP_SKIP_ENDING);
@@ -966,13 +980,41 @@ static int ending_file(const char* path, char* out, size_t cap) {
     return !_strnicmp(path, "menu/", 5) && (mapped("", path, out, cap) || mapped("data/", path, out, cap));
 }
 
+static int menu_file(const char* path, char* out, size_t cap) {
+    return mapped("", path, out, cap) || mapped("data/", path, out, cap);
+}
+
+int jpt_custom_level_menu_file(const char* data_relative, char* out, size_t cap) {
+    char path[JPT_CUSTOM_LEVEL_PATH_MAX];
+    return C.active && clean(data_relative, path, sizeof path) && !_strnicmp(path, "menu/", 5) && menu_file(path, out, cap);
+}
+
+int jpt_custom_level_menu_replaced(const char* ddf_name) {
+    char path[JPT_CUSTOM_LEVEL_PATH_MAX], file[JPT_PATH_MAX];
+    return ddf_name && snprintf(path, sizeof path, "menu/%s", ddf_name) < (int)sizeof path && jpt_custom_level_menu_file(path, file, sizeof file);
+}
+
+int jpt_custom_level_new_game_scene(char* name, size_t cap) {
+    const char* start = C.new_game_configured ? C.new_game_start : C.scenes[C.scene].name;
+    int index;
+    if (!C.active || !cap || !start || !*start) return 0;
+    index = scene_index(start);
+    return snprintf(name, cap, "%s", index >= 0 ? C.scenes[index].name : start) < (int)cap;
+}
+
+int jpt_custom_level_skips_new_game_movie(void) { return C.active && C.new_game_configured && !C.new_game_movie; }
+
+int jpt_custom_level_lists_scenes(const char* pattern) {
+    return C.active && pattern && !_stricmp(base_name_of(pattern), "*.scn");
+}
+
 int jpt_custom_level_find(const char* data_relative, char* out, size_t cap) {
     char path[JPT_CUSTOM_LEVEL_PATH_MAX];
     const scene_t* scene;
     if (!C.active || !clean(data_relative, path, sizeof path)) return 0;
     if (C.video[0] && !_stricmp(path, C.video)) return ending_with(path, out, cap);
     if (s_ending_ddf[0] && !_strnicmp(path, "menu/", 5) && ending_file(path, out, cap)) return 1;
-    if (!_strnicmp(path, "menu/", 5)) return loading_picture(path, out, cap);
+    if (!_strnicmp(path, "menu/", 5)) return loading_picture(path, out, cap) || menu_file(path, out, cap);
     if (!strchr(path, '/') && is_scene(path)) {
         int index = scene_index(path);
         return index >= 0 && host_path(C.scenes[index].file, out, cap);

@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <lzexpand.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "audio/audio_policy.h"
@@ -287,11 +288,89 @@ static int listed(const WIN32_FIND_DATAA* found) {
     return 0;
 }
 
+/* The original Level Select in a custom session lists the package's scenes and the game's own that it does not name, by name. */
+#define SCENE_VIEW_HANDLE ((HANDLE)(uintptr_t)0x4C4E4353u)
+static struct {
+    WIN32_FIND_DATAA* entries;
+    int count, next;
+} s_scene_view;
+
+static void scene_view_free(void) {
+    free(s_scene_view.entries);
+    memset(&s_scene_view, 0, sizeof s_scene_view);
+}
+
+static int scene_view_add(const WIN32_FIND_DATAA* entry, int* cap) {
+    if (jpt_content_excluded_name(entry->cFileName)) return 0;
+    for (int i = 0; i < s_scene_view.count; i++)
+        if (!_stricmp(s_scene_view.entries[i].cFileName, entry->cFileName)) return 0;
+    if (s_scene_view.count == *cap) {
+        WIN32_FIND_DATAA* grown = (WIN32_FIND_DATAA*)realloc(s_scene_view.entries, (size_t)(*cap * 2) * sizeof *grown);
+        if (!grown) return 0;
+        s_scene_view.entries = grown;
+        *cap *= 2;
+    }
+    s_scene_view.entries[s_scene_view.count++] = *entry;
+    return 1;
+}
+
+static int scene_view_order(const void* a, const void* b) {
+    return _stricmp(((const WIN32_FIND_DATAA*)a)->cFileName, ((const WIN32_FIND_DATAA*)b)->cFileName);
+}
+
+static int scene_view_open(const char* pattern, WIN32_FIND_DATAA* first, HANDLE* handle) {
+    int cap = 32;
+    WIN32_FIND_DATAA entry;
+    HANDLE h;
+    scene_view_free();
+    s_scene_view.entries = (WIN32_FIND_DATAA*)calloc((size_t)cap, sizeof entry);
+    if (!s_scene_view.entries) return 0;
+    for (int i = 0; i < jpt_custom_level_scene_count(); i++) {
+        char host[MAX_PATH];
+        const char* name = jpt_custom_level_scene_at(i);
+        memset(&entry, 0, sizeof entry);
+        if (jpt_custom_level_find(name, host, sizeof host) && (h = FindFirstFileA(host, &entry)) != INVALID_HANDLE_VALUE) FindClose(h);
+        snprintf(entry.cFileName, sizeof entry.cFileName, "%s", name);
+        scene_view_add(&entry, &cap);
+    }
+    h = FindFirstFileA(pattern, &entry);
+    for (BOOL more = h != INVALID_HANDLE_VALUE; more; more = FindNextFileA(h, &entry))
+        if (!jpt_custom_level_scene_file_name(entry.cFileName)) scene_view_add(&entry, &cap);
+    if (h != INVALID_HANDLE_VALUE) FindClose(h);
+    if (!s_scene_view.count) {
+        scene_view_free();
+        return 0;
+    }
+    qsort(s_scene_view.entries, (size_t)s_scene_view.count, sizeof *s_scene_view.entries, scene_view_order);
+    *first = s_scene_view.entries[s_scene_view.next++];
+    *handle = SCENE_VIEW_HANDLE;
+    return 1;
+}
+
+void shim_FindClose(void) {
+    HANDLE h = (HANDLE)GUEST_PTR(0);
+    BOOL ok = TRUE;
+    if (h == SCENE_VIEW_HANDLE) scene_view_free();
+    else ok = FindClose(h);
+    g_eax = (uint32_t)ok;
+    GUEST_RETURN_STDCALL(1);
+}
+
 void shim_FindFirstFileA(void) {
     const char* pattern = (const char*)GUEST_PTR(0);
     WIN32_FIND_DATAA* found = (WIN32_FIND_DATAA*)GUEST_PTR(1);
-    HANDLE h = FindFirstFileA(pattern, found);
-    DWORD error = GetLastError();
+    HANDLE h;
+    DWORD error;
+    if (jpt_custom_level_lists_scenes(pattern)) {
+        const int listed = scene_view_open(pattern, found, &h);
+        report("FindFirstFileA", pattern, listed, listed ? 0 : ERROR_FILE_NOT_FOUND);
+        SetLastError(listed ? 0 : ERROR_FILE_NOT_FOUND);
+        g_eax = listed ? (uint32_t)(uintptr_t)h : (uint32_t)(uintptr_t)INVALID_HANDLE_VALUE;
+        GUEST_RETURN_STDCALL(2);
+        return;
+    }
+    h = FindFirstFileA(pattern, found);
+    error = GetLastError();
     report("FindFirstFileA", pattern, h != INVALID_HANDLE_VALUE, error);
     if (h == s_save_list) s_save_list = INVALID_HANDLE_VALUE;
     if (h == s_scene_list) s_scene_list = INVALID_HANDLE_VALUE;
@@ -328,7 +407,16 @@ void shim_FindFirstFileA(void) {
 void shim_FindNextFileA(void) {
     HANDLE h = (HANDLE)GUEST_PTR(0);
     WIN32_FIND_DATAA* found = (WIN32_FIND_DATAA*)GUEST_PTR(1);
-    BOOL more = FindNextFileA(h, found);
+    BOOL more;
+    if (h == SCENE_VIEW_HANDLE) {
+        more = s_scene_view.next < s_scene_view.count;
+        if (more) *found = s_scene_view.entries[s_scene_view.next++];
+        else SetLastError(ERROR_NO_MORE_FILES);
+        g_eax = (uint32_t)more;
+        GUEST_RETURN_STDCALL(2);
+        return;
+    }
+    more = FindNextFileA(h, found);
     while (more && h == s_save_list && !listed(found)) more = FindNextFileA(h, found);
     while (more && h == s_scene_list && jpt_content_excluded_name(found->cFileName)) more = FindNextFileA(h, found);
     g_eax = (uint32_t)more;

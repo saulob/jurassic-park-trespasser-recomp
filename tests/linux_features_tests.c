@@ -7,11 +7,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "debug_menu.h"
 #include "debug_menu_panel.h"
 #include "guest_abi.h"
 #include "guest_features.h"
+#include "jpt_custom_level.h"
 #include "jpt_geometry_bridge.h"
 #include "linux_d3d.h"
 #include "jpt_level_session.h"
@@ -417,6 +419,90 @@ static void software_hook(unsigned frame, void* user) {
     console_steps(frame, (state_t*)user);
 }
 
+#define SYNTH_USER "build/linux_features_tests_user"
+#define SYNTH_SCENE "synth.scn"
+#define STARTUP_AGAIN_DISMISS 150
+#define STARTUP_AGAIN_CLICK 250
+#define STARTUP_AGAIN_END 420
+
+typedef struct {
+    unsigned frames;
+    int again; /* New Game is chosen a second time after the first load ended */
+    int menu_front, loaded_before_click;
+    uint32_t world, player;
+} startup_state_t;
+
+static int write_text(const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    fputs(text, f);
+    return fclose(f) == 0;
+}
+
+/* A package of one scene made here, under the test's own user folder. The scene's bytes are not a level: the game refuses it when
+ * New Game asks for it. newgame is the runtime map's "newgame" line (an fm.ini's StartLevel and NewGameMovie), or NULL for a
+ * package without an fm.ini. */
+static int make_synthetic_package(const char* package, const char* newgame) {
+    char dir[256], file[300], map[256];
+    mkdir(SYNTH_USER, 0777);
+    mkdir(SYNTH_USER "/custom_levels", 0777);
+    snprintf(dir, sizeof dir, "%s/custom_levels/%s", SYNTH_USER, package);
+    mkdir(dir, 0777);
+    snprintf(file, sizeof file, "%s/" SYNTH_SCENE, dir);
+    if (!write_text(file, "synthetic scene")) return 0;
+    snprintf(map, sizeof map, "trespasser-runtime 1
+scene " SYNTH_SCENE "
+file data/" SYNTH_SCENE "|" SYNTH_SCENE "
+");
+    if (newgame) snprintf(map + strlen(map), sizeof map - strlen(map), "newgame %s
+", newgame);
+    snprintf(file, sizeof file, "%s/runtime.map", dir);
+    return write_text(file, map);
+}
+
+static void click_new_game(unsigned frame, unsigned first) {
+    if (frame == first) queue_mouse(LX_EV_MOUSE_MOVE, 0);
+    if (frame == first + 2) queue_mouse(LX_EV_MOUSE_BUTTON, 1);
+    if (frame == first + 4) queue_mouse(LX_EV_MOUSE_BUTTON, 0);
+}
+
+static void startup_hook(unsigned frame, void* user) {
+    startup_state_t* s = (startup_state_t*)user;
+    guest_ui_view_t v;
+    if (frame == MENU_FRAMES - 10) {
+        char* log = read_log();
+        s->menu_front = lx_guest_ui_probe(&v) && v.kind == GUEST_WND_MAIN_MENU;
+        s->loaded_before_click = log && (strstr(log, "New Game of") || strstr(log, "begin reason="));
+        free(log);
+    }
+    click_new_game(frame, MENU_FRAMES);
+    if (s->again && frame == MENU_FRAMES + STARTUP_AGAIN_DISMISS) queue_key(0x0D);
+    if (s->again) click_new_game(frame, MENU_FRAMES + STARTUP_AGAIN_CLICK);
+    if (frame == s->frames) {
+        s->world = read32(WORLD_VA);
+        s->player = read32(PLAYER_VA);
+    }
+}
+
+static int listed_scenes(const char* log) {
+    int n = 0;
+    const char* at = log ? strstr(log, "scene listing ") : NULL;
+    return at && sscanf(strstr(at, ": ") ? strstr(at, ": ") + 2 : "", "%d scene(s)", &n) == 1 ? n : -1;
+}
+
+static int occurrences(const char* text, const char* needle) {
+    int n = 0;
+    for (const char* at = text ? strstr(text, needle) : NULL; at; at = strstr(at + strlen(needle), needle)) n++;
+    return n;
+}
+
+static size_t log_size(void) {
+    char* log = read_log();
+    const size_t n = log ? strlen(log) : 0;
+    free(log);
+    return n;
+}
+
 static void write_settings(const char* extra) {
     FILE* f = fopen(SETTINGS_FILE, "wb");
     if (!f) return;
@@ -556,6 +642,79 @@ int main(int argc, char** argv) {
         CHECK(log && strstr(log + log_end, "scene listing") != NULL && strstr(log + log_end, "scene(s), 0 excluded") != NULL,
               "Direct Load enumerated the scene files of data through the host's listing, which left no excluded scene out of the campaign's");
         free(log);
+        o.frame_hook = hook;
+        o.hook_user = &s;
+    }
+
+    /* A custom level opens on its main menu and loads nothing by itself. New Game loads the scene the package names (the launcher's
+     * for a package without an fm.ini, the fm.ini's StartLevel, which may be a scene of the original game), with Skip Intro on or
+     * off; after the load ends the main menu is still the package's and New Game works again; the game's Direct Load lists the
+     * package's scene besides the game's. */
+    {
+        jpt_custom_level_request_t request;
+        startup_state_t st;
+        direct_load_state_t d;
+        int campaign_scenes, package_scenes;
+        memset(&request, 0, sizeof request);
+        snprintf(request.package, sizeof request.package, "synth");
+        snprintf(request.scene, sizeof request.scene, "%s", SYNTH_SCENE);
+        CHECK(make_synthetic_package("synth", NULL) && make_synthetic_package("synthfm", "BE.SCN|1"),
+              "the synthetic packages are written under the test's own user folder");
+        log = read_log();
+        campaign_scenes = listed_scenes(log ? strstr(log, "scene listing") : NULL);
+        free(log);
+        o.custom_level = &request;
+        o.frame_hook = startup_hook;
+        o.hook_user = &st;
+
+        for (int skip = 0; skip < 2; skip++) {
+            memset(&st, 0, sizeof st);
+            st.again = 1;
+            o.frame_limit = st.frames = MENU_FRAMES + STARTUP_AGAIN_END;
+            write_settings(skip ? "skip_intro = on\n" : "");
+            log_end = log_size();
+            lx_boot_headless(&o, &r);
+            CHECK(r.status == LX_BOOT_FRAME_PRESENTED, "the guest starts a custom level (Skip Intro %s): %s (%s)", skip ? "on" : "off",
+                  lx_boot_status_name(r.status), r.detail);
+            CHECK(st.menu_front && !st.loaded_before_click, "the main menu is in front and no scene was loaded before New Game (menu %d, loaded %d)",
+                  st.menu_front, st.loaded_before_click);
+            log = read_log();
+            CHECK(log && strlen(log) >= log_end && occurrences(log + log_end, "New Game of synth: loading " SYNTH_SCENE) >= 2,
+                  "New Game loaded the package's scene, and again after the load ended (Skip Intro %s)", skip ? "on" : "off");
+            CHECK(log && strstr(log + log_end, "scene=BE.SCN") == NULL && strstr(log + log_end, "BE.SCN was not loaded") == NULL,
+                  "the retail Beach was not started for the package (Skip Intro %s)", skip ? "on" : "off");
+            free(log);
+        }
+
+        snprintf(request.package, sizeof request.package, "synthfm");
+        memset(&st, 0, sizeof st);
+        o.frame_limit = st.frames = MENU_FRAMES + LEVEL_FRAMES;
+        write_settings("");
+        log_end = log_size();
+        lx_boot_headless(&o, &r);
+        log = read_log();
+        CHECK(r.status == LX_BOOT_FRAME_PRESENTED && st.world != 0 && st.player != 0,
+              "a StartLevel naming a scene of the original game plays it inside the package's session (%s, world %08X, player %08X)",
+              lx_boot_status_name(r.status), st.world, st.player);
+        CHECK(log && strlen(log) >= log_end && strstr(log + log_end, "New Game of synthfm: loading BE.SCN") != NULL,
+              "New Game loaded the scene the fm.ini names");
+        free(log);
+
+        snprintf(request.package, sizeof request.package, "synth");
+        memset(&d, 0, sizeof d);
+        o.frame_hook = direct_load_hook;
+        o.hook_user = &d;
+        o.frame_limit = d.frames = MENU_FRAMES + 140;
+        log_end = log_size();
+        lx_boot_headless(&o, &r);
+        CHECK(r.status == LX_BOOT_FRAME_PRESENTED && d.front_open == VT_DIRECT_LOAD_116,
+              "Direct Load opens over a custom level's main menu (%s, front %08X)", lx_boot_status_name(r.status), d.front_open);
+        log = read_log();
+        package_scenes = log && strlen(log) >= log_end ? listed_scenes(log + log_end) : -1;
+        CHECK(campaign_scenes > 0 && package_scenes == campaign_scenes + 1,
+              "Direct Load lists the package's scene besides the game's (%d scenes, the campaign's %d)", package_scenes, campaign_scenes);
+        free(log);
+        o.custom_level = NULL;
         o.frame_hook = hook;
         o.hook_user = &s;
     }

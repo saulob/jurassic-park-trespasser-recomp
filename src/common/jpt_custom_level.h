@@ -153,6 +153,20 @@ int jpt_custom_level_hint_strings(char* out, size_t cap);
 /* ActionType 105: a video of the package, by its name below the data folder, answers the game's lookups until NULL; 0 when it has
  * none of that name. */
 int jpt_custom_level_play_video(const char* data_relative);
+/* The package's own file for a menu path below the data folder ("menu/mainscreen.ddf", "menu/newgame.smk"); 0 leaves the
+ * game's. The mod's menu files answer the game's lookups for the whole session, as in Trespasser CE. */
+int jpt_custom_level_menu_file(const char* data_relative, char* out, size_t cap);
+/* 1 when the package supplies the menu DDF of that name ("mainscreen.ddf"). */
+int jpt_custom_level_menu_replaced(const char* ddf_name);
+/* The scene New Game loads in a session, by the name the game loads it as. A package with an fm.ini follows Trespasser CE:
+ * its StartLevel, which may name a scene of the original game; 0 when it has none, and the game's own BE.SCN stands, found
+ * through the package first. Any other package starts the scene the launcher chose. */
+int jpt_custom_level_new_game_scene(char* name, size_t cap);
+/* fm.ini's NewGameMovie=0: menu/newgame is not played. */
+int jpt_custom_level_skips_new_game_movie(void);
+/* 1 for the pattern of the original Level Select's listing ("<folder>\*.scn") while a package is active: the listing is
+ * the package's scenes, then the game's own that the package does not name. */
+int jpt_custom_level_lists_scenes(const char* pattern);
 /* Trespasser CE's EndGameDDF: while the custom ending is on screen, menu\quit.ddf and its pictures are the package's
  * configured file and resources. begin sets "menu/<name>.ddf"; end returns every lookup to the game's own. */
 int jpt_custom_level_begin_ending(const char* name);

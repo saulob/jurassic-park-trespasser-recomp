@@ -892,6 +892,71 @@ static void TestLevelGuides() {
     CHECK(!title[0]);
 }
 
+static std::string NewGameScene() {
+    char scene[JPT_CUSTOM_LEVEL_SCENE_CAP];
+    return jpt_custom_level_new_game_scene(scene, sizeof scene) ? scene : "";
+}
+
+// The mod start of Trespasser CE: the session is active before the game's main menu and loads nothing by itself. New Game follows
+// the package's fm.ini (StartLevel, BE.SCN without one, a scene of the original game when it names one, NewGameMovie), a package
+// without an fm.ini starts the scene chosen in the launcher, the mod's menu files answer for the session and nothing of another
+// package does.
+static void TestModStartup() {
+    const fs::path user = Fresh("startup user");
+    const Files menu{{"Mod/data/menu/mainscreen.ddf", "synthetic main screen"}, {"Mod/data/menu/Back.tga", "synthetic art"}};
+    const Files campaign = Level("Mod/data/", "alpha") + Level("Mod/data/", "beta") + Level("Mod/data/", "gamma") + menu +
+                           Files{{"Mod/fm.ini", "[General]\nStartLevel=beta.scn\nNewGameMovie=0\n"}};
+    const ImportResult modded = Install(user, "Mod", campaign);
+    const ImportResult plain = Install(user, "Plain", Level("Plain/data/", "solo"));
+    const ImportResult unset = Install(user, "Unset", Level("Unset/data/", "one") + Level("Unset/data/", "two") + Files{{"Unset/fm.ini", "[General]\nEndGameDDF=\n"}});
+    const ImportResult retail = Install(user, "Retail", Level("Retail/data/", "own") + Files{{"Retail/fm.ini", "[General]\nStartLevel=AS.SCN\n"}});
+    CHECK(modded.ok() && plain.ok() && unset.ok() && retail.ok());
+
+    CHECK(NewGameScene().empty() && !jpt_custom_level_skips_new_game_movie());
+
+    CHECK(Activate(user, modded.package, "Mod/data/alpha.scn") && jpt_custom_level_active());
+    CHECK(NewGameScene() == "beta.scn" && NewGameScene() == "beta.scn" && jpt_custom_level_skips_new_game_movie());
+    CHECK(Activate(user, modded.package, "Mod/data/beta.scn") && NewGameScene() == jpt_custom_level_scene());
+
+    CHECK(Found(user, modded.package, "menu/mainscreen.ddf") == "Mod/data/menu/mainscreen.ddf");
+    CHECK(Found(user, modded.package, "Menu\\MainScreen.ddf") == "Mod/data/menu/mainscreen.ddf" && Found(user, modded.package, "menu/back.tga") == "Mod/data/menu/Back.tga");
+    CHECK(jpt_custom_level_menu_replaced("mainscreen.ddf") && !jpt_custom_level_menu_replaced("options.ddf") && !jpt_custom_level_menu_replaced(nullptr));
+    CHECK(Found(user, modded.package, "menu/options.ddf").empty() && Found(user, modded.package, "menu/newgame.smk").empty());
+    char file[1024];
+    CHECK(jpt_custom_level_menu_file("menu/mainscreen.ddf", file, sizeof file) && !jpt_custom_level_menu_file("alpha.scn", file, sizeof file) &&
+          !jpt_custom_level_menu_file("menu/../alpha.scn", file, sizeof file));
+
+    CHECK(jpt_custom_level_lists_scenes("S:\\game\\data\\*.scn") && jpt_custom_level_lists_scenes("*.SCN") && !jpt_custom_level_lists_scenes("S:\\game\\data\\be.scn") &&
+          !jpt_custom_level_lists_scenes("S:\\game\\data\\*.grf") && !jpt_custom_level_lists_scenes(nullptr));
+    std::vector<std::string> listed;
+    for (int i = 0; i < jpt_custom_level_scene_count(); i++) listed.push_back(jpt_custom_level_scene_at(i));
+    std::sort(listed.begin(), listed.end());
+    CHECK((listed == std::vector<std::string>{"alpha.scn", "beta.scn", "gamma.scn"}));
+    CHECK(jpt_custom_level_scene_file_name("ALPHA.SCN") != nullptr && jpt_custom_level_scene_file_name("BE.SCN") == nullptr);
+    CHECK(jpt_custom_level_admits("gamma.scn") != JPT_ADMIT_INVALID);
+
+    // A package without an fm.ini starts the scene chosen in the launcher, with the game's movie.
+    CHECK(Activate(user, plain.package, "Plain/data/solo.scn"));
+    CHECK(NewGameScene() == "solo.scn" && !jpt_custom_level_skips_new_game_movie());
+    CHECK(Found(user, plain.package, "menu/mainscreen.ddf").empty() && !jpt_custom_level_menu_replaced("mainscreen.ddf"));
+    CHECK(jpt_custom_level_scene_file_name("beta.scn") == nullptr);
+
+    // An fm.ini without StartLevel is Trespasser CE's BE.SCN, found through the package first: the game's own start stands, and the
+    // scene chosen in the launcher is reached through Level Select.
+    CHECK(Activate(user, unset.package, "Unset/data/two.scn"));
+    CHECK(NewGameScene().empty() && !jpt_custom_level_skips_new_game_movie() && jpt_custom_level_scene_count() == 2);
+
+    // A StartLevel that names a scene of the original game is kept as written.
+    CHECK(Activate(user, retail.package, "Retail/data/own.scn"));
+    CHECK(NewGameScene() == "AS.SCN");
+
+    // Nothing of a session outlives it, and the campaign has none.
+    jpt_custom_level_deactivate();
+    CHECK(NewGameScene().empty() && !jpt_custom_level_skips_new_game_movie() && !jpt_custom_level_lists_scenes("*.scn") &&
+          !jpt_custom_level_menu_replaced("mainscreen.ddf") && !jpt_custom_level_menu_file("menu/mainscreen.ddf", file, sizeof file));
+    CHECK(!Activate(user, "Not a package", "x.scn") && NewGameScene().empty());
+}
+
 int main() {
     const fs::path temp = fs::canonical(fs::temp_directory_path());
     const auto serial = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -912,6 +977,7 @@ int main() {
     TestRestart();
     TestRestartLifecycle();
     TestLevelGuides();
+    TestModStartup();
     std::error_code ec;
     const fs::path scratch = fs::canonical(g_scratch, ec);
     if (!ec && scratch == g_scratch && scratch.parent_path() == temp) fs::remove_all(scratch, ec);

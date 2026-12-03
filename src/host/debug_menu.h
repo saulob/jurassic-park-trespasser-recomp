@@ -23,10 +23,6 @@ int debug_menu_visible(void);
 int debug_menu_blocks_gameplay(void);
 /* The game's modal UI loop, after the gamepad: requested actions run here. */
 void debug_menu_ui_loop(void);
-/* Loads the active custom level on the main menu's first turn, before the menu draws. */
-void debug_menu_start_custom_level(void);
-/* 1 while that level is still to load: a present now would show the main menu. */
-int debug_menu_start_holds_present(void);
 
 /* DEBUG_SAULO: the keys of the two original shortcuts (Ctrl+F11, Ctrl+Shift+Q+W) as the host decided them. held is the
  * keyboard as the game's own GetKeyState and GetAsyncKeyState read it. */

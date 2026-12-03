@@ -237,6 +237,7 @@ const unsigned char jpt_gva_gate[JPT_GVA_COUNT] = {
     0, /* 0x00660B98 */
     0, /* 0x00660BA8 */
     0, /* 0x006610D0 */
+    0, /* 0x00661290 */
     0, /* 0x00661298 */
     0, /* 0x00661570 */
     0, /* 0x00661758 */
@@ -597,6 +598,7 @@ const uint32_t jpt_gva_canonical[JPT_GVA_COUNT] = {
     0x00660B98u,
     0x00660BA8u,
     0x006610D0u,
+    0x00661290u,
     0x00661298u,
     0x00661570u,
     0x00661758u,
@@ -966,6 +968,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x00660B98u,
             0x00660BA8u,
             0x006610D0u,
+            0x00661290u,
             0x00661298u,
             0x00661570u,
             0x00661758u,
@@ -1334,6 +1337,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x006629C0u,
             0x006629D0u,
             0x00662F00u,
+            0x006630C0u,
             0x006630C8u,
             0x0066DAD4u,
             0x0066DB30u,
@@ -1702,6 +1706,7 @@ const jpt_lift_data_t jpt_lift_data[JPT_LIFT_COUNT] = {
             0x006649C0u,
             0x006649D0u,
             0x00664F00u,
+            0x006650C0u,
             0x006650C8u,
             0x0066FB04u,
             0x0066FB60u,

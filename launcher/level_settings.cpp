@@ -192,7 +192,7 @@ const char* SettingUseName(SettingUse use) {
 }
 
 bool IsStructuralSetting(SettingFile file, const IniEntry& entry) {
-    static constexpr const char* kPacks[] = {"StreamTPA", "EffectsTPA", "AmbientTPA", "MenuTPA", "StartLevel", "WinMovie"};
+    static constexpr const char* kPacks[] = {"StreamTPA", "EffectsTPA", "AmbientTPA", "MenuTPA", "StartLevel", "WinMovie", "NewGameMovie"};
     static constexpr const char* kPaths[] = {"FMPath", "ModPaths", "UberModPaths", "ActiveFM"};
     const auto is = [&entry](const char* key) { return SameText(entry.key, key); };
     if (file == SettingFile::kTpModIni) return std::any_of(std::begin(kPaths), std::end(kPaths), is);

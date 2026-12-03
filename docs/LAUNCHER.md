@@ -624,7 +624,8 @@ is not part of this work.
   the main menu (`tpassintro.smk`) and the one after New Game (`newgame.smk`) are not shown. When the game is about to
   play one of them, its own `NoVideo` value reads 1 for that call only, so `CVideoWnd::Play` takes the game's own
   no-video branch and returns as after the video: the main menu, or the level load, follows. The credits, the ending
-  and the Video Test still play. Read when the game starts, so a change in the launcher applies to that run.
+  and the Video Test still play. In a custom level's session the two openings are the package's own when it has them, the game's otherwise, and `NewGameMovie=0` of its
+  `fm.ini` turns the one after New Game off, as in Trespasser CE. Read when the game starts, so a change in the launcher applies to that run.
 - **Video subtitles** (Gameplay; key `video_subtitles`, On by default; a file without the key and Reset all settings
   give On): the spoken lines of `tpassintro.smk`, `newgame.smk` and `win.smk` in the game's language, drawn over the
   picture; `credits.smk` has no dialogue. Only the retail files (size and SHA-256 of their first 64 KiB) get them. Read

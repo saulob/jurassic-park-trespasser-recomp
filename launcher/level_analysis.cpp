@@ -1,6 +1,7 @@
 #include "level_analysis.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -70,6 +71,12 @@ bool IsRuntimeType(const std::string& path) {
     static constexpr const char* kTypes[] = {".scn", ".grf", ".wtd", ".pid", ".swp", ".spz", ".spp", ".asa", ".asb", ".tpa", ".sky", ".ddf",
                                              ".smk", ".bmp", ".tga", ".dds", ".png", ".jpg", ".jpeg", ".gif", ".pcx"};
     return OneOf(PathType(path), kTypes);
+}
+
+// A scene name Trespasser CE can load: no path, 19 characters at most, letters, digits and _ - ~ . .
+bool IsStartSceneName(const std::string& name) {
+    if (name.size() < 5 || name.size() > 19 || LowerAscii(PathType(name)) != ".scn") return false;
+    return std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-' || c == '~' || c == '.'; });
 }
 
 bool IsTpa(const std::string& head) { return head.size() >= 4 && !std::memcmp(head.data(), "\x50\x01\0\0", 4); }
@@ -404,7 +411,7 @@ private:
 
     static bool Active(const std::string& target) {
         const std::string lower = LowerAscii(target), type = PathType(lower);
-        return lower.rfind("data/menu/", 0) != 0 && lower != "data/menu.tpa" && (lower.rfind("data/texhw/", 0) == 0 || type != ".dds");
+        return lower.rfind("data/menu/li_", 0) != 0 && lower != "data/menu.tpa" && (lower.rfind("data/texhw/", 0) == 0 || type != ".dds");
     }
 
     bool AddRuntime(const std::string& target, const std::string& from, Origin origin) {
@@ -584,8 +591,14 @@ private:
         if (fm_ini_.empty()) return;
         if (!ReadText(fm_ini_, kIniLimit, text)) return Warn("config_unreadable", fm_ini_);
         fm_ = ParseIni(text);
+        a_.fm_ini = true;
         if (fm_.malformed) Warn("config_malformed_lines", fm_ini_ + ": " + std::to_string(fm_.malformed));
         if (const IniEntry* start = fm_.Find("General", "StartLevel")) ReadStartLevel(start->value);
+        if (const IniEntry* movie = fm_.Find("General", "NewGameMovie")) {
+            bool on = true;
+            if (ParseIniBool(movie->value, on)) a_.skip_new_game_movie = !on;
+            else Warn("config_invalid_value", fm_ini_ + ": NewGameMovie=" + movie->value);
+        }
         if (const IniEntry* movie = fm_.Find("General", "WinMovie")) {
             bool on = true;
             if (ParseIniBool(movie->value, on)) a_.skip_win_movie = !on;
@@ -607,6 +620,8 @@ private:
 
     void ReadStartLevel(const std::string& value) {
         const std::string name = PathName(TrimmedPath(value));
+        if (IsStartSceneName(name)) a_.new_game_start = name;
+        else Warn("config_invalid_value", fm_ini_ + ": StartLevel=" + value);
         LevelInfo* level = LevelNamed(name);
         if (!level) return Warn("config_start_level_missing", value);
         level->start = true;

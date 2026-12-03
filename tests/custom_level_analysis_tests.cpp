@@ -1154,9 +1154,10 @@ static void TestActivePackage() {
     CHECK(Activate(user, "Town", "MOD/data/MODCITY.scn"));
     CHECK(Added(JPT_LEVEL_TPA_STREAM, 0) == "All.tpa" && Added(JPT_LEVEL_TPA_STREAM, 1) == "-" && Added(JPT_LEVEL_TPA_AMBIENT, 0) == "City.tpa" && Added(JPT_LEVEL_TPA_EFFECTS, 0) == "-");
     CHECK(Found("EFFECTS.TPA") == Tpa({{1, "own"}}) && Found("Ambient.tpa") == "-" && Found("anim/bird.asa") == "bird" && Found("menu/li_other_0.tga") != "-");
-    // A video answers only while an action plays it.
-    CHECK(Found("menu\\scene.smk") == "-" && jpt_custom_level_play_video("menu\\scene.smk") && Found("menu\\scene.smk") == "video" && Found("menu\\other.smk") == "-");
-    CHECK(!jpt_custom_level_play_video(nullptr) && Found("menu\\scene.smk") == "-" && !jpt_custom_level_play_video("menu\\other.smk") && !jpt_custom_level_play_video("..\\scene.smk"));
+    // The package's menu folder answers the game for the whole session, as in Trespasser CE; what it does not have is the game's.
+    CHECK(Found("menu\\scene.smk") == "video" && Found("menu\\mainscreen.ddf") == "menu" && Found("menu\\other.smk") == "-" && jpt_custom_level_menu_replaced("mainscreen.ddf"));
+    CHECK(jpt_custom_level_play_video("menu\\scene.smk") && Found("menu\\scene.smk") == "video" && Found("menu\\other.smk") == "-");
+    CHECK(!jpt_custom_level_play_video(nullptr) && Found("menu\\scene.smk") == "video" && !jpt_custom_level_play_video("menu\\other.smk") && !jpt_custom_level_play_video("..\\scene.smk"));
     CHECK(Setting("dual_stow") == "-" && !jpt_custom_level_skips_ending() && Found("SMStream.tpa") == "-");
     jpt_custom_level_scene_loading("data\\MODSIDE.scn");
     CHECK(Added(JPT_LEVEL_TPA_STREAM, 1) == "Sfi.tpa" && Added(JPT_LEVEL_TPA_AMBIENT, 0) == "-" && Found("menu/li_other_0.tga") == "-");
@@ -1479,8 +1480,8 @@ static void TestCampaignPaths() {
     CHECK(skip_guard != std::string::npos);
     CHECK(skip_guard < scripts.find("MEM32(SAVE_VERSION) < JPT_SCENE_VERSION_SCRIPTS"));
     CHECK(scripts.find("if (!g_alias_entry && jpt_custom_level_active())") < scripts.find("s_lifted();"));
-    CHECK(menu.find("jpt_custom_level_on_end(forget_start);") != std::string::npos);
-    CHECK(loading.find("if (refused()) return;") < loading.find("if (jpt_custom_level_active()) tell_custom_level();"));
+    CHECK(menu.find("debug_menu_start_custom_level") == std::string::npos && menu.find("dm_start_") == std::string::npos);
+    CHECK(loading.find("if (!new_game_target() || refused()) return;") < loading.find("if (jpt_custom_level_active()) tell_custom_level();"));
     CHECK(boot.find("if (status == LX_BOOT_SETUP_FAILED || status == LX_BOOT_DATA_UNAVAILABLE) jpt_custom_level_deactivate();") != std::string::npos);
     // The adaptation and the capabilities have one door each.
     size_t doors = 0;

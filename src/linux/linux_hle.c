@@ -2,6 +2,7 @@
 #include "linux_hle.h"
 #include "missing_textures.h"
 #include "jpt_content_exclusion.h"
+#include "jpt_custom_level.h"
 #include "jpt_level_gate.h"
 #include "engine_mode.h"
 #include "level_abort.h"
@@ -1026,16 +1027,10 @@ typedef struct {
     int count, cap;
     const char* pattern;
     int hidden;
+    int package_scenes; /* the original Level Select's listing of a custom session: the package's scenes lead */
 } find_collect_t;
 
-static void find_visit(const char* name, int is_dir, void* user) {
-    find_collect_t* c = (find_collect_t*)user;
-    (void)is_dir;
-    if (!wildcard_match(c->pattern, name)) return;
-    if (jpt_content_scene_pattern(c->pattern) && jpt_content_excluded_name(name)) {
-        c->hidden++;
-        return;
-    }
+static void find_add(find_collect_t* c, const char* name) {
     if (c->count == c->cap) {
         int cap = c->cap ? c->cap * 2 : 32;
         char** grown = (char**)realloc(c->names, (size_t)cap * sizeof *grown);
@@ -1045,6 +1040,26 @@ static void find_visit(const char* name, int is_dir, void* user) {
     }
     c->names[c->count] = strdup(name);
     if (c->names[c->count]) c->count++;
+}
+
+static void find_visit(const char* name, int is_dir, void* user) {
+    find_collect_t* c = (find_collect_t*)user;
+    (void)is_dir;
+    if (!wildcard_match(c->pattern, name)) return;
+    if (jpt_content_scene_pattern(c->pattern) && jpt_content_excluded_name(name)) {
+        c->hidden++;
+        return;
+    }
+    if (c->package_scenes && jpt_custom_level_scene_file_name(name)) return;
+    find_add(c, name);
+}
+
+static void find_package_scenes(find_collect_t* c) {
+    for (int i = 0; i < jpt_custom_level_scene_count(); i++) {
+        const char* name = jpt_custom_level_scene_at(i);
+        if (jpt_content_excluded_name(name)) c->hidden++;
+        else find_add(c, name);
+    }
 }
 
 static int by_name(const void* x, const void* y) { return strcasecmp(*(char* const*)x, *(char* const*)y); }
@@ -1136,7 +1151,7 @@ static uint32_t find_open(const char* pattern) {
     char dir[JPT_PATH_MAX], host[JPT_PATH_MAX];
     const char* last = pattern;
     handle_t h;
-    find_collect_t c = { NULL, 0, 0, NULL, 0 };
+    find_collect_t c = { NULL, 0, 0, NULL, 0, 0 };
     size_t n;
     uint32_t v;
     if (!pattern || !s_vpath) return set_error(ERROR_INVALID_PARAMETER), INVALID_HANDLE;
@@ -1149,7 +1164,9 @@ static uint32_t find_open(const char* pattern) {
     if (!n) strcpy(dir, ".");
     if (!resolve(dir, 0, host, sizeof host)) return set_error(ERROR_PATH_NOT_FOUND), INVALID_HANDLE;
     c.pattern = last;
+    c.package_scenes = jpt_custom_level_lists_scenes(last);
     if (!jpt_fs_list(host, find_visit, &c)) return set_error(ERROR_PATH_NOT_FOUND), INVALID_HANDLE;
+    if (c.package_scenes) find_package_scenes(&c);
     if (!strcasecmp(last, "SAVEGAME.*")) keep_readable_saves(host, &c);
     if (jpt_content_scene_pattern(last)) lx_log("DEBUG_SAULO", "scene listing %s: %d scene(s), %d excluded scene(s) left out", pattern, c.count, c.hidden);
     if (!c.count) {

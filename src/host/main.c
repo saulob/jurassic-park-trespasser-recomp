@@ -104,6 +104,7 @@ static native32_shim_t s_shims[] = {
     { "GetDiskFreeSpaceA", shim_GetDiskFreeSpaceA },
     { "FindFirstFileA", shim_FindFirstFileA },
     { "FindNextFileA", shim_FindNextFileA },
+    { "FindClose", shim_FindClose },
     { "LZOpenFileA", shim_LZOpenFileA },
     { "LZRead", shim_LZRead },
     { "LZSeek", shim_LZSeek },
@@ -898,7 +899,6 @@ static int host_main(int argc, char** argv) {
     l10n_install();
     menu_audio_install();
     if (!guest_overrides_check()) return HOST_EXIT_SETUP;
-    debug_menu_start_custom_level();
     engine_limits_log(d3dr_hardware(), filter_label(&cfg), cfg.msaa, cfg.vsync);
     level_session_start(version->id, renderer_backend_key(), cfg.language);
     launch_handoff_phase(JPT_HANDOFF_PHASE_WINDOW);

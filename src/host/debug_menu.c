@@ -57,7 +57,6 @@ static struct {
     dm_state_t state;
     dm_world_t world;
     dm_row_t rows[DM_ROWS_MAX];
-    dm_start_t start;
     int was_open;
     dm_menu_t was_menu;
     cp_hud_t hud;
@@ -343,26 +342,6 @@ static int load_level(const char* scene, const guest_ui_view_t* v, uint32_t scra
     return guest_ui_end_window(v, MAIN_MENU_PLAY, 0) == 1;
 }
 
-static void forget_start(void) { memset(&D.start, 0, sizeof D.start); }
-
-void debug_menu_start_custom_level(void) {
-    forget_start();
-    if (!jpt_custom_level_active()) return;
-    jpt_custom_level_on_end(forget_start);
-    if (!dm_start_request(&D.start, jpt_custom_level_scene()))
-        host_log("custom-level", "the game cannot load a scene named %s", jpt_custom_level_scene());
-}
-
-int debug_menu_start_holds_present(void) { return dm_start_holds_present(&D.start, jpt_time_ms()); }
-
-static void start_level(const guest_ui_view_t* v, uint32_t scratch) {
-    char scene[DM_SCENE_MAX];
-    if (!dm_start_due(&D.start, D.world.place, scene)) return;
-    cheats_suspend();
-    host_log("custom-level", "loading %s of %s", scene, jpt_custom_level_package());
-    if (!load_level(scene, v, scratch)) host_log("custom-level", "%s could not be loaded", scene);
-}
-
 static dm_item_t action_item(dm_action_kind_t kind) {
     switch (kind) {
     case DM_ACT_LOAD_LEVEL: return DM_LEVEL_SELECT;
@@ -524,7 +503,6 @@ void debug_menu_ui_loop(void) {
     sample_console(&v, D.world.place);
     trace_direct_load(&v);
     dm_world_seen(&D.state, &D.world);
-    start_level(&v, scratch);
     if (dm_take(&D.state, &action)) run(&action, &v, scratch, now);
     {
         int64_t section = perf_section_begin();

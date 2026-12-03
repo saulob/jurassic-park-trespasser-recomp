@@ -396,11 +396,22 @@ game's own `.asb`, `.gop` and `Map` files are refused.
 - Sound files: one virtual file per handle (`src/host/stream_vfile.*`, `src/host/tpa_merge.*`); the corrected captions and the
   restored audio stay under the added samples.
 
-The scene is loaded by the same calls as Level Select (Direct Load) on the main menu's first turn, when the engine is ready and
-before the menu has drawn. Nothing is presented until then (5 seconds at most), so the loading screen is the first picture. The
-opening video is skipped for that run. Saves and level swap files go to `<saves>\custom_levels\<package>`, for a linked package as for
-an imported one (never into its folder); the game's own settings stay the version's. A scene whose name the game cannot keep in a save (more than 16 characters, or other than letters,
-digits, `_` and `-`) is loaded as `LEVELn.SCN`.
+Play starts the game as Trespasser CE starts a mod: the package is active before anything of the game is read, and the game opens on
+its main menu. Nothing is loaded until the player asks; the scene is never started by the launcher or the host.
+Saves and level swap files go to `<saves>\custom_levels\<package>`, for a linked package as for
+an imported one (never into its folder), from the main menu on; the game's own settings stay the version's. A scene whose name the game
+cannot keep in a save (more than 16 characters, or other than letters, digits, `_` and `-`) is loaded as `LEVELn.SCN`.
+
+| Main menu | In a package's session |
+|---|---|
+| menu files | the package's `menu` folder answers the game's lookups for the whole session (`mainscreen.ddf`, its pictures, buttons and videos); a file it does not have is the game's own. The package's menu is shown as drawn: the port's translated labels are for the game's pictures only, and a menu the port's HD layer cannot read is shown as the game draws it |
+| **New Game** | follows Trespasser CE, which reads `fm.ini` at that moment: `StartLevel` is the scene it loads, and `BE.SCN` when there is none, found through the package first, so a mission without a `StartLevel` starts the game's Beach unless it has a `be.scn` of its own; a `StartLevel` may also name a scene of the original game. A package without an `fm.ini` (a loose level or a `data` folder) starts the level chosen in the launcher. The game's own loading screen and level start are used. `menu/newgame` is played unless `NewGameMovie=0` is set in the `fm.ini` or **Skip Intro** is on; a package's own `menu/newgame.smk` replaces the game's. Only the game's New Game is redirected: Load, Restart Level, a level a trigger loads and Level Select are not. Returning to the main menu and choosing **New Game** again starts it again |
+| **Load** | lists and reads the package's saves only; the campaign's and those of other packages are never in the list |
+| Level Select (Ctrl+Shift+Q+W, or the package's own Level Select button) | the game's own Direct Load window. It lists every scene of the folders the game searches, as Trespasser CE does: the package's first, then the game's own that the package does not name, without repeats; a scene of another package is never listed. Scenes that the Content Author Requests exclude are not listed |
+| **Quit to Main Menu**, the end of the mission | back to the package's main menu, with its files, saves and settings; the session ends only when the game does |
+
+Levels that are `LIMITED COMPATIBILITY` or `INVALID / UNSAFE` are admitted at every load as before ([Before Play](#before-play)), so New Game
+and Level Select cannot start what Play would not.
 
 A package that names its `StartLevel` is one row, which starts it; its other scenes stay installed for the mission's own
 transitions. Any other package has a row for each playable level. `Installed levels (N)` counts the rows.
@@ -496,8 +507,8 @@ game's 7 (`src/host/ai_vocals.c`), and `RNE/default.ini`, the rain's particles. 
 a readme requires ATX refuses nothing by itself. A package it says so of is refused for what neither the port nor Trespasser CE has:
 `JMP/<level>.ini`, `SPT/<level>.ini`, plugins, and rules of the game changed in its own `ATXconfig.ini`.
 
-Menus, menu sounds and videos that no action plays are kept in a package and not used: the launcher and the game's Level Select start every level of a
-package, and a session starts in its level. `tools/custom-level-compatibility.ps1` prints and
+Menu files and the videos of the menu folder answer the game while the package is active ([Play](#play)); menu sounds (`MenuTPA`) and
+videos that no action or menu plays are kept in a package and not used. `tools/custom-level-compatibility.ps1` prints and
 writes the state of a whole folder of packages; it refuses a folder of the development corpus, whose exclusions only
 `tools/community_level_compatibility.py` applies ([PROVENANCE](PROVENANCE.md)).
 

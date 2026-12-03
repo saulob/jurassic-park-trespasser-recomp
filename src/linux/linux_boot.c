@@ -345,7 +345,6 @@ lx_boot_status_t lx_boot_headless(const lx_boot_options_t* o, lx_boot_result_t* 
         r->overrides_installed = counts_now.installed;
         r->overrides_required = counts_now.required_installed;
         lx_user32_set_ui_loop(lx_host_ui_loop);
-        debug_menu_start_custom_level();
     }
     if (!lx_modules_bind(&r->module_imports, &r->module_imports_implemented))
         return finish(r, LX_BOOT_SETUP_FAILED, "a guest module's imports cannot be bound");

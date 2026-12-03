@@ -130,6 +130,9 @@ struct PackageAnalysis {
     std::string display_name;
     std::string start_level; // a path of the package
     bool skip_win_movie = false;
+    bool fm_ini = false;           // the package has an fm.ini: Trespasser CE's New Game rule applies to it
+    std::string new_game_start;    // fm.ini's StartLevel as written, whether the package has that scene or not
+    bool skip_new_game_movie = false; // fm.ini's NewGameMovie=0
     std::string end_game_ddf;   // fm.ini's EndGameDDF name, empty when it has none
     bool end_game_used = false; // a level ends the game, or a script signals its completion
     unsigned ai_activity_ex = 0; // EnableAiActivityEx's bit mask from the package's trespasser.ini
