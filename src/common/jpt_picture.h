@@ -24,6 +24,8 @@ typedef struct {
 /* 0 leaves out empty. */
 int jpt_picture_decode(const void* bytes, size_t size, jpt_picture_t* out);
 int jpt_picture_load(const char* host_path, jpt_picture_t* out);
+/* ATX map bitmaps carry the exact file size in their BMP header. */
+int jpt_picture_load_map(const char* host_path, jpt_picture_t* out);
 void jpt_picture_free(jpt_picture_t* picture);
 
 /* Makes the levels down to 1 x 1 that the file did not have; cutout: alpha is on or off, never in between. */

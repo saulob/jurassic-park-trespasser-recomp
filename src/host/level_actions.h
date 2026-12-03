@@ -10,6 +10,8 @@
 /* Nothing is hooked in the original game's own session. */
 int level_actions_install(void);
 void level_actions_step(void);
+/* The section passed to the engine's object Load, before an attached action consumes its part. */
+void level_actions_scene_object(uint32_t object, uint32_t at, int version);
 /* CE's Teleport of a script: the object of that unique handle placed through the engine's teleport action. */
 int level_actions_teleport(uint32_t handle, const float position[3], const float rotation[4]);
 /* CE's MoveWithFixedVelocity: the fixed velocity of action 110, kept in saves; 0 when the object has no physics or already

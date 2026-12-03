@@ -40,8 +40,8 @@ enum {
     LA_RELOAD_GUNS = 121
 };
 
-/* Whether ATX or Trespasser CE gives a trigger an action for the type, and the bytes CE's scenes of that version keep of it. */
 int la_creates(int type);
+/* Fixed-length action records in CE scenes. Scripted records are variable-length. */
 uint32_t la_scene_bytes(int type, int scene_version);
 
 /* The game's speed: 101 sets it, 100 lays a slower one over it for a while. */
@@ -76,6 +76,7 @@ int la_hint_lookup(const char* strings, size_t size, const char* key, char* out,
 
 /* 103: the rounds a gun gets. */
 int la_reload_rounds(int ammo, int alt_count, int most);
+int la_standalone_rounds(int ammo, int alt_count, int most);
 
 /* 114: the group a draw falls on, -1 without any weight. */
 int la_pick_group(const int* weights, int count, uint32_t draw);

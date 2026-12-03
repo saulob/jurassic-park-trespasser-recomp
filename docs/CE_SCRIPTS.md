@@ -331,6 +331,8 @@ the handler is not refused for it.
 
 ### Action scripts (ActionType 99)
 
+See [the ActionType 99 reference](CE_ATX_ACTIONS.md#99-scripted-action) for the original CE evidence, the trigger properties and an authoring example.
+
 A trigger's action 99 is an instance of the class its `ScriptAT` names, derived from `ActionType`. The host reads each world file
 before the engine does and keeps the properties of every action 99 group (`Action00`, `Action01`, ... of a trigger in order, or the
 trigger's own values when it has none, as the engine's trigger reads them); the trigger factory hands the action's to the session.
@@ -339,9 +341,9 @@ trigger's own values when it has none, as the engine's trigger reads them); the 
   as its object. Only there `GetPropInt`, `GetPropFloat`, `GetPropBool` (with or without a default), `GetPropString` (without one,
   as Trespasser CE 0x005D0270),
   `BeginPropGroup` and `EndPropGroup` read the action's properties; a symbol is one of CE's 401 `ESymbolType` constants
-  (`esTActionSample`, `esScriptP00` + n, ...), the name of one, or a property's own name. A property of another type answers as a
+  (`esTActionSample`, `esScriptP00` + n, ...), the name of one, or a registered property name. A property of another type answers as a
   missing one. Elsewhere they are a script error.
-* Then the save's `nvram`, then `OnPostLoad(bSaveGame)`.
+* Then the save's `nvram`, then `OnPostLoad(bSaveGame)`. `OnPrepareSave()` can update `nvram` before it is serialized.
 * `Run()` when the trigger fires it; a start trigger that fires during the load runs it after the scripts' `OnScriptInit`, before
   `OnLevelStart`, as CE's order has it.
 * `OnSimStep(seconds)` while `ActivateSimStep(true)` holds; `bIsSimStepActive()`.

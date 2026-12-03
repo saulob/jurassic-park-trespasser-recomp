@@ -3,6 +3,7 @@
 #include "active_profile.h"
 
 #include <math.h>
+#include <setjmp.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -15,8 +16,10 @@
 #include <string.h>
 
 #include "guest_abi.h"
+#include "guest_features.h"
 #include "host_code.h"
 #include "jpt_custom_level.h"
+#include "jpt_fs.h"
 #include "jpt_level_scripts.h"
 #include "jpt_save.h"
 #include "level_actions.h"
@@ -50,10 +53,11 @@ uint32_t g_icall_trace[ICALL_TRACE_SIZE], g_icall_from[ICALL_TRACE_SIZE], g_ical
 
 static unsigned long g_checks, g_failures;
 static const char* g_profile = "en-116";
-static char g_temp_hint[512], g_temp_map[512];
+static char g_temp_dir[512], g_temp_hint[JPT_PATH_MAX], g_temp_map[JPT_PATH_MAX], g_temp_replacement[JPT_PATH_MAX], g_temp_invalid[JPT_PATH_MAX];
 static int g_session, g_full_restart, g_scene_version;
+static uint32_t g_scene_object_id, g_scene_object_bytes;
 static uint32_t g_types;
-static char g_hint_file[260];
+static char g_hint_file[JPT_PATH_MAX];
 
 #define CHECK(c)                                          \
     do {                                                  \
@@ -84,11 +88,20 @@ static int logged(const char* text) {
 }
 int jpt_custom_level_active(void) { return g_session; }
 int jpt_custom_level_action(int type) { return g_session && type >= 99 && type <= 121 && (g_types >> (type - 99) & 1u); }
-int jpt_custom_level_requires(jpt_level_cap_t cap) { return g_session && cap == JPT_LEVEL_CAP_FULL_RESTART && g_full_restart; }
+int jpt_custom_level_requires(jpt_level_cap_t cap) {
+    return g_session && ((cap == JPT_LEVEL_CAP_FULL_RESTART && g_full_restart) ||
+                         (cap == JPT_LEVEL_CAP_SCRIPT_STATE && g_scene_version >= 26));
+}
 int jpt_custom_level_scene_version(void) { return g_scene_version; }
+uint32_t jpt_custom_level_scene_object_size(uint32_t id) { return id == g_scene_object_id ? g_scene_object_bytes : 0; }
 int jpt_custom_level_hint_strings(char* out, size_t cap) { return g_hint_file[0] ? snprintf(out, cap, "%s", g_hint_file) > 0 : 0; }
-static char g_map_file[260];
-int jpt_custom_level_map(const char* name, char* out, size_t cap) { return !strcmp(name, "map.bmp") && g_map_file[0] ? snprintf(out, cap, "%s", g_map_file) > 0 : 0; }
+int jpt_custom_level_map(const char* name, char* out, size_t cap) {
+    if (!strcmp(name, "map.bmp")) return snprintf(out, cap, "%s", g_temp_map) > 0;
+    if (!strcmp(name, "replacement.bmp")) return snprintf(out, cap, "%s", g_temp_replacement) > 0;
+    if (!strcmp(name, "invalid.bmp")) return snprintf(out, cap, "%s", g_temp_invalid) > 0;
+    if (!strcmp(name, "unreadable.bmp")) return snprintf(out, cap, "%s", g_temp_dir) > 0;
+    return 0;
+}
 int jpt_custom_level_find(const char* name, char* out, size_t cap) { return (void)out, (void)cap, g_session && (!strcmp(name, "own.scn") || !strcmp(name, "other.scn")); }
 const char* jpt_custom_level_cap_name(jpt_level_cap_t cap) { return cap == JPT_LEVEL_CAP_FULL_RESTART ? "full_restart" : "other"; }
 const char* jpt_custom_level_package(void) { return "Package"; }
@@ -164,12 +177,24 @@ size_t jpt_save_read_state(const char* path, uint8_t* out, size_t cap) {
     return g_saved_size;
 }
 
-int guest_read32(uint32_t va, uint32_t* out) { return va >= WINDOW_LO && va < WINDOW_HI ? (*out = MEM32(va), 1) : 0; }
+int guest_read32(uint32_t va, uint32_t* out) {
+    if (va < WINDOW_LO || va > WINDOW_HI - 4u) return 0;
+    memcpy(out, (const void*)ADDR(va), 4);
+    return 1;
+}
 int guest_read_string(uint32_t va, char* out, int cap) { return snprintf(out, (size_t)cap, "%s", (const char*)ADDR(va)) >= 0; }
 int guest_host_path(const char* path, char* out, size_t cap) { return snprintf(out, cap, "%s", path) > 0; }
 uint32_t guest_scratch(unsigned slot, uint32_t size) { return (void)slot, size <= 2048u ? SCRATCH_AT : 0; }
 
-static recomp_func_t g_factory, g_start, g_load, g_save, g_load_world, g_restart;
+static jmp_buf g_bad_scene;
+static int g_expect_bad_scene;
+void host_stop_level(const char* message) {
+    if (g_expect_bad_scene) longjmp(g_bad_scene, 1);
+    fprintf(stderr, "Unexpected load failure: %s\n", message);
+    exit(2);
+}
+
+static recomp_func_t g_factory, g_start, g_load, g_save, g_load_world, g_restart, g_object_load;
 static unsigned g_lifted_starts, g_lifted_loads, g_lifted_restarts, g_worlds;
 static int g_world_triggers, g_world_result;
 static void lifted_factory(void) { g_esp += 4; }
@@ -257,6 +282,7 @@ int guest_override_install(uint32_t va, recomp_func_t replacement, recomp_func_t
     else if (va == GVA(0x00467BE0)) g_save = replacement, *lifted = lifted_load;
     else if (va == GVA(0x00606630)) g_load_world = replacement, *lifted = lifted_load_world;
     else if (va == GVA(0x00414480)) g_restart = replacement, *lifted = lifted_restart;
+    else if (va == GVA(0x00614F50)) g_object_load = replacement, *lifted = lifted_load;
     else return 0;
     return 1;
 }
@@ -515,6 +541,7 @@ static void fresh(uint32_t types) {
     g_heap = HEAP;
     memset((void*)ADDR(TRIGGER), 0, 0x200);
     g_session = 1, g_types = types, g_full_restart = 0, g_scene_version = 0, g_saved_size = 0, g_hint_file[0] = 0;
+    g_scene_object_id = g_scene_object_bytes = 0;
     memset(&W, 0, sizeof W);
     level_session_start(g_profile, "d3d11", "en");
     MEM32(GVA(0x0073F444)) = 0x00700100u;
@@ -540,6 +567,15 @@ static void build_level(void) {
 }
 
 /* ---- tests ---- */
+
+static int write_fixture(const char* path, const void* bytes, size_t size) {
+    FILE* file = fopen(path, "wb");
+    int written, closed;
+    if (!file) return 0;
+    written = fwrite(bytes, 1, size, file) == size;
+    closed = fclose(file) == 0;
+    return written && closed;
+}
 
 static void test_retail_session(void) {
     g_session = 0;
@@ -618,7 +654,6 @@ static void test_hint(void) {
     char text[64];
     const char* strings = "; comment\r\nHINT1=\"The first\"\r\n\"Look around. Now\" = \"Olha em volta\"\r\nBROKEN=no\r\n";
     uint32_t a, b;
-    FILE* f;
     fresh(BIT(106));
     new_group(LA_HINT);
     put_string(SYM(404), "Look around.");
@@ -633,12 +668,9 @@ static void test_hint(void) {
     start(a);
     CHECK(level_actions_hint(18007, text, sizeof text) && !strcmp(text, "Look around. Now") && !level_actions_hint(18008, text, sizeof text));
     CHECK(MEM32(GVA(0x0066F01C)) == 7);
-    f = fopen(g_temp_hint, "wb");
-    fwrite(strings, 1, strlen(strings), f);
-    fclose(f);
+    CHECK(write_fixture(g_temp_hint, strings, strlen(strings)));
     strcpy(g_hint_file, g_temp_hint);
     CHECK(level_actions_hint(18007, text, sizeof text) && !strcmp(text, "Olha em volta"));
-    remove(g_temp_hint);
     g_hint_file[0] = 0;
     /* The game's own hint takes its place. */
     g_lifted_starts = 0;
@@ -867,46 +899,70 @@ static void test_particles(void) {
     CHECK(fabsf(forward[0] + 1.0f) < 1e-5f && fabsf(forward[1]) < 1e-5f);
 }
 
+static uint32_t map_action(const char* sample, float right) {
+    new_group(LA_MAP);
+    if (sample) put_string(SYM(404), sample);
+    put_float(SYM(423), -100.0f), put_float(SYM(424), 200.0f);
+    put_float(SYM(490), right), put_float(SYM(491), -200.0f);
+    return add(g_group);
+}
+
 static void test_map(void) {
     uint8_t bmp[54 + 4 * 4 * 3] = { 'B', 'M' };
     const minimap_picture_t* map;
     minimap_frame_t frame;
     minimap_point_t points[MM_CLIP_MAX];
-    uint32_t a;
+    uint32_t a, serial;
     la_state_t state;
-    FILE* f;
-    bmp[10] = 54, bmp[14] = 40, bmp[18] = 4, bmp[22] = 4, bmp[26] = 1, bmp[28] = 24;
+    const char* const skipped[] = { NULL, "", "gone.bmp", "unreadable.bmp", "invalid.bmp" };
+    bmp[2] = (uint8_t)sizeof bmp, bmp[10] = 54, bmp[14] = 40, bmp[18] = 4, bmp[22] = 4, bmp[26] = 1, bmp[28] = 24;
     for (int i = 0; i < 16; i++) bmp[54 + i * 3 + (i < 8 ? 0 : 2)] = 255;
-    f = fopen(g_temp_map, "wb");
-    fwrite(bmp, 1, sizeof bmp, f);
-    fclose(f);
+    CHECK(write_fixture(g_temp_map, bmp, sizeof bmp));
+    CHECK(write_fixture(g_temp_invalid, bmp, sizeof bmp - 1u));
+    memset(bmp + 54, 0, sizeof bmp - 54);
+    for (int i = 0; i < 16; i++) bmp[54 + i * 3 + 1] = 255;
+    CHECK(write_fixture(g_temp_replacement, bmp, sizeof bmp));
     fresh(BIT(102));
-    strcpy(g_map_file, g_temp_map);
-    new_group(LA_MAP);
-    put_string(SYM(404), "map.bmp\" ignored");
-    put_float(SYM(423), -100.0f), put_float(SYM(424), 200.0f), put_float(SYM(490), 100.0f), put_float(SYM(491), -200.0f);
-    a = add(g_group);
+    a = map_action("map.bmp\" ignored", 100.0f);
     CHECK(!level_actions_map());
     start(a);
     map = level_actions_map();
     CHECK(map && map->cols == 4 && map->rows == 4 && map->x0 == -100.0f && map->y0 == 200.0f && map->x1 == 100.0f && map->y1 == -200.0f && map->cells[0] == 0xFFFF0000u && map->cells[15] == 0xFF0000FFu);
     minimap_frame(&frame, 100.0f, 100.0f, 50.0f, 0.0f, 0.0f, 1.0f);
     CHECK(map && minimap_picture_run(&frame, map, 1, 0, 4, points) >= 3 && !minimap_picture_run(&frame, &(minimap_picture_t){ 5000.0f, 10.0f, 6000.0f, 0.0f, 1, 1, map->cells, 0 }, 0, 0, 1, points));
+    serial = map ? map->serial : 0;
+    start(map_action("replacement.bmp", 250.0f));
+    map = level_actions_map();
+    CHECK(map && map->serial != serial && map->x1 == 250.0f && map->cells[0] == 0xFF00FF00u);
+    serial = map ? map->serial : 0;
+    for (size_t i = 0; i < sizeof skipped / sizeof *skipped; i++) {
+        start(map_action(skipped[i], 900.0f));
+        map = level_actions_map();
+        CHECK(map && map->serial == serial && map->x1 == 250.0f && map->cells[0] == 0xFF00FF00u);
+    }
+    bmp[2] = 0;
+    CHECK(write_fixture(g_temp_invalid, bmp, sizeof bmp));
+    start(map_action("invalid.bmp", 900.0f));
+    map = level_actions_map();
+    CHECK(map && map->serial == serial && map->x1 == 250.0f && map->cells[0] == 0xFF00FF00u);
+    bmp[2] = (uint8_t)sizeof bmp, bmp[28] = 0;
+    CHECK(write_fixture(g_temp_invalid, bmp, sizeof bmp));
+    start(map_action("invalid.bmp", 900.0f));
+    map = level_actions_map();
+    CHECK(map && map->serial == serial && map->x1 == 250.0f && map->cells[0] == 0xFF00FF00u);
+    start(map_action("map.bmp", -100.0f));
+    map = level_actions_map();
+    CHECK(map && map->serial == serial && map->x1 == 250.0f && map->cells[0] == 0xFF00FF00u);
     g_saved_size = g_write_state(g_saved, sizeof g_saved);
-    CHECK(la_state_read(&state, g_saved, g_saved_size) && !strcmp(state.map, "map.bmp") && state.map_corners[3] == -200.0f);
+    CHECK(la_state_read(&state, g_saved, g_saved_size) && !strcmp(state.map, "replacement.bmp") && state.map_corners[2] == 250.0f);
     load_world("C:\\data\\own.scn", 0);
     CHECK(!level_actions_map());
     load_world("D:\\SAVEGAME.001", 0);
-    CHECK(level_actions_map());
-    remove("level_actions_map.bmp");
-    new_group(LA_MAP);
-    put_string(SYM(404), "gone.bmp");
-    start(add(g_group));
-    CHECK(!level_actions_map());
+    map = level_actions_map();
+    CHECK(map && map->x1 == 250.0f && map->cells[0] == 0xFF00FF00u);
     g_session = 0;
     CHECK(!level_actions_map());
     g_session = 1;
-    g_map_file[0] = 0;
 }
 
 static float floats_at(uint32_t at) {
@@ -1361,6 +1417,98 @@ static void test_scripted(void) {
     CHECK(g_script_actions == 3);
 }
 
+static void expect_bad_scripted_scene(uint32_t action, uint32_t at) {
+    g_eax = 0x12345678u;
+    g_expect_bad_scene = 1;
+    if (setjmp(g_bad_scene) == 0) {
+        enter(g_load, action, 1, at);
+        CHECK(0);
+    }
+    g_expect_bad_scene = 0;
+    CHECK(g_eax == 0x12345678u);
+}
+
+static void test_scripted_scene(void) {
+    uint32_t scripted, health, section, at, next;
+    const uint32_t saved_runs = 2;
+    la_state_t state;
+    if (g_end) g_end();
+    fresh(BIT(99) | BIT(104));
+    scene_scripts_install();
+    if (!g_object_load) {
+        CHECK(g_object_load);
+        return;
+    }
+    new_group(LA_SCRIPTED), scripted = add(g_group);
+    new_group(LA_HEALTH), put_bool(SYM(416), 1), health = add(g_group);
+    section = alloc(64);
+    g_scene_version = 26;
+    MEM32(GVA(0x00665130)) = 26;
+    MEM32(TRIGGER + 0x2C) = g_scene_object_id = 0xA1B2C3u;
+    enter(g_object_load, TRIGGER, 1, section);
+    CHECK(g_eax == section + 8u && g_esp == STACK_TOP);
+    at = section + 8u;
+
+    g_scene_object_bytes = 16;
+    MEM32(at) = 6, MEM32(at + 4u) = 2;
+    enter(g_load, scripted, 1, at);
+    CHECK(g_eax == at + 4u && g_esp == STACK_TOP);
+    enter(g_load, health, 1, g_eax);
+    CHECK(g_eax == section + 16u);
+    g_saved_size = g_write_state(g_saved, sizeof g_saved);
+    CHECK(la_state_read(&state, g_saved, g_saved_size) && state.run_count == 2 && state.runs[1] == 1);
+
+    g_scene_object_bytes = 28;
+    MEM32(at) = 1, MEM32(at + 4u) = 8, MEM32(at + 8u) = 0xCAFEu, MEM32(at + 12u) = UINT32_MAX;
+    MEM32(at + 16u) = 0;
+    enter(g_load, scripted, 1, at);
+    CHECK(g_eax == at + 16u && g_esp == STACK_TOP);
+    enter(g_load, health, 1, g_eax);
+    CHECK(g_eax == section + 28u);
+    g_saved_size = g_write_state(g_saved, sizeof g_saved);
+    CHECK(la_state_read(&state, g_saved, g_saved_size) && state.run_count == 2 && state.runs[1] == 0);
+
+    g_scene_object_bytes = 29;
+    next = at + 13u;
+    MEM32(at + 4u) = 5;
+    memset((void*)ADDR(next - 4u), 0xFF, 4);
+    memset((void*)ADDR(next), 0, 4);
+    memcpy((void*)ADDR(next + 4u), &saved_runs, sizeof saved_runs);
+    enter(g_load, scripted, 1, at);
+    CHECK(g_eax == next && g_esp == STACK_TOP);
+    enter(g_load, scripted, 1, next);
+    CHECK(g_eax == section + 25u);
+    enter(g_load, health, 1, g_eax);
+    CHECK(g_eax == section + 29u);
+    g_saved_size = g_write_state(g_saved, sizeof g_saved);
+    CHECK(la_state_read(&state, g_saved, g_saved_size) && state.run_count == 2 && state.runs[1] == 1);
+
+    g_scene_object_bytes = 11;
+    expect_bad_scripted_scene(scripted, at);
+    g_scene_object_bytes = 15;
+    expect_bad_scripted_scene(scripted, at);
+    g_scene_object_bytes = 20;
+    expect_bad_scripted_scene(scripted, at);
+    g_scene_object_bytes = 64;
+    MEM32(at + 4u) = UINT32_MAX;
+    expect_bad_scripted_scene(scripted, at);
+    MEM32(at + 4u) = 0;
+    expect_bad_scripted_scene(scripted, at);
+    MEM32(at + 4u) = 4, MEM32(at + 8u) = 0;
+    expect_bad_scripted_scene(scripted, at);
+    MEM32(at + 8u) = UINT32_MAX;
+    enter(g_object_load, TRIGGER + 0x400, 1, section);
+    expect_bad_scripted_scene(scripted, at);
+
+    MEM32(GVA(0x00665130)) = 22;
+    enter(g_object_load, TRIGGER, 1, section);
+    CHECK(g_eax == section + 4u && g_esp == STACK_TOP);
+    enter(g_load, scripted, 1, g_eax);
+    CHECK(g_eax == section + 4u && g_esp == STACK_TOP);
+    enter(g_save, scripted, 1, at);
+    CHECK(g_eax == at && g_esp == STACK_TOP && MEM32(at) == 1u);
+}
+
 static void test_trigger(void) {
     uint32_t other, loops, again, off, loop;
     fresh(BIT(120));
@@ -1392,7 +1540,11 @@ static void test_trigger(void) {
 
 static void test_reload_guns(void) {
     uint32_t gun, other, a;
-    fresh(BIT(121));
+    static const struct { int max_ammo, alt_ammo, expected; } cases[] = {
+        { 12, 2, 10 }, { 12, -2, 14 }, { 12, 12, 0 }, { 12, 13, 0 },
+        { INT32_MAX, 0, INT32_MAX }, { INT32_MAX, INT32_MIN, INT32_MAX }, { 0, INT32_MAX, 0 }
+    };
+    fresh(BIT(121) | BIT(115));
     gun = instance("Gun", 0, 0, 0, GVA(0x0064A274));
     other = instance("Other", 0, 0, 0, GVA(0x0064A274));
     instance("Crate", 0, 0, 0, 0x00645000u);
@@ -1408,6 +1560,18 @@ static void test_reload_guns(void) {
     new_group(LA_RELOAD_GUNS), put_int(SYM(1194), 1);
     start(add(g_group));
     CHECK(MEM32(gun + 0x6C) == 1);
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        MEM32(gun + 0x68) = (uint32_t)cases[i].max_ammo;
+        new_group(LA_RELOAD_GUNS), put_int(SYM(1194), -2), put_int(SYM(1198), cases[i].alt_ammo), put_string(SYM_A(0), "Gun");
+        start(add(g_group));
+        CHECK(MEM32(gun + 0x6C) == (uint32_t)cases[i].expected);
+    }
+    new_group(LA_USE), put_string(SYM(38), "Gun"), put_bool(SYM(404), 1), put_bool(SYM(416), 1);
+    start(add(g_group));
+    CHECK(MEM32(gun + 0x6C) == UINT32_MAX);
+    new_group(LA_RELOAD_GUNS), put_int(SYM(1194), INT32_MAX), put_string(SYM_A(0), "Gun");
+    start(add(g_group));
+    CHECK(MEM32(gun + 0x6C) == INT32_MAX);
 }
 
 static void test_colour(void) {
@@ -1723,17 +1887,41 @@ static int map_window(void) {
     return window == at;
 }
 
-static void temp_files(void) {
-    const char* dir = getenv("TEMP");
-    if (!dir || !dir[0]) dir = getenv("TMPDIR");
-    if (!dir || !dir[0]) dir = "/tmp";
+static int temp_files(void) {
 #ifdef _WIN32
-    const unsigned id = (unsigned)GetCurrentProcessId();
+    char temp[MAX_PATH], root[MAX_PATH];
+    DWORD n = GetTempPathA(sizeof temp, temp);
+    int made;
+    if (!n || n >= sizeof temp) return 0;
+    n = GetFullPathNameA(temp, sizeof root, root, NULL);
+    if (!n || n >= sizeof root) return 0;
+    made = snprintf(g_temp_dir, sizeof g_temp_dir, "%s/jpt_level_actions_%lu", root, (unsigned long)GetCurrentProcessId());
+    if (made < 0 || (size_t)made >= sizeof g_temp_dir || !CreateDirectoryA(g_temp_dir, NULL)) return 0;
 #else
-    const unsigned id = (unsigned)getpid();
+    const char* temp = getenv("TMPDIR");
+    char* root = realpath(temp && *temp ? temp : "/tmp", NULL);
+    int made;
+    if (!root) return 0;
+    made = snprintf(g_temp_dir, sizeof g_temp_dir, "%s/jpt_level_actions_XXXXXX", root);
+    free(root);
+    if (made < 0 || (size_t)made >= sizeof g_temp_dir || !mkdtemp(g_temp_dir)) return 0;
 #endif
-    snprintf(g_temp_hint, sizeof g_temp_hint, "%s/jpt_level_actions_%u.txt", dir, id);
-    snprintf(g_temp_map, sizeof g_temp_map, "%s/jpt_level_actions_%u.bmp", dir, id);
+    snprintf(g_temp_hint, sizeof g_temp_hint, "%s/hint.txt", g_temp_dir);
+    snprintf(g_temp_map, sizeof g_temp_map, "%s/map.bmp", g_temp_dir);
+    snprintf(g_temp_replacement, sizeof g_temp_replacement, "%s/replacement.bmp", g_temp_dir);
+    snprintf(g_temp_invalid, sizeof g_temp_invalid, "%s/invalid.bmp", g_temp_dir);
+    return 1;
+}
+
+static void remove_temp_files(void) {
+    const char* files[] = { g_temp_hint, g_temp_map, g_temp_replacement, g_temp_invalid };
+    if (jpt_fs_is_link(g_temp_dir)) {
+        CHECK(0);
+        return;
+    }
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++)
+        CHECK(!jpt_fs_is_link(files[i]) && (!jpt_fs_exists(files[i]) || jpt_fs_remove(files[i])));
+    CHECK(jpt_fs_remove_dir(g_temp_dir));
 }
 
 static void run_all(void) {
@@ -1753,6 +1941,7 @@ static void run_all(void) {
     test_texture();
     test_rain();
     test_scripted();
+    test_scripted_scene();
     test_trigger();
     test_reload_guns();
     test_colour();
@@ -1778,8 +1967,12 @@ static int run_profile(const char* id) {
         printf("the guest window cannot be mapped at %p\n", (void*)ADDR(WINDOW_LO));
         return 2;
     }
-    temp_files();
+    if (!temp_files()) {
+        puts("FAILED: cannot create the isolated fixture directory");
+        return 2;
+    }
     run_all();
+    remove_temp_files();
     printf("level_actions_tests %s: %lu checks, %lu failures\n", id, g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

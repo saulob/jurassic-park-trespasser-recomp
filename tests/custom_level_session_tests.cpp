@@ -1,6 +1,7 @@
 // An active custom level session as the game reads it, headless: the pictures of ATX map actions below the package's MAPS, and
 // Restart Level, which reads the current scene again. Packages are made here; their names decide nothing.
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -45,10 +46,9 @@ static void Write(const fs::path& file, const std::string& bytes) {
 }
 
 static fs::path Fresh(const std::string& name) {
-    const fs::path dir = g_scratch / name;
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir);
+    static unsigned serial = 0;
+    const fs::path dir = g_scratch / (std::to_string(++serial) + "-" + name);
+    fs::create_directory(dir);
     return dir;
 }
 
@@ -530,8 +530,10 @@ static void TestRestart() {
     jpt_custom_level_deactivate();
 
     // fan mission, scenes 22 and 26, a transition to the other level of the package, then Restart of that one
-    const Files mission = Level("Mission/data/", "keep", 26, Showing({}, {"tower.scn"})) + Level("Mission/data/", "tower") +
-                          Files{{"Mission/fm.ini", "[General]\nStartLevel=keep.scn\n"}};
+    Files mission = Level("Mission/data/", "keep", 26, Showing({}, {"tower.scn"})) + Level("Mission/data/", "tower") +
+                    Files{{"Mission/fm.ini", "[General]\nStartLevel=keep.scn\n"}};
+    const std::string trigger = std::string(36, '\0') + U32(0) + std::string(28, '\0') + U32(1) + U32(4) + U32(0xFFFFFFFFu);
+    mission.front().second = Container({{"Header", HeaderSection("keep.grf", 26)}, {"A1B2C3", trigger}, {"Hierarchy", ""}});
     const ImportResult fan = Install(user, "Fan Mission", mission);
     CHECK(fan.ok());
     CHECK(Activate(user, fan.package, "Mission/data/keep.scn"));
@@ -542,9 +544,11 @@ static void TestRestart() {
     jpt_scene_report_t report;
     CHECK(jpt_custom_level_find("keep.scn", host, sizeof host));
     uint8_t* adapted = jpt_custom_level_adapt_scene(host, reinterpret_cast<const uint8_t*>(keep.data()), keep.size(), &size, &report);
-    CHECK(jpt_custom_level_scene_version() == 26);
+    CHECK(adapted && size && !report.problem[0] && jpt_custom_level_scene_version() == 26);
+    CHECK(jpt_custom_level_scene_object_size(0xA1B2C3u) == trigger.size() && !jpt_custom_level_scene_object_size(0xA1B2C4u));
     std::free(adapted);
     jpt_custom_level_scene_loading("tower.scn");
+    CHECK(!jpt_custom_level_scene_object_size(0xA1B2C3u));
     CHECK(Found(user, fan.package, "tower.grf") == "Mission/data/tower.grf");
     CHECK(Restarted(user, fan.package, "tower.scn") == "Mission/data/tower.scn" && jpt_custom_level_scene_version() == 0);
     CHECK(Found(user, fan.package, "tower-130.pid") == "Mission/data/tower-130.pid");
@@ -889,9 +893,13 @@ static void TestLevelGuides() {
 }
 
 int main() {
-    g_scratch = fs::temp_directory_path() / "jpt_custom_level_session_tests";
-    std::error_code ec;
-    fs::remove_all(g_scratch, ec);
+    const fs::path temp = fs::canonical(fs::temp_directory_path());
+    const auto serial = std::chrono::steady_clock::now().time_since_epoch().count();
+    g_scratch = temp / ("jpt_custom_level_session_tests-" + std::to_string(serial));
+    if (!fs::create_directory(g_scratch)) {
+        std::puts("FAIL cannot create the isolated fixture directory");
+        return 2;
+    }
     g_game = Fresh("game");
     TestScripts();
     TestScriptsForRenamedScene();
@@ -904,7 +912,11 @@ int main() {
     TestRestart();
     TestRestartLifecycle();
     TestLevelGuides();
-    fs::remove_all(g_scratch, ec);
+    std::error_code ec;
+    const fs::path scratch = fs::canonical(g_scratch, ec);
+    if (!ec && scratch == g_scratch && scratch.parent_path() == temp) fs::remove_all(scratch, ec);
+    else return 2;
+    CHECK(!ec);
     std::printf("custom_level_session_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

@@ -483,45 +483,11 @@ other twelve activities are not in the port, so a package that sets one of their
 
 ### ActionTypes, skies and menus
 
-The actions of ATX and Trespasser CE (`src/host/level_actions.c`) are made by the trigger factory as marked objects of the engine's own
-hint action: slow motion (100), game speed (101), map picture (102, shown below the objective by Show Objective, F4 or D-pad Down; never in the minimap), reload (103), health (104), video (105), hint (106), particle
-colour (109), fixed speed of an object and its end (110, 111), controls (112), AI type of the player (113), randomized teleport (114),
-use of an object (115), jump of an animal (116), particles (117), texture swap (118), rain (119), fire count and probability of a trigger
-(120), reload of any gun (121) and Trespasser CE's scripted actions (99). Where both ATX and Trespasser CE define a behaviour and they
-differ it is as in Trespasser CE: 100 lays its slow motion over 101's speed, counts game time and takes 1200 ms transitions unless X
-and Y say otherwise (ATX: none), 113 takes any Frame (-1 toggles 5 and 0), 114 takes a main group with names missing, 120 takes a
-fire count of 0, 121 takes every gun it names. Where Trespasser CE refuses or lacks what ATX defines it is as in ATX: 114's location
-groups may leave sub-groups out, and a destination that is not in the level gives way to the sub-group's coordinates as ATX's readme
-says (ATX 2.13 stops the game there, Trespasser CE skips it); a LoopCount of any 118 of the level keeps no swap in saves and leaves
-meshes as they are across loads; 119 is ATX's particle rain. A sub-group that names no destination and lacks a coordinate its flags
-ask for refuses the whole 114, as in both. Two keep ATX's representation where Trespasser CE changed it: 112's Keys 2 turns off
-moving and jumping as ATX's readme says (Trespasser CE 0x0060F9CE keeps the jump), and 120's probability is the game's own fraction
-of the percent, as ATX and the retail trigger keep it (Trespasser CE 0x00612062 writes the percent).
+The port supports 21 extended trigger actions across IDs 99–121. IDs 107 and 108 are reserved ATX stubs. See [CE and ATX ActionTypes](CE_ATX_ACTIONS.md) for each action's parameters, save behavior and compatibility decisions. Scripted actions (99) use the level's Squirrel VM. Particle rain (119) uses `[RainEffect]` in the package's `ATXconfig.ini` and `MAPS/RNE/default.ini` for the default particle style.
 
-Rain (119) is ATX's: a group of drops every interval of real time while the game runs, round(sqrt(Number)) cells a side over the
-square of the radius around the player, one drop each at a random point and between the two ceilings, inside the radius, falling
-along -Z through the engine's own particles. Its settings are `[RainEffect]` of the package's `ATXconfig.ini` (`FeatureEnabled`,
-`ToggledOn`, `DefaultRadius` 30, `DefaultMaxCeiling` 15, `DefaultMinCeiling` 13, `DefaultDropInterval` 100, `DefaultDropsPerGroup` 200,
-`DefaultThreshold` 0.5, `DefaultParam7` 0.5) and its particles `MAPS/RNE/default.ini`, as ATX reads them; without
-`FeatureEnabled` nothing falls, as in ATX, and 119 still keeps its state. Frame sets it on or off (none leaves it); Sample, a
-CParticles name, replaces the effect with its Radius, ZFree, ZTFree, Interval, Number, Density and Threshold, each 0 when missing.
-ATX 2.13 asks for the threshold by the Sample symbol (`ATYPEX.dll` 0x0150F512), so its custom effects always have 0; the port reads
-Threshold, as ATX's readme and its `DefaultThreshold` name it, a deliberate correction. The state and a custom effect are kept in saves;
-each load of the level starts again from the settings.
+Show Objective (F4 or D-pad Down) displays a map picture selected by action 102. Place the bitmap under the package's `MAPS` folder and use a name relative to that folder. The lookup accepts either slash and ignores case. Video action 105 plays an SMK from the package or the game using the engine's video window.
 
-A scripted action (99) is an instance of the class its `ScriptAT` names, derived from `ActionType`, made by the level's VM
-([CE_SCRIPTS](CE_SCRIPTS.md)). They keep no bytes in scenes or saves of the game's own format; what they set is behind
-the mark of the package's saves, and what they changed in the game's objects is put back before each load. A video (105) is played on the
-next frame in the game's own video window, from the package's `menu` folder or the game's. Numbers that neither ATX nor Trespasser CE
-knows do nothing, as there; neither do 107 and 108, which neither defines. A level's `.sky` (`src/common/jpt_sky.c`) is
-drawn by the hardware renderers: DOME, BODY and STRIP layers with the `OPAQUE`, `ALPHA`, `BURN`, `2X_ALPHA` and `2X_BURN` blend modes. A
-level with STARS or METEORS layers is not supported.
-
-A map action names its picture as ATX reads it, `MAPS\<name>`: the package's file of that path below its own `MAPS` folder, or else its
-only file of that path anywhere, is installed below the package's virtual `maps/`, whatever its readme says; a name that leaves the folder
-is never read, and a picture that is nowhere or no picture leaves the map as it was, as in ATX, without refusing the level. The lookup takes
-any case and `\` or `/`. Every uncompressed layout GDI draws is read: the 12-byte OS/2 header and the 40-byte one or later, 1 to 32 bits.
-Nothing of it outlives the session.
+The hardware renderers draw `.sky` DOME, BODY and STRIP layers with the `OPAQUE`, `ALPHA`, `BURN`, `2X_ALPHA` and `2X_BURN` blend modes. STARS and METEORS layers are unsupported.
 
 Of ATX's `MAPS` folder the port reads what Trespasser CE reads: the map pictures, `LBG/<level>.tga` (or `LBG/default.tga`), the
 picture while the level loads, and `LVL/<level>.ini`, the sound files it adds. Animals may name 30 kinds of sounds instead of the 1998

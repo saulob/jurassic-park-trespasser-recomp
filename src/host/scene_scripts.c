@@ -2,6 +2,7 @@
 #include "guest_features.h"
 #include "jpt_custom_level.h"
 #include "jpt_scene.h"
+#include "level_actions.h"
 
 #define OBJECT_LOAD_VA GVA(0x00614F50) /* CInstance::pcLoad(buffer), thiscall: returns the buffer after what it read */
 #define SAVE_VERSION GVA(0x00665130)
@@ -14,6 +15,8 @@ static int s_logged;
 /* Trespasser CE's scenes end each object's common part with a mark and, for an object with a script, its state. */
 static void object_load(void) {
     uint32_t mark = 0, bytes = 0;
+    if (!g_alias_entry && jpt_custom_level_active())
+        level_actions_scene_object(g_ecx, GUEST_ARG(0), (int32_t)MEM32(SAVE_VERSION));
     s_lifted();
     if (g_alias_entry || !jpt_custom_level_requires(JPT_LEVEL_CAP_SCRIPT_STATE)) return;
     if ((int32_t)MEM32(SAVE_VERSION) < JPT_SCENE_VERSION_SCRIPTS || !guest_read32(g_eax, &mark)) return;

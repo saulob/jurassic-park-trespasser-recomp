@@ -22,12 +22,24 @@ typedef struct {
     int note_count;
 } jpt_scene_report_t;
 
+typedef struct {
+    uint32_t id, size;
+} jpt_scene_object_t;
+
+typedef struct {
+    jpt_scene_object_t* items;
+    size_t count;
+} jpt_scene_objects_t;
+
 /* The format of an expanded scene; 0 when it cannot be told. */
 int jpt_scene_version(const void* bytes, size_t size);
 /* 1 when the loader can take the scene, as it is or adapted. report may be NULL. */
 int jpt_scene_readable(const void* bytes, size_t size, jpt_scene_report_t* report);
 /* The scene in the loader's own layout, from malloc; NULL when it needs no change (no problem) or cannot be adapted. */
 uint8_t* jpt_scene_adapt(const void* bytes, size_t size, size_t* out_size, jpt_scene_report_t* report);
+/* Also indexes the object sections of a v26 scene. The caller owns objects->items. */
+uint8_t* jpt_scene_adapt_objects(const void* bytes, size_t size, size_t* out_size, jpt_scene_report_t* report, jpt_scene_objects_t* objects);
+uint32_t jpt_scene_object_size(const jpt_scene_objects_t* objects, uint32_t id);
 
 #ifdef __cplusplus
 }

@@ -335,7 +335,29 @@ static int section_name(const image_t* f, uint32_t key, char out[16]) {
 
 static int is_header(const char* name, span_t s, int version) { return !strcmp(name, "Header") && s.size >= HEADER_BYTES && (int)rd(s.bytes) == version; }
 
-static uint8_t* rebuild(const image_t* f, int version, size_t* out_size, jpt_scene_report_t* r) {
+static void index_object(jpt_scene_objects_t* objects, const char* name, uint32_t size) {
+    size_t n = strspn(name, "0123456789ABCDEF");
+    if (n && n <= 8 && !name[n])
+        objects->items[objects->count++] = (jpt_scene_object_t){ (uint32_t)strtoul(name, NULL, 16), size };
+}
+
+static int compare_objects(const void* a, const void* b) {
+    const jpt_scene_object_t *left = (const jpt_scene_object_t*)a, *right = (const jpt_scene_object_t*)b;
+    if (left->id != right->id) return left->id < right->id ? -1 : 1;
+    return (left->size > right->size) - (left->size < right->size);
+}
+
+uint32_t jpt_scene_object_size(const jpt_scene_objects_t* objects, uint32_t id) {
+    size_t lo = 0, hi = objects->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (objects->items[mid].id < id) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < objects->count && objects->items[lo].id == id ? objects->items[lo].size : 0;
+}
+
+static uint8_t* rebuild(const image_t* f, int version, size_t* out_size, jpt_scene_report_t* r, jpt_scene_objects_t* objects) {
     const size_t table = (size_t)f->sections * SECTION_ENTRY;
     out_t o = { NULL, 0, 0, 0 };
     int header = 0;
@@ -352,6 +374,7 @@ static uint8_t* rebuild(const image_t* f, int version, size_t* out_size, jpt_sce
         header += is_header(name, s, version);
         if (!section(name, s, version, &o, r)) break;
         if (o.failed) break;
+        if (objects) index_object(objects, name, (uint32_t)(o.size - start));
         wr(o.bytes + FILE_HEADER + (size_t)i * SECTION_ENTRY + 8, (uint32_t)start);
         wr(o.bytes + FILE_HEADER + (size_t)i * SECTION_ENTRY + 12, (uint32_t)(o.size - start));
     }
@@ -371,13 +394,14 @@ static uint8_t* rebuild(const image_t* f, int version, size_t* out_size, jpt_sce
     return o.bytes;
 }
 
-uint8_t* jpt_scene_adapt(const void* bytes, size_t size, size_t* out_size, jpt_scene_report_t* report) {
+uint8_t* jpt_scene_adapt_objects(const void* bytes, size_t size, size_t* out_size, jpt_scene_report_t* report, jpt_scene_objects_t* objects) {
     image_t f;
     jpt_scene_report_t own;
     uint8_t* adapted;
     if (!report) report = &own;
     memset(report, 0, sizeof *report);
     memset(&f, 0, sizeof f);
+    if (objects) memset(objects, 0, sizeof *objects);
     *out_size = 0;
     report->version = jpt_scene_version(bytes, size);
     if (!report->version) return refuse(report, "its scene version could not be read"), NULL;
@@ -387,13 +411,28 @@ uint8_t* jpt_scene_adapt(const void* bytes, size_t size, size_t* out_size, jpt_s
     }
     if (report->version > JPT_SCENE_VERSION_MAX) return refuse(report, "scene version %d is newer than %d", report->version, JPT_SCENE_VERSION_MAX), NULL;
     if (!open_image((const uint8_t*)bytes, size, &f, report)) return NULL;
+    if (report->version < JPT_SCENE_VERSION_SCRIPTS) objects = NULL;
+    if (objects && !(objects->items = (jpt_scene_object_t*)jpt_alloc(f.sections, sizeof *objects->items)))
+        return refuse(report, "out of memory"), NULL;
     note(report, "version %d: states of triggers with CE or ATX actions are read as far as the 1998 actions go", report->version);
-    adapted = rebuild(&f, report->version, out_size, report);
+    adapted = rebuild(&f, report->version, out_size, report, objects);
     if (adapted && !jpt_save_state(adapted, *out_size, report->problem, sizeof report->problem)) {
         free(adapted);
-        return NULL;
+        adapted = NULL;
     }
+    if (objects) {
+        if (adapted) qsort(objects->items, objects->count, sizeof *objects->items, compare_objects);
+        else {
+            free(objects->items);
+            memset(objects, 0, sizeof *objects);
+        }
+    }
+    if (!adapted) *out_size = 0;
     return adapted;
+}
+
+uint8_t* jpt_scene_adapt(const void* bytes, size_t size, size_t* out_size, jpt_scene_report_t* report) {
+    return jpt_scene_adapt_objects(bytes, size, out_size, report, NULL);
 }
 
 int jpt_scene_readable(const void* bytes, size_t size, jpt_scene_report_t* report) {

@@ -33,7 +33,6 @@ uint32_t la_scene_bytes(int type, int scene_version) {
     case 105:
     case 106:
     case 113: return 4;
-    case 99:
     case 102: return scene_version >= 26 ? 4 : 0;
     default: return 0;
     }
@@ -163,6 +162,13 @@ int la_hint_lookup(const char* strings, size_t size, const char* key, char* out,
 }
 
 int la_reload_rounds(int ammo, int alt_count, int most) { return ammo >= 0 ? ammo : most - alt_count; }
+
+int la_standalone_rounds(int ammo, int alt_count, int most) {
+    if (ammo >= 0) return ammo;
+    const int64_t rounds = (int64_t)most - alt_count;
+    if (rounds < 0) return 0;
+    return rounds > INT32_MAX ? INT32_MAX : (int)rounds;
+}
 
 int la_pick_group(const int* weights, int count, uint32_t draw) {
     uint32_t total = 0, r;

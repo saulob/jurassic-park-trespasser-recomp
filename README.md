@@ -71,7 +71,7 @@ The launcher's **Custom Levels** page plays community levels and fan missions, o
 - **Compatibility report**: a level that is not Ready has **Bug Report**, which puts its compatibility reasons in a report you can preview and choose to send; after a problem in a level, Bug Report picks the log of its last run. Nothing is sent automatically.
 - **Levels you already have**: you do not need a ZIP. **Import Folder** installs a copy of an extracted level's files in `user_data\custom_levels`; your folder is not changed. **Link External Folder** plays one or several levels where they already are, without a copy: the folder is only read, it must stay where it is, and **Unlink** forgets it without deleting anything in it. A moved folder shows **Folder unavailable** and can be found again with **Relocate Folder**; its saves stay.
 - **Trespasser CE mod folders**: link a folder with `tp_mod.ini` and each fan mission of its `FMPath` becomes a package, with the shared folders `ModPaths` and `UberModPaths` name and nothing reorganised, copied or packed. Not every mod is supported: each mission goes through the same checks.
-- **Trespasser CE and ATX**: their ActionTypes 99 to 121, ATX's particle rain included, textures (BMP, TGA, DDS DXT1-DXT5 with mipmaps and alpha), normal maps, custom skies (including the `2X_ALPHA` and `2X_BURN` blend modes), scene formats 23-26 and larger engine limits for custom sessions.
+- **Trespasser CE and ATX**: extended ActionTypes, ATX's particle rain, textures (BMP, TGA, DDS DXT1-DXT5 with mipmaps and alpha), normal maps, custom skies (including the `2X_ALPHA` and `2X_BURN` blend modes), scene formats 23-26 and larger engine limits for custom sessions.
 - **Scripts**: the port embeds the Squirrel interpreter and implements part of Trespasser CE's scripting API, so a level's scripts can call into the game. Each level gets its own script machine with memory and instruction budgets.
 - **Isolated from the campaign**: levels are installed in `user_data\custom_levels`, saves go to their own folder per package, and nothing in the installed game is changed. No program inside a package is ever run.
 - **Readme**, **Open Folder** and **Delete** for each imported package (**Rescan** and **Unlink** for a linked one); **Restart** reloads the level completely; a generated minimap and objectives appear when the level has the information for them.
@@ -80,7 +80,7 @@ The launcher's **Custom Levels** page plays community levels and fan missions, o
 - **Script keys**: a level whose Trespasser CE scripts read the USER commands gets keys for them (`script_user1_key` to `script_user8_key` in `trespasser.ini`; the keys 1 to 8 by default).
 - On Linux and the Steam Deck, the launcher's own file browser chooses the package when `zenity` or `kdialog` is not available.
 
-See [CUSTOM_LEVELS](docs/CUSTOM_LEVELS.md) and [CE_SCRIPTS](docs/CE_SCRIPTS.md).
+See the [Custom Levels guide](docs/CUSTOM_LEVELS.md), [CE scripting reference](docs/CE_SCRIPTS.md) and [CE and ATX ActionTypes 99–121](docs/CE_ATX_ACTIONS.md).
 
 **Custom level limitations**
 

@@ -332,17 +332,25 @@ int jpt_picture_decode(const void* bytes, size_t size, jpt_picture_t* out) {
     return 1;
 }
 
-int jpt_picture_load(const char* host_path, jpt_picture_t* out) {
+static int load_picture(const char* host_path, jpt_picture_t* out, int map) {
     uint64_t size = 0;
     jpt_fs_file_t* f = jpt_fs_open_read(host_path, &size);
     uint8_t* bytes = f && size && size <= FILE_MAX ? (uint8_t*)malloc((size_t)size) : NULL;
     int ok = bytes && jpt_fs_read_at(f, 0, bytes, (size_t)size);
     if (f) jpt_fs_close(f);
     memset(out, 0, sizeof *out);
+    if (ok && map) {
+        const bytes_t b = { bytes, (size_t)size };
+        ok = size >= 6 && !memcmp(bytes, "BM", 2) && le(&b, 2, 4) == size;
+    }
     if (ok) ok = jpt_picture_decode(bytes, (size_t)size, out);
     free(bytes);
     return ok;
 }
+
+int jpt_picture_load(const char* host_path, jpt_picture_t* out) { return load_picture(host_path, out, 0); }
+
+int jpt_picture_load_map(const char* host_path, jpt_picture_t* out) { return load_picture(host_path, out, 1); }
 
 void jpt_picture_free(jpt_picture_t* picture) {
     free(picture->bgra);

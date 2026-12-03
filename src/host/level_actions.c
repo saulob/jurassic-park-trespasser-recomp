@@ -2,6 +2,7 @@
  * CSetHintAction objects, marked: its Start, Load and Save are overridden. */
 #include "level_actions.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,7 @@
 #include "jpt_level_scripts.h"
 #include "jpt_picture.h"
 #include "jpt_save.h"
+#include "jpt_scene.h"
 #include "jpt_sync.h"
 #include "level_actions_policy.h"
 #include "level_session.h"
@@ -82,6 +84,7 @@ enum { V_BOOL = 1, V_INT = 3, V_FLOAT = 4, V_STRING = 5, V_GROUP = 6 };
 #define INSTANCE_POSITION 0x30u
 #define INSTANCE_ROTATION 0x3Cu
 #define INSTANCE_INFO 0x28u
+#define INSTANCE_NAME_ID 0x2Cu
 #define INFO_FLAGS 0x4u
 #define INFO_SHAPE 0x8u
 #define INFO_PHYSICS 0xCu
@@ -176,7 +179,7 @@ typedef struct {
     int type, ordinal, valid, once;
     int numbers[4];
     float floats[5];
-    uint32_t hash, instance;
+    uint32_t hash, instance, script_owner;
     uint32_t* guns;
     int gun_count, has_guns;
     char* text;
@@ -212,9 +215,10 @@ static struct {
     int32_t scene_ai;
     char video[LA_VIDEO_MAX];
     minimap_picture_t map;
-    uint32_t map_cells[MM_PICTURE_SIDE * MM_PICTURE_SIDE];
-    char map_loaded[LA_MAP_NAME_MAX];
+    uint32_t* map_cells;
     uint32_t map_serial;
+    uint32_t scene_object, scene_at;
+    int scene_version;
     jpt_level_rain_t rain;
     uint32_t rain_tick, rain_particles, scripted_vtable;
     int rain_particles_ready;
@@ -701,7 +705,10 @@ static int reload_gun(const action_t* a, uint32_t gun) {
     if (!is_gun(gun)) return 0;
     for (int i = 0; i < a->gun_count && !listed; i++) listed = instance_of(a->guns[i]) == gun;
     if (!listed) return 0;
-    MEM32(gun + GUN_AMMO) = (uint32_t)la_reload_rounds(a->numbers[0], a->numbers[1], (int)MEM32(gun + GUN_MAX_AMMO));
+    const int most = (int32_t)MEM32(gun + GUN_MAX_AMMO);
+    const int rounds = a->type == LA_RELOAD_GUNS ? la_standalone_rounds(a->numbers[0], a->numbers[1], most)
+                                                : la_reload_rounds(a->numbers[0], a->numbers[1], most);
+    MEM32(gun + GUN_AMMO) = (uint32_t)rounds;
     return 1;
 }
 
@@ -1028,6 +1035,40 @@ static void step_rain(void) {
     }
 }
 
+static void clear_map(void) {
+    free(A.map_cells);
+    A.map_cells = NULL;
+    A.state.map[0] = 0;
+    A.map.cells = NULL;
+}
+
+static void select_map(const char* name, const float corners[4]) {
+    char file[JPT_PATH_MAX];
+    jpt_picture_t picture;
+    minimap_picture_t replacement = { corners[0], corners[1], corners[2], corners[3], 0, 0, NULL, 0 };
+    uint32_t *cells, *previous = A.map_cells;
+    if (!name[0]) return;
+    for (int i = 0; i < 4; i++)
+        if (!isfinite(corners[i])) return;
+    if (corners[0] == corners[2] || corners[1] == corners[3]) return;
+    if (!jpt_custom_level_map(name, file, sizeof file) || !jpt_picture_load_map(file, &picture)) {
+        note("ActionType %d: the map picture %s cannot be read", LA_MAP, name);
+        return;
+    }
+    cells = (uint32_t*)malloc(MM_PICTURE_SIDE * MM_PICTURE_SIDE * sizeof *cells);
+    if (cells)
+        la_map_cells(picture.bgra, (int)picture.width, (int)picture.height, MM_PICTURE_SIDE, &replacement.cols, &replacement.rows, cells);
+    jpt_picture_free(&picture);
+    if (!cells) return;
+    replacement.cells = cells;
+    replacement.serial = ++A.map_serial;
+    A.map_cells = cells;
+    A.map = replacement;
+    free(previous);
+    snprintf(A.state.map, sizeof A.state.map, "%s", name);
+    memcpy(A.state.map_corners, corners, sizeof A.state.map_corners);
+}
+
 static void start_action(const action_t* a) {
     int32_t* runs = runs_of(a);
     if (!a->valid || !jpt_custom_level_action(a->type) || (a->once && runs && *runs)) return;
@@ -1042,10 +1083,7 @@ static void start_action(const action_t* a) {
         la_speed_set(&A.state.speed, a->floats[0]);
         set_game_speed();
         break;
-    case LA_MAP:
-        snprintf(A.state.map, sizeof A.state.map, "%s", a->text);
-        memcpy(A.state.map_corners, a->floats, sizeof A.state.map_corners);
-        break;
+    case LA_MAP: select_map(a->text, a->floats); break;
     case LA_RELOAD: start_reload(a); break;
     case LA_HINT: snprintf(A.state.hint, sizeof A.state.hint, "%s", a->text); break;
     case LA_CONTROLS: la_controls_set(&A.state.controls, a->numbers[0], a->numbers[1]); break;
@@ -1148,6 +1186,7 @@ static void add_action(uint32_t trigger, const source_t* s, int type) {
     a->object = object;
     a->type = type;
     a->ordinal = A.count++;
+    if (type == LA_SCRIPTED) a->script_owner = trigger;
     read_action(a, s);
     MEM32(object) = a->type == LA_SCRIPTED && a->valid && scripted_vtable() ? A.scripted_vtable : HINT_VTABLE;
     MEM32(object + ACTION_REFERENCES) = 1;
@@ -1196,10 +1235,32 @@ static void hint_start(void) {
 /* What a scene of Trespasser CE keeps of an action, and what loading one does. */
 static void load_action(const action_t* a, uint32_t at, uint32_t bytes) {
     int32_t* runs = runs_of(a);
+    uint32_t value;
     if (a->type == LA_COLOUR) start_action(a);
     if (bytes != 4) return;
-    if ((a->type == LA_HEALTH || a->type == LA_VIDEO) && runs) *runs = MEM32(at) >> 1 & 1u;
-    if (a->type == LA_PLAYER_AI && MEM32(at) <= INT32_MAX && la_ai_saved((int)MEM32(at)) && jpt_custom_level_action(a->type)) A.scene_ai = (int32_t)MEM32(at);
+    if ((a->type == LA_HEALTH || a->type == LA_VIDEO) && runs && guest_read32(at, &value)) *runs = value >> 1 & 1u;
+    if (a->type == LA_PLAYER_AI && guest_read32(at, &value) && value <= INT32_MAX && la_ai_saved((int)value) &&
+        jpt_custom_level_action(a->type)) A.scene_ai = (int32_t)value;
+}
+
+void level_actions_scene_object(uint32_t object, uint32_t at, int version) {
+    A.scene_object = object;
+    A.scene_at = at;
+    A.scene_version = version;
+}
+
+static uint32_t scripted_scene_bytes(const action_t* a, uint32_t at) {
+    uint32_t id, size, remaining, flags, payload, end_marker;
+    if (!A.scene_at || A.scene_object != a->script_owner || !guest_read32(a->script_owner + INSTANCE_NAME_ID, &id))
+        return 0;
+    size = jpt_custom_level_scene_object_size(id);
+    if (size > UINT32_MAX - A.scene_at || at < A.scene_at || at - A.scene_at > size) return 0;
+    remaining = size - (at - A.scene_at);
+    if (remaining < 4 || !guest_read32(at, &flags)) return 0;
+    if (!(flags & 1u)) return 4;
+    if (remaining < 8 || !guest_read32(at + 4u, &payload) || payload < 4 || payload > remaining - 8u) return 0;
+    if (!guest_read32(at + 8u + payload - 4u, &end_marker) || end_marker != UINT32_MAX) return 0;
+    return 8u + payload;
 }
 
 static void hint_load(void) {
@@ -1210,8 +1271,17 @@ static void hint_load(void) {
         return;
     }
     at = GUEST_ARG(0);
-    bytes = la_scene_bytes(a->type, jpt_custom_level_scene_version());
-    load_action(a, at, bytes);
+    if (a->type == LA_SCRIPTED) {
+        const int version = A.scene_object == a->script_owner ? A.scene_version : jpt_custom_level_scene_version();
+        bytes = version < JPT_SCENE_VERSION_SCRIPTS ? 0 : scripted_scene_bytes(a, at);
+        if (version >= JPT_SCENE_VERSION_SCRIPTS && !bytes) {
+            host_stop_level("A scripted action's saved data does not fit its scene section.");
+            return;
+        }
+    } else {
+        bytes = la_scene_bytes(a->type, jpt_custom_level_scene_version());
+        load_action(a, at, bytes);
+    }
     g_eax = at + bytes;
     GUEST_RETURN_STDCALL(1);
 }
@@ -1231,7 +1301,9 @@ static void reset(void) {
     la_controls_reset(&A.state.controls);
     A.state.rain.enabled = A.rain.toggled_on;
     A.state.rain.effect = default_rain();
-    A.state.hint[0] = A.state.map[0] = A.video[0] = 0;
+    A.state.hint[0] = A.video[0] = 0;
+    clear_map();
+    A.scene_object = A.scene_at = 0;
     A.state.fixed_count = A.state.swap_count = A.state.reset_count = 0;
     A.state.player_ai = A.scene_ai = LA_AI_NONE;
     memcpy(A.state.runs, A.initial, sizeof A.state.runs);
@@ -1250,8 +1322,8 @@ static void restore(const char* guest_path) {
     A.state.speed = saved.speed;
     A.state.controls = saved.controls;
     memcpy(A.state.hint, saved.hint, sizeof A.state.hint);
-    memcpy(A.state.map, saved.map, sizeof A.state.map);
-    memcpy(A.state.map_corners, saved.map_corners, sizeof A.state.map_corners);
+    if (saved.map[0]) select_map(saved.map, saved.map_corners);
+    else clear_map();
     for (uint32_t i = 0; i < saved.run_count && i < A.state.run_count; i++) A.state.runs[i] = saved.runs[i];
     if (la_speed_factor(&A.state.speed) != 1.0f) set_game_speed();
     A.state.fixed_count = saved.fixed_count;
@@ -1358,7 +1430,6 @@ static void session_ended(void) {
     reset();
     memset(&U, 0, sizeof U);
     memset(A.initial, 0, sizeof A.initial);
-    A.map_loaded[0] = 0;
     A.logs = 0;
     A.rain_particles_ready = 0;
     A.rain_particles = A.scripted_vtable = 0;
@@ -1456,24 +1527,7 @@ void level_actions_input(uint32_t sinput) {
 }
 
 const minimap_picture_t* level_actions_map(void) {
-    char file[JPT_PATH_MAX];
-    if (!jpt_custom_level_active() || !A.state.map[0]) return NULL;
-    if (strcmp(A.map_loaded, A.state.map)) {
-        jpt_picture_t picture;
-        memset(&picture, 0, sizeof picture);
-        memset(&A.map, 0, sizeof A.map);
-        snprintf(A.map_loaded, sizeof A.map_loaded, "%s", A.state.map);
-        if (jpt_custom_level_map(A.state.map, file, sizeof file) && jpt_picture_load(file, &picture)) {
-            la_map_cells(picture.bgra, (int)picture.width, (int)picture.height, MM_PICTURE_SIDE, &A.map.cols, &A.map.rows, A.map_cells);
-            A.map.cells = A.map_cells;
-            A.map.serial = ++A.map_serial;
-            jpt_picture_free(&picture);
-        } else {
-            note("ActionType %d: the map picture %s cannot be read", LA_MAP, A.state.map);
-        }
-    }
-    A.map.x0 = A.state.map_corners[0], A.map.y0 = A.state.map_corners[1], A.map.x1 = A.state.map_corners[2], A.map.y1 = A.state.map_corners[3];
-    return A.map.cells && A.map.x0 != A.map.x1 && A.map.y0 != A.map.y1 ? &A.map : NULL;
+    return jpt_custom_level_active() && A.map.cells ? &A.map : NULL;
 }
 
 int level_actions_hint(unsigned id, char* out, size_t cap) {

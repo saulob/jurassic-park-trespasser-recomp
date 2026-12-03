@@ -142,6 +142,8 @@ int jpt_custom_level_setting(int index, const char** key, const char** value);
 int jpt_custom_level_skips_ending(void);
 /* The format of the package's scene that is being read, when it is not the game's own; 0 otherwise. */
 int jpt_custom_level_scene_version(void);
+/* Byte length of the v26 scene section named by the guest object's ID, or 0 if absent. */
+uint32_t jpt_custom_level_scene_object_size(uint32_t id);
 /* A picture of the package's MAPS folder. */
 int jpt_custom_level_map(const char* name, char* out, size_t cap);
 /* The package path of a picture that ATX reads as MAPS\<name>: "maps/..." with '/' separators. 0 when the name leaves the folder. */

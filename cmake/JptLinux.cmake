@@ -227,7 +227,7 @@ set_target_properties(script_vm_tests script_plan_tests script_session_tests scr
 jpt_linux_test(endgame_tests SOURCES tests/endgame_tests.c src/common/jpt_endgame.c LIBS jpt_common_linux)
 jpt_linux_test(ai_activities_tests SOURCES tests/ai_activities_tests.c src/host/ai_activities.c src/host/guest_regs.c src/host/host_code.c LIBS jpt_profile_linux
                INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
-jpt_linux_test(level_actions_tests SOURCES tests/level_actions_tests.c src/host/level_actions.c src/host/level_actions_policy.c src/host/minimap.c src/host/level_session.c
+jpt_linux_test(level_actions_tests SOURCES tests/level_actions_tests.c src/host/level_actions.c src/host/level_actions_policy.c src/host/scene_scripts.c src/host/minimap.c src/host/level_session.c
                src/host/host_code.c LIBS jpt_profile_linux jpt_common_linux INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32
                DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
 jpt_linux_test(sync_tests SOURCES tests/sync_tests.c LIBS jpt_common_linux)

@@ -1180,7 +1180,7 @@ set_source_files_properties(${HEAPS_LIFTED} ${HEAPS_USERS} PROPERTIES COMPILE_OP
 target_link_options(engine_heaps_tests PRIVATE /BASE:0x00400000 /DYNAMICBASE:NO /FIXED)
 
 # The actions of ATX and Trespasser CE over a fake guest, for each supported build (headless): ninja -C <build dir> level_actions_tests
-add_executable(level_actions_tests EXCLUDE_FROM_ALL tests/level_actions_tests.c src/host/level_actions.c src/host/level_actions_policy.c src/host/minimap.c
+add_executable(level_actions_tests EXCLUDE_FROM_ALL tests/level_actions_tests.c src/host/level_actions.c src/host/level_actions_policy.c src/host/scene_scripts.c src/host/minimap.c
   src/host/level_session.c src/host/host_code.c src/common/jpt_level_session.c src/common/jpt_picture.c src/common/jpt_fs_win.c)
 target_include_directories(level_actions_tests PRIVATE src/common)
 target_include_directories(level_actions_tests PRIVATE src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)

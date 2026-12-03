@@ -97,6 +97,7 @@ static struct {
     unsigned format_caps; /* of the scenes read so far */
     uint32_t actions;     /* bit 0: ActionType 99 */
     int scene_version;
+    jpt_scene_objects_t scene_objects;
     const char* scripts[SCRIPTS_MAX];
     int script_count;
     struct {
@@ -196,6 +197,7 @@ void jpt_custom_level_deactivate(void) {
     free(C.mapped);
     free(C.map);
     free(C.link);
+    free(C.scene_objects.items);
     memset(&C, 0, sizeof C);
     s_game = NULL;
 }
@@ -744,6 +746,8 @@ void jpt_custom_level_scene_loading(const char* scene) {
     const char* slash = scene ? strrchr(scene, '\\') : NULL;
     if (!C.active || !scene || !is_scene(scene)) return;
     C.scene_version = 0;
+    free(C.scene_objects.items);
+    C.scene_objects = (jpt_scene_objects_t){ 0 };
     s_serial++;
     C.current = scene_index(scene);
     if (C.current >= 0) C.context = C.current;
@@ -766,7 +770,8 @@ uint8_t* jpt_custom_level_adapt_scene(const char* host, const uint8_t* bytes, si
         if (!host_path(C.scenes[i].file, own, sizeof own) || strcmp(own, host)) continue;
         C.scene_version = jpt_scene_version(bytes, size);
         note_version(C.scene_version);
-        return jpt_scene_adapt(bytes, size, out_size, report);
+        free(C.scene_objects.items);
+        return jpt_scene_adapt_objects(bytes, size, out_size, report, &C.scene_objects);
     }
     return NULL;
 }
@@ -802,6 +807,8 @@ unsigned jpt_custom_level_limit(const char* name) {
 int jpt_custom_level_skips_ending(void) { return jpt_custom_level_requires(JPT_LEVEL_CAP_SKIP_ENDING) && C.skip_win && configured(); }
 
 int jpt_custom_level_scene_version(void) { return C.active && C.scene_version > JPT_SCENE_VERSION_OWN ? C.scene_version : 0; }
+
+uint32_t jpt_custom_level_scene_object_size(uint32_t id) { return jpt_scene_object_size(&C.scene_objects, id); }
 
 static int ending_with(const char* name, char* out, size_t cap) {
     const size_t length = strlen(name);
