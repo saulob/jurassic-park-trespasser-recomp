@@ -608,6 +608,43 @@ void TestBoundsAndWater() {
     minimap_terrain_free(&t);
 }
 
+void SetKinds(Fixture& f, const std::vector<uint8_t>& kinds) {
+    f.runs.clear();
+    for (int r = 0; r < 20; r++)
+        for (int c = 0; c < 20;) {
+            const uint8_t kind = kinds[(std::size_t)r * 20 + c];
+            int end = c + 1;
+            while (end < 20 && kinds[(std::size_t)r * 20 + end] == kind) end++;
+            if (kind) f.runs.push_back({(uint16_t)c, (uint16_t)(end - c), (uint8_t)r, kind});
+            c = end;
+        }
+    f.map.runs = f.runs.data();
+    f.map.count = (uint16_t)f.runs.size();
+}
+
+void FillKinds(std::vector<uint8_t>& kinds, int c0, int r0, int c1, int r1, uint8_t kind) {
+    for (int r = r0; r <= r1; r++)
+        for (int c = c0; c <= c1; c++) kinds[(std::size_t)r * 20 + c] = kind;
+}
+
+void TestEnclosedGaps() {
+    std::vector<uint8_t> kinds(400, MM_KIND_LAND);
+    FillKinds(kinds, 2, 8, 4, 10, 0);
+    FillKinds(kinds, 7, 4, 18, 16, 0);
+    FillKinds(kinds, 17, 0, 19, 2, 0);
+    FillKinds(kinds, 2, 15, 4, 17, 0);
+    kinds[16 * 20 + 5] = MM_KIND_WATER;
+    Fixture f = MakeFixture(false, false);
+    SetKinds(f, kinds);
+    minimap_terrain_t t{};
+    CHECK(Build(f, &t));
+    CHECK((At(t, 3.5f, 10.5f) >> 24) == 255);
+    CHECK((At(t, 12.5f, 9.5f) >> 24) == 0);
+    CHECK((At(t, 18.5f, 18.5f) >> 24) == 0);
+    CHECK((At(t, 3.5f, 3.5f) >> 24) == 0);
+    minimap_terrain_free(&t);
+}
+
 void TestFallbacks() {
     Fixture f = MakeFixture(false, false);
     minimap_terrain_t t{};
@@ -1009,6 +1046,48 @@ void TestDeferred() {
     jpt_custom_level_set_game(nullptr);
 }
 
+void CheckGapCoverage(const char* level, const minimap_terrain_t& terrain, const minimap_level_map_t& map) {
+    const int cols = map.cols, rows = map.rows;
+    std::vector<uint8_t> kind((std::size_t)cols * rows, 0), seen((std::size_t)cols * rows, 0);
+    for (int i = 0; i < map.count; i++)
+        for (int c = map.runs[i].start; c < map.runs[i].start + map.runs[i].len && c < cols; c++)
+            kind[(std::size_t)map.runs[i].row * cols + c] = map.runs[i].kind;
+    const float span_x = terrain.max_x - terrain.min_x, span_y = terrain.max_y - terrain.min_y;
+    int filled = 0, unpainted = 0;
+    for (int start = 0; start < cols * rows; start++) {
+        if (kind[start] != 0 || seen[start]) continue;
+        std::vector<int> cells{start};
+        bool open = false;
+        seen[start] = 1;
+        for (std::size_t head = 0; head < cells.size(); head++) {
+            const int c = cells[head] % cols, r = cells[head] / cols;
+            if (!c || !r || c == cols - 1 || r == rows - 1) open = true;
+            const int next[4][2] = {{c - 1, r}, {c + 1, r}, {c, r - 1}, {c, r + 1}};
+            for (const auto& n : next) {
+                if (n[0] < 0 || n[1] < 0 || n[0] >= cols || n[1] >= rows) continue;
+                const int i = n[1] * cols + n[0];
+                if (kind[i] == MM_KIND_WATER) open = true;
+                else if (!kind[i] && !seen[i]) seen[i] = 1, cells.push_back(i);
+            }
+        }
+        if (open || cells.size() > 150) continue;
+        for (int i : cells) {
+            const int c = i % cols, r = i / cols;
+            bool inside = true;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    const int x = c + dx, y = r + dy;
+                    inside = inside && x >= 0 && y >= 0 && x < cols && y < rows && (kind[(std::size_t)y * cols + x] == MM_KIND_LAND || std::find(cells.begin(), cells.end(), y * cols + x) != cells.end());
+                }
+            if (!inside) continue;
+            filled++;
+            if ((At(terrain, terrain.min_x + ((float)c + 0.5f) * span_x / cols, terrain.max_y - ((float)r + 0.5f) * span_y / rows) >> 24) != 255) unpainted++;
+        }
+    }
+    std::printf("%s: %d interior cells of enclosed map gaps, %d unpainted\n", level, filled, unpainted);
+    CHECK(unpainted == 0);
+}
+
 void TestRetail() {
     const std::string root = JPT_SOURCE_DIR;
     const std::string data = root + "/game/data";
@@ -1044,7 +1123,7 @@ void TestRetail() {
     const char* size_override = std::getenv("JPT_MINIMAP_PREVIEW_SIDE");
     minimap_terrain_set_review(review, size_override ? std::atoi(size_override) : 0);
     for (const char* level : levels) {
-        if (!all && std::strcmp(level, "BE")) continue;
+        if (!all && std::strcmp(level, "BE") && std::strcmp(level, "JR")) continue;
         std::string world_path;
         std::string want = std::string(level) + ".grf";
         for (char& c : want) c = (char)tolower((unsigned char)c);
@@ -1081,6 +1160,11 @@ void TestRetail() {
                 }
                 CHECK(terrain->materials >= 1);
                 CHECK(colours >= 8);
+                if (const minimap_level_map_t* guide = minimap_retail_map(level)) CheckGapCoverage(level, *terrain, *guide);
+                if (!std::strcmp(level, "JR")) {
+                    const float plantation[][2] = {{-2286.3f, -50.6f}, {-2294.8f, 1.4f}, {-2332.8f, -125.1f}};
+                    for (const auto& point : plantation) CHECK((At(*terrain, point[0], point[1]) >> 24) == 255);
+                }
                 std::printf("%s: %dx%d, %d materials, %d missing, %d triangles, %u colours, %lld ms, raster %zu bytes, cache %zu bytes\n", level, terrain->cols,
                             terrain->rows, terrain->materials, terrain->missing, terrain->triangles, colours, generated_ms,
                             (std::size_t)terrain->cols * terrain->rows * sizeof *terrain->cells, terrain->cache_bytes);
@@ -1224,6 +1308,7 @@ int main() {
     TestTransparentHole();
     TestMissingMedium();
     TestBoundsAndWater();
+    TestEnclosedGaps();
     TestFallbacks();
     TestTexhw();
     TestDeterminism();

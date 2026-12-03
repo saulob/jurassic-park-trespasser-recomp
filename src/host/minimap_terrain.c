@@ -34,6 +34,8 @@ void host_log(const char* tag, const char* fmt, ...);
 #define TERRAIN_STRIP 16
 #define TERRAIN_TRIANGLES_MAX 500000u
 #define TERRAIN_EPSILON 1e-7f
+#define TERRAIN_GAP_MAX_CELLS 150
+#define MM_KIND_NONE 0
 
 typedef struct {
     uint8_t* rgba;
@@ -403,25 +405,58 @@ static uint32_t sample_texture(const terrain_texture_t* texture, float u, float 
     return (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
 }
 
+static void fill_enclosed_gaps(uint8_t* kind, int cols, int rows) {
+    const size_t count = (size_t)cols * rows;
+    uint8_t* seen = (uint8_t*)calloc(count, 1);
+    int* queue = (int*)malloc(count * sizeof *queue);
+    if (!seen || !queue) {
+        free(seen);
+        free(queue);
+        return;
+    }
+    for (size_t start = 0; start < count; start++) {
+        size_t head = 0, tail = 0;
+        int open = 0;
+        if (kind[start] != MM_KIND_NONE || seen[start]) continue;
+        seen[start] = 1;
+        queue[tail++] = (int)start;
+        while (head < tail) {
+            const int i = queue[head++], c = i % cols, r = i / cols;
+            const int next[4] = { c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, r > 0 ? i - cols : -1, r < rows - 1 ? i + cols : -1 };
+            if (!c || !r || c == cols - 1 || r == rows - 1) open = 1;
+            for (int k = 0; k < 4; k++) {
+                if (next[k] < 0) continue;
+                if (kind[next[k]] == MM_KIND_WATER) open = 1;
+                else if (kind[next[k]] == MM_KIND_NONE && !seen[next[k]]) seen[next[k]] = 1, queue[tail++] = next[k];
+            }
+        }
+        if (!open && tail <= TERRAIN_GAP_MAX_CELLS)
+            for (size_t k = 0; k < tail; k++) kind[queue[k]] = MM_KIND_LAND;
+    }
+    free(seen);
+    free(queue);
+}
+
 static float* land_field(const minimap_level_map_t* map) {
     const size_t count = (size_t)map->cols * map->rows;
     float* a = (float*)calloc(count, sizeof *a);
     float* b = (float*)calloc(count, sizeof *b);
-    if (!a || !b) {
+    uint8_t* kind = (uint8_t*)calloc(count, 1);
+    if (!a || !b || !kind) {
         free(a);
         free(b);
+        free(kind);
         return NULL;
     }
     for (int i = 0; i < map->count; i++) {
         const minimap_run_t* run = &map->runs[i];
-        if (run->row >= map->rows) continue;
-        if (run->kind == MM_KIND_LAND) {
-            for (int c = run->start; c < run->start + run->len && c < map->cols; c++) a[(size_t)run->row * map->cols + c] = 1.0f;
-        } else if (run->kind == MM_KIND_WATER) {
-            /* A water surface hides the ground under it on the minimap, so the terrain raster stops at the shoreline. */
-            for (int c = run->start; c < run->start + run->len && c < map->cols; c++) a[(size_t)run->row * map->cols + c] = 0.0f;
-        }
+        if (run->row >= map->rows || (run->kind != MM_KIND_LAND && run->kind != MM_KIND_WATER)) continue;
+        /* A water surface hides the ground under it on the minimap, so the terrain raster stops at the shoreline. */
+        for (int c = run->start; c < run->start + run->len && c < map->cols; c++) kind[(size_t)run->row * map->cols + c] = (uint8_t)run->kind;
     }
+    fill_enclosed_gaps(kind, map->cols, map->rows);
+    for (size_t i = 0; i < count; i++) a[i] = kind[i] == MM_KIND_LAND ? 1.0f : 0.0f;
+    free(kind);
     for (int r = 0; r < map->rows; r++)
         for (int c = 0; c < map->cols; c++) {
             const int i = r * map->cols + c;
