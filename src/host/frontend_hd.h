@@ -29,6 +29,10 @@ void frontend_hd_prompts(fe_scene_t* s);
 void frontend_hd_layer_size(int guest_w, int guest_h, int frame_w, int frame_h, int* layer_w, int* layer_h);
 /* The painter the HD menus use (fonts, materials, threads), shared with the loading screen; NULL when it cannot start. */
 struct fe_painter* frontend_hd_painter(int* threads);
+/* A 16-bit raster of the game's own image classes; 0 when it cannot be read. */
+int frontend_hd_read_image(uint32_t raster, const uint16_t** bits, int* w, int* h, int* pitch);
+/* The FE_TEXT_* flags of a control's DrawText flags. */
+uint16_t frontend_hd_text_flags(uint32_t dt);
 /* Frees the menus' layer and caches now (a level load needs the memory); the next menu frame paints them again. */
 void frontend_hd_release(void);
 

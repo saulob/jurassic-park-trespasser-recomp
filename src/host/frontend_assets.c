@@ -33,11 +33,8 @@ typedef int LONG;
 #define MAX_THREADS 8
 #define BACKDROP_W 640
 #define BACKDROP_H 480
-#define UP 2
 #define BLUR_W 80
 #define BLUR_H 60
-#define FIELD_W 16
-#define FIELD_H 12
 #define PI 3.14159265358979
 #define MAX_GLYPHS 192
 
@@ -59,18 +56,14 @@ typedef enum {
     OP_FOOTER,
     OP_SHADOW,
     OP_PLATE,
-    OP_WELL,
     OP_GLOW,
     OP_RIVET,
     OP_TEXT,
     OP_SOCKET,
     OP_STROKE,
-    OP_GROOVE,
     OP_BAR,
     OP_IMAGE,
     OP_ARROW,
-    OP_AMBIENT,
-    OP_PHOTO,
     OP_ART,
     OP_WIDE,
     OP_FILL,
@@ -150,12 +143,6 @@ struct fe_painter {
     fe_rect_t clip; /* applied to new ops while clipping */
     int clipping;
     uint32_t base_key;
-    uint32_t* photo; /* a loading screen's picture, de-dithered and up-sampled from the game's */
-    const uint32_t* photo_src;
-    int photo_w, photo_h, photo_ready;
-    uint32_t photo_key;
-    float* photo_blur;  /* BLUR_W x BLUR_H */
-    float* photo_field; /* FIELD_W x FIELD_H: the picture's colours with no shape left */
     op_t ops[MAX_OPS];
     int op_count;
     pad_glyph_t pad_glyphs[MAX_GLYPHS];
@@ -173,7 +160,6 @@ typedef struct {
 
 static const rgb_t k_black = { 0, 0, 0 };
 static const rgb_t k_bone = { 0.93f, 0.90f, 0.83f };
-static const rgb_t k_amber = { 1.0f, 0.64f, 0.20f };
 static const rgb_t k_ink = { 0.12f, 0.10f, 0.08f };
 
 static rgb_t rgb(float r, float g, float b) {
@@ -411,31 +397,6 @@ static void run_plate(const band_t* b, const op_t* o) {
     }
 }
 
-static void run_well(const band_t* b, const op_t* o) {
-    const fe_painter_t* p = b->p;
-    double nx, ny, u, v, unit = o->unit, depth = unit * 6.0;
-    FOR_PIXELS(b, o, r) {
-        double d = rrect(o, x + 0.5, y + 0.5, &nx, &ny), e = -d;
-        float cov = coverage(d), lit;
-        rgb_t c;
-        if (cov <= 0.0f) continue;
-        canvas_uv(p, x, y, &u, &v);
-        c = scale(o->color, 0.85f + 0.3f * nz(p, u, v, 300, o->seed));
-        if (o->flags & F_GRILLE) {
-            double gx = u / 3.4, gy = v / 2.95, row = floor(gy), cx = gx - floor(gx + (fmod(row, 2.0) ? 0.5 : 0.0)) - 0.5;
-            double cy = gy - row - 0.5, hole = sqrt(cx * cx * 11.56 + cy * cy * 8.7) - 0.95;
-            float h = clamp01((float)(0.5 - hole * unit));
-            c = mix(c, scale(c, 0.35f), h);
-            c = mix(c, add(c, 0.05f), clamp01((float)(0.5 - fabs(hole - 0.25) * unit)) * 0.5f);
-        }
-        lit = facing(nx, ny);
-        if (e < depth) c = scale(c, 1.0f - (lit > 0 ? lit : 0) * 0.7f * (float)(1.0 - e / depth));
-        if (e < unit * 1.2 && lit < 0) c = mix(c, rgb(0.55f, 0.45f, 0.30f), -lit * 0.55f * (float)(1.0 - e / (unit * 1.2)));
-        if ((o->flags & F_HOVER) && e < unit * 1.1) c = mix(c, o->color2, 0.85f * (float)(1.0 - e / (unit * 1.1)));
-        put(PIXEL(b, x, y), c, cov * o->alpha);
-    }
-}
-
 static void run_rivet(const band_t* b, const op_t* o) {
     const fe_painter_t* p = b->p;
     double cx = o->x0, cy = o->y0, rad = o->radius;
@@ -512,109 +473,6 @@ static void run_bar(const band_t* b, const op_t* o) {
     }
 }
 
-static float cubic_w(float t) {
-    float a = fabsf(t);
-    if (a < 1.0f) return 1.5f * a * a * a - 2.5f * a * a + 1.0f;
-    if (a < 2.0f) return -0.5f * a * a * a + 2.5f * a * a - 4.0f * a + 2.0f;
-    return 0.0f;
-}
-
-static void texel565(uint16_t v, float* out) {
-    out[0] = (float)((v >> 11) & 31) / 31.0f;
-    out[1] = (float)((v >> 5) & 63) / 63.0f;
-    out[2] = (float)(v & 31) / 31.0f;
-    out[3] = 1.0f;
-}
-
-static void bilinear32(const op_t* o, double sx, double sy, float* acc) {
-    double fx = clampd(sx - 0.5, 0, o->image_w - 1.001), fy = clampd(sy - 0.5, 0, o->image_h - 1.001);
-    int ix = (int)fx, iy = (int)fy;
-    float tx = (float)(fx - ix), ty = (float)(fy - iy);
-    const uint32_t* r0 = o->image32 + (long)iy * o->image_pitch + ix;
-    const uint32_t* r1 = r0 + o->image_pitch;
-    for (int k = 0; k < 3; k++) {
-        int sh = 16 - 8 * k;
-        float a = (float)((r0[0] >> sh) & 255) + ((float)((r0[1] >> sh) & 255) - (float)((r0[0] >> sh) & 255)) * tx;
-        float c = (float)((r1[0] >> sh) & 255) + ((float)((r1[1] >> sh) & 255) - (float)((r1[0] >> sh) & 255)) * tx;
-        acc[k] += (a + (c - a) * ty) / 255.0f;
-    }
-}
-
-static float grade(float c) { return clamp01(c) * (0.93f + 0.07f * clamp01(c)); }
-
-/* A grid of RGB cells at normalised coordinates, clamped, eased between cells. */
-static void grid_sample(const float* grid, int gw, int gh, double nu, double nv, float* c) {
-    double fx = clampd(nu * gw - 0.5, 0, gw - 1.001), fy = clampd(nv * gh - 0.5, 0, gh - 1.001);
-    int ix = (int)fx, iy = (int)fy;
-    float tx = (float)(fx - ix), ty = (float)(fy - iy);
-    tx = tx * tx * (3.0f - 2.0f * tx);
-    ty = ty * ty * (3.0f - 2.0f * ty);
-    for (int k = 0; k < 3; k++) {
-        const float* g = grid + k;
-        float a = g[(iy * gw + ix) * 3] + (g[(iy * gw + ix + 1) * 3] - g[(iy * gw + ix) * 3]) * tx;
-        float d = g[((iy + 1) * gw + ix) * 3] + (g[((iy + 1) * gw + ix + 1) * 3] - g[((iy + 1) * gw + ix) * 3]) * tx;
-        c[k] = a + (d - a) * ty;
-    }
-}
-
-static double mirror01(double t) {
-    t = fmod(fabs(t), 2.0);
-    return t > 1.0 ? 2.0 - t : t;
-}
-
-/* The surroundings of the framed picture (pts: its screen box): the picture's own edges carried outwards, blurred and
- * mirrored, turning within a fifth of its height into a field of its colours with no shape left, darker further out. */
-static void run_ambient(const band_t* b, const op_t* o) {
-    const fe_painter_t* p = b->p;
-    float cxs = p->view.screen_w * 0.5f, cys = p->view.screen_h * 0.5f, rmax = sqrtf(cxs * cxs + cys * cys);
-    double pw = o->pts[2] - o->pts[0], ph = o->pts[3] - o->pts[1];
-    FOR_PIXELS(b, o, r) {
-        float near_[3], far_[3], c[3], lum, t, vig, grain, dx = x + 0.5f - cxs, dy = y + 0.5f - cys;
-        double u = (x + 0.5 - o->pts[0]) / pw, v = (y + 0.5 - o->pts[1]) / ph;
-        double ox = u < 0 ? -u * pw / ph : u > 1 ? (u - 1) * pw / ph : 0, oy = v < 0 ? -v : v > 1 ? v - 1 : 0;
-        float out = (float)sqrt(ox * ox + oy * oy);
-        rgb_t col;
-        grid_sample(p->photo_blur, BLUR_W, BLUR_H, mirror01(u), mirror01(v), near_);
-        grid_sample(p->photo_field, FIELD_W, FIELD_H, mirror01(u), mirror01(v), far_);
-        t = smooth(0.0f, 0.2f, out);
-        for (int k = 0; k < 3; k++) c[k] = near_[k] + (far_[k] - near_[k]) * t;
-        lum = 0.30f * c[0] + 0.59f * c[1] + 0.11f * c[2];
-        col = scale(mix(rgb(c[0], c[1], c[2]), rgb(lum, lum * 0.97f, lum * 0.9f), 0.25f), 0.56f - 0.24f * smooth(0.0f, 0.9f, out));
-        vig = 1.0f - 0.40f * smooth(0.45f, 1.1f, sqrtf(dx * dx + dy * dy) / rmax);
-        grain = (noise_at(p, x * 1.9f + 33, y * 1.9f + 71) - 0.5f) * 0.03f;
-        put(PIXEL(b, x, y), add(scale(col, vig), grain), 1.0f);
-    }
-}
-
-/* The framed picture: filtered from the prepared picture, with grain at the screen's resolution and a little shading
- * towards the frame. */
-static void run_photo(const band_t* b, const op_t* o) {
-    const fe_painter_t* p = b->p;
-    double kx = (o->src[2] - o->src[0]) / (o->x1 - o->x0), ky = (o->src[3] - o->src[1]) / (o->y1 - o->y0);
-    double edge = o->unit * 26.0;
-    int footprint = kx > 1.25 || ky > 1.25;
-    FOR_PIXELS(b, o, r) {
-        float acc[3] = { 0, 0, 0 }, shade, grain;
-        double sx = o->src[0] + (x + 0.5 - o->x0) * kx, sy = o->src[1] + (y + 0.5 - o->y0) * ky;
-        double e = x + 0.5 - o->x0;
-        if (o->x1 - (x + 0.5) < e) e = o->x1 - (x + 0.5);
-        if (y + 0.5 - o->y0 < e) e = y + 0.5 - o->y0;
-        if (o->y1 - (y + 0.5) < e) e = o->y1 - (y + 0.5);
-        if (footprint) {
-            bilinear32(o, sx - kx * 0.25, sy - ky * 0.25, acc);
-            bilinear32(o, sx + kx * 0.25, sy - ky * 0.25, acc);
-            bilinear32(o, sx - kx * 0.25, sy + ky * 0.25, acc);
-            bilinear32(o, sx + kx * 0.25, sy + ky * 0.25, acc);
-            for (int i = 0; i < 3; i++) acc[i] *= 0.25f;
-        } else {
-            bilinear32(o, sx, sy, acc);
-        }
-        shade = 0.80f + 0.20f * smooth(0.0f, (float)edge, (float)e);
-        grain = (noise_at(p, x * 2.3f + 17, y * 2.3f + 5) - 0.5f) * 0.035f;
-        put(PIXEL(b, x, y), add(scale(rgb(grade(acc[0]), grade(acc[1]), grade(acc[2])), shade), grain), 1.0f);
-    }
-}
-
 static void run_fill(const band_t* b, const op_t* o);
 static void run_wide(const band_t* b, const op_t* o);
 static void run_glyph(const band_t* b, const op_t* o);
@@ -623,13 +481,9 @@ static void run_op(const band_t* b, const op_t* o) {
     switch (o->kind) {
     case OP_SHADOW: run_shadow(b, o); break;
     case OP_PLATE: run_plate(b, o); break;
-    case OP_WELL: run_well(b, o); break;
     case OP_RIVET: run_rivet(b, o); break;
     case OP_TEXT: run_text(b, o); break;
-    case OP_GROOVE:
     case OP_BAR: run_bar(b, o); break;
-    case OP_AMBIENT: run_ambient(b, o); break;
-    case OP_PHOTO: run_photo(b, o); break;
     case OP_ART: fa_blit_over(b->px, b->pitch, b->clip, o->art, o->art_x, o->art_y); break;
     case OP_WIDE: run_wide(b, o); break;
     case OP_FILL: run_fill(b, o); break;
@@ -905,9 +759,6 @@ void fe_painter_destroy(fe_painter_t* p) {
     free(p->up);
     free(p->blur);
     free(p->base);
-    free(p->photo);
-    free(p->photo_blur);
-    free(p->photo_field);
     fa_cache_destroy(p->art);
     free(p);
 }
@@ -953,174 +804,10 @@ void fe_painter_destroy(fe_painter_t* p) {
     free(p->up);
     free(p->blur);
     free(p->base);
-    free(p->photo);
-    free(p->photo_blur);
-    free(p->photo_field);
     fa_cache_destroy(p->art);
     free(p);
 }
 #endif
-
-/* Catmull-Rom up-sampling by UP of w x h RGB texels (0..1) into BGRA rows of w * UP pixels. */
-static void up_rgb(const float* rgb, int w, int h, uint32_t* out) {
-    const int ow = w * UP, oh = h * UP;
-    for (int y = 0; y < oh; y++) {
-        double sy = (y + 0.5) / UP;
-        int iy = (int)floor(sy - 0.5);
-        float fy = (float)(sy - 0.5 - iy);
-        for (int x = 0; x < ow; x++) {
-            double sx = (x + 0.5) / UP;
-            int ix = (int)floor(sx - 0.5);
-            float fx = (float)(sx - 0.5 - ix), acc[3] = { 0, 0, 0 };
-            for (int j = -1; j <= 2; j++) {
-                int yy = iy + j < 0 ? 0 : iy + j >= h ? h - 1 : iy + j;
-                float wy = cubic_w((float)j - fy);
-                for (int i = -1; i <= 2; i++) {
-                    int xx = ix + i < 0 ? 0 : ix + i >= w ? w - 1 : ix + i;
-                    float wgt = wy * cubic_w((float)i - fx);
-                    const float* t = rgb + ((long)yy * w + xx) * 3;
-                    acc[0] += t[0] * wgt;
-                    acc[1] += t[1] * wgt;
-                    acc[2] += t[2] * wgt;
-                }
-            }
-            out[(long)y * ow + x] = ((uint32_t)(clamp01(acc[0]) * 255.0f + 0.5f) << 16) |
-                                    ((uint32_t)(clamp01(acc[1]) * 255.0f + 0.5f) << 8) | (uint32_t)(clamp01(acc[2]) * 255.0f + 0.5f);
-        }
-    }
-}
-
-/* The 1998 pictures are dithered 15-bit renders: each texel is averaged with the neighbours within a couple of 5-bit
- * steps of it, so the dither goes and edges stay. */
-#define DITHER_STEP 0.07f
-
-static void dedither(const uint16_t* src, int pitch, int w, int h, float* rgb) {
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            float c[4], sum[3], n = 2.0f;
-            texel565(src[(long)y * pitch + x], c);
-            for (int k = 0; k < 3; k++) sum[k] = c[k] * 2.0f;
-            for (int j = -1; j <= 1; j++)
-                for (int i = -1; i <= 1; i++) {
-                    int xx = x + i < 0 ? 0 : x + i >= w ? w - 1 : x + i, yy = y + j < 0 ? 0 : y + j >= h ? h - 1 : y + j;
-                    float t[4];
-                    if (!i && !j) continue;
-                    texel565(src[(long)yy * pitch + xx], t);
-                    if (fabsf(t[0] - c[0]) > DITHER_STEP || fabsf(t[1] - c[1]) > DITHER_STEP || fabsf(t[2] - c[2]) > DITHER_STEP)
-                        continue;
-                    for (int k = 0; k < 3; k++) sum[k] += t[k];
-                    n += 1.0f;
-                }
-            for (int k = 0; k < 3; k++) rgb[((long)y * w + x) * 3 + k] = sum[k] / n;
-        }
-}
-
-/* BLUR_W x BLUR_H cell averages of a BGRA picture, each over twice its cell, then smoothed twice more. */
-static int blur_grid(const uint32_t* px, int w, int h, float* grid) {
-    float* tmp = (float*)malloc(sizeof(float) * BLUR_W * BLUR_H * 3);
-    if (!tmp) return 0;
-    for (int by = 0; by < BLUR_H; by++)
-        for (int bx = 0; bx < BLUR_W; bx++) {
-            int x0 = (int)((bx - 0.5) * w / BLUR_W), x1 = (int)((bx + 1.5) * w / BLUR_W);
-            int y0 = (int)((by - 0.5) * h / BLUR_H), y1 = (int)((by + 1.5) * h / BLUR_H);
-            int sx = (x1 - x0) / 12 > 1 ? (x1 - x0) / 12 : 1, sy = (y1 - y0) / 12 > 1 ? (y1 - y0) / 12 : 1;
-            float acc[3] = { 0, 0, 0 }, n = 0;
-            for (int y = y0; y < y1; y += sy)
-                for (int x = x0; x < x1; x += sx) {
-                    uint32_t v = px[(long)(y < 0 ? 0 : y >= h ? h - 1 : y) * w + (x < 0 ? 0 : x >= w ? w - 1 : x)];
-                    acc[0] += (float)((v >> 16) & 255);
-                    acc[1] += (float)((v >> 8) & 255);
-                    acc[2] += (float)(v & 255);
-                    n += 1.0f;
-                }
-            for (int k = 0; k < 3; k++) grid[(by * BLUR_W + bx) * 3 + k] = acc[k] / (n * 255.0f);
-        }
-    for (int pass = 0; pass < 2; pass++) {
-        for (int y = 0; y < BLUR_H; y++)
-            for (int x = 0; x < BLUR_W; x++)
-                for (int k = 0; k < 3; k++) {
-                    int l = x > 0 ? x - 1 : 0, r = x + 1 < BLUR_W ? x + 1 : BLUR_W - 1;
-                    tmp[(y * BLUR_W + x) * 3 + k] = (grid[(y * BLUR_W + l) * 3 + k] + 2.0f * grid[(y * BLUR_W + x) * 3 + k] +
-                                                     grid[(y * BLUR_W + r) * 3 + k]) * 0.25f;
-                }
-        for (int y = 0; y < BLUR_H; y++)
-            for (int x = 0; x < BLUR_W; x++)
-                for (int k = 0; k < 3; k++) {
-                    int t = y > 0 ? y - 1 : 0, b = y + 1 < BLUR_H ? y + 1 : BLUR_H - 1;
-                    grid[(y * BLUR_W + x) * 3 + k] = (tmp[(t * BLUR_W + x) * 3 + k] + 2.0f * tmp[(y * BLUR_W + x) * 3 + k] +
-                                                      tmp[(b * BLUR_W + x) * 3 + k]) * 0.25f;
-                }
-    }
-    free(tmp);
-    return 1;
-}
-
-/* FIELD_W x FIELD_H averages of the blur grid, smoothed across cells. */
-static void colour_field(const float* blur, float* field) {
-    const int bx = BLUR_W / FIELD_W, by = BLUR_H / FIELD_H;
-    float tmp[FIELD_W * FIELD_H * 3];
-    for (int y = 0; y < FIELD_H; y++)
-        for (int x = 0; x < FIELD_W; x++)
-            for (int k = 0; k < 3; k++) {
-                float sum = 0;
-                for (int j = 0; j < by; j++)
-                    for (int i = 0; i < bx; i++) sum += blur[((y * by + j) * BLUR_W + x * bx + i) * 3 + k];
-                field[(y * FIELD_W + x) * 3 + k] = sum / (float)(bx * by);
-            }
-    for (int pass = 0; pass < 2; pass++) {
-        for (int y = 0; y < FIELD_H; y++)
-            for (int x = 0; x < FIELD_W; x++)
-                for (int k = 0; k < 3; k++) {
-                    int l = x > 0 ? x - 1 : 0, r = x + 1 < FIELD_W ? x + 1 : FIELD_W - 1;
-                    tmp[(y * FIELD_W + x) * 3 + k] = (field[(y * FIELD_W + l) * 3 + k] + 2.0f * field[(y * FIELD_W + x) * 3 + k] +
-                                                      field[(y * FIELD_W + r) * 3 + k]) * 0.25f;
-                }
-        for (int y = 0; y < FIELD_H; y++)
-            for (int x = 0; x < FIELD_W; x++)
-                for (int k = 0; k < 3; k++) {
-                    int t = y > 0 ? y - 1 : 0, b = y + 1 < FIELD_H ? y + 1 : FIELD_H - 1;
-                    field[(y * FIELD_W + x) * 3 + k] = (tmp[(t * FIELD_W + x) * 3 + k] + 2.0f * tmp[(y * FIELD_W + x) * 3 + k] +
-                                                        tmp[(b * FIELD_W + x) * 3 + k]) * 0.25f;
-                }
-    }
-}
-
-static int prepare_photo(fe_painter_t* p, const ld_scene_t* s) {
-    if (p->photo_ready && p->photo_key == s->art_key) return 1;
-    p->photo_ready = 0;
-    p->photo_src = NULL;
-    if (!p->photo_blur) p->photo_blur = (float*)malloc(sizeof(float) * BLUR_W * BLUR_H * 3);
-    if (!p->photo_field) p->photo_field = (float*)malloc(sizeof(float) * FIELD_W * FIELD_H * 3);
-    if (!p->photo_blur || !p->photo_field || s->art_w <= 0 || s->art_h <= 0) return 0;
-    if (s->art32) {
-        free(p->photo);
-        p->photo = NULL;
-        p->photo_src = s->art32;
-        p->photo_w = s->art_w;
-        p->photo_h = s->art_h;
-    } else if (s->art565 && s->art_pitch >= s->art_w && s->art_w <= 2048 && s->art_h <= 2048) {
-        float* rgb = (float*)malloc(sizeof(float) * (size_t)s->art_w * s->art_h * 3);
-        uint32_t* up = (uint32_t*)realloc(p->photo, sizeof(uint32_t) * (size_t)s->art_w * UP * s->art_h * UP);
-        if (up) p->photo = up;
-        if (!rgb || !up) {
-            free(rgb);
-            return 0;
-        }
-        dedither(s->art565, s->art_pitch, s->art_w, s->art_h, rgb);
-        up_rgb(rgb, s->art_w, s->art_h, p->photo);
-        free(rgb);
-        p->photo_src = p->photo;
-        p->photo_w = s->art_w * UP;
-        p->photo_h = s->art_h * UP;
-    } else {
-        return 0;
-    }
-    if (!blur_grid(p->photo_src, p->photo_w, p->photo_h, p->photo_blur)) return 0;
-    colour_field(p->photo_blur, p->photo_field);
-    p->photo_key = s->art_key;
-    p->photo_ready = 1;
-    return 1;
-}
 
 static fe_rect_t bounds_of(double x0, double y0, double x1, double y1, double margin) {
     return fe_rect((int)floor(x0 - margin), (int)floor(y0 - margin), (int)ceil(x1 + margin), (int)ceil(y1 + margin));
@@ -1328,17 +1015,6 @@ static void add_shadow(fe_painter_t* p, box_t b, double dx, double dy, double bl
     o->width = blur;
     o->radius = radius;
     o->alpha = alpha;
-}
-
-static op_t* add_well(fe_painter_t* p, box_t b, double radius, int flags, uint32_t seed) {
-    op_t* o = op(p, OP_WELL, b.x0, b.y0, b.x1, b.y1, 1);
-    if (!o) return NULL;
-    o->radius = radius;
-    o->color = rgb(0.062f, 0.056f, 0.05f);
-    o->color2 = k_amber;
-    o->flags = (uint16_t)flags;
-    o->seed = seed;
-    return o;
 }
 
 static void make_torn(op_t* o, double bite, double leg, uint32_t seed) {
@@ -2128,14 +1804,6 @@ void fe_painter_trim(fe_painter_t* p) {
     p->blur = NULL;
     p->base_valid = 0;
     p->backdrop_src = NULL;
-    free(p->photo);
-    free(p->photo_blur);
-    free(p->photo_field);
-    p->photo = NULL;
-    p->photo_blur = NULL;
-    p->photo_field = NULL;
-    p->photo_src = NULL;
-    p->photo_ready = 0;
     for (int i = 0; i < GLYPH_CACHE; i++) {
         free(p->glyphs[i].a);
         p->glyphs[i].a = NULL;
@@ -2155,115 +1823,73 @@ int fe_paint(fe_painter_t* p, const fe_scene_t* s, uint32_t* pixels, long pitch,
     return 1;
 }
 
-/* The level's picture in a bolted iron frame over its own blurred surroundings. */
-static void add_loading_picture(fe_painter_t* p, const ld_layout_t* l) {
-    enum { TOP, BOTTOM, LEFT, RIGHT };
-    static const struct {
-        int edge;
-        double at;
-    } k_bolts[] = { { TOP, 0.25 },    { TOP, 0.5 },    { TOP, 0.75 },  { BOTTOM, 0.25 }, { BOTTOM, 0.5 },
-                    { BOTTOM, 0.75 }, { LEFT, 0.33 },  { LEFT, 0.67 }, { RIGHT, 0.33 },  { RIGHT, 0.67 } };
-    double u = p->view.sy, src[4], dst[4];
-    box_t frame = box_rect(p, l->frame), inner = box_rect(p, l->photo);
-    double in = u * FE_PANEL_MARGIN * 0.6;
-    uint32_t seed = 0x10AD;
-    op_t* o;
-    fe_photo_fit(p->photo_w, p->photo_h, inner.x1 - inner.x0, inner.y1 - inner.y0, src, dst);
-    o = op(p, OP_AMBIENT, 0, 0, p->view.screen_w, p->view.screen_h, 0);
-    if (o) {
-        o->pts[0] = inner.x0 + dst[0];
-        o->pts[1] = inner.y0 + dst[1];
-        o->pts[2] = inner.x0 + dst[2];
-        o->pts[3] = inner.y0 + dst[3];
+static int add_loading_art(fe_painter_t* p, const ld_scene_t* s, const ld_layout_t* l) {
+    double src[4], dst[4], w = l->art.right - l->art.left, h = l->art.bottom - l->art.top;
+    fe_rect_t d;
+    const fa_bitmap_t* bm;
+    {
+        op_t* o = op(p, OP_FILL, 0, 0, p->view.screen_w, p->view.screen_h, 0);
+        if (!o) return 0;
+        o->color = k_black;
     }
-    add_shadow(p, frame, u * 3.0, u * 6.0, u * 16.0, u * 4.0, 0.8f);
-    add_plate(p, frame, u * 2.5, u * 3.0, MAT_IRON, 0, seed);
-    o = add_well(p, box_of(p, l->photo.left - 1.5, l->photo.top - 1.5, l->photo.right + 1.5, l->photo.bottom + 1.5), u * 1.5, 0,
-                 seed + 1);
-    if (o) o->color = rgb(0.015f, 0.015f, 0.015f);
-    o = op(p, OP_PHOTO, inner.x0 + dst[0], inner.y0 + dst[1], inner.x0 + dst[2], inner.y0 + dst[3], 0);
-    if (o) {
-        o->image32 = p->photo_src;
-        o->image_w = p->photo_w;
-        o->image_h = p->photo_h;
-        o->image_pitch = p->photo_w;
-        for (int i = 0; i < 4; i++) o->src[i] = src[i];
+    if (s->art32) {
+        fe_photo_fit(s->art_w, s->art_h, w, h, src, dst);
+        d = fe_view_rect(&p->view, fe_rect((int)floor(l->art.left + dst[0]), (int)floor(l->art.top + dst[1]),
+                                           (int)ceil(l->art.left + dst[2]), (int)ceil(l->art.top + dst[3])));
+        if (d.right <= d.left || d.bottom <= d.top) return 0;
+        bm = fa_cache_get32(p->art, s->art_key, s->art32, s->art_w, s->art_h, s->art_w, src, d.right - d.left, d.bottom - d.top);
+    } else if (s->art565 && s->art_pitch >= s->art_w) {
+        fa_source_t source;
+        memset(&source, 0, sizeof source);
+        source.bits = s->art565;
+        source.w = s->art_w;
+        source.h = s->art_h;
+        source.pitch = s->art_pitch;
+        source.hash = s->art_key;
+        d = fe_view_rect(&p->view, l->art);
+        if (d.right <= d.left || d.bottom <= d.top) return 0;
+        bm = fa_cache_get16(p->art, &source, NULL, d.right - d.left, d.bottom - d.top, FA_DEDITHER);
+    } else {
+        return 0;
     }
-    for (int corner = 0; corner < 4; corner++)
-        add_rivet(p, corner & 1 ? frame.x1 - in : frame.x0 + in, corner & 2 ? frame.y1 - in : frame.y0 + in, u * 2.2, MAT_IRON,
-                  seed + 2 + (uint32_t)corner, 1.05f);
-    for (int i = 0; i < (int)(sizeof k_bolts / sizeof k_bolts[0]); i++) {
-        uint32_t h = hash32(seed + (uint32_t)i * 977);
-        double jitter = u * (((h & 255) / 255.0) - 0.5) * 6.0, x, y;
-        int edge = k_bolts[i].edge;
-        if (edge == TOP || edge == BOTTOM) {
-            x = frame.x0 + (frame.x1 - frame.x0) * k_bolts[i].at + jitter;
-            y = edge == TOP ? frame.y0 + in : frame.y1 - in;
-        } else {
-            x = edge == LEFT ? frame.x0 + in : frame.x1 - in;
-            y = frame.y0 + (frame.y1 - frame.y0) * k_bolts[i].at + jitter;
-        }
-        if ((h >> 16) % 5) add_rivet(p, x, y, u * 1.8, MAT_IRON, h, 1.05f);
-    }
+    return add_bitmap(p, bm, d) != NULL;
 }
 
-/* The window's free lines and progress bars on a riveted plate: each caption over its groove, filled as far as the game
- * fills it. */
-static void add_gauges(fe_painter_t* p, const ld_scene_t* s, const ld_layout_t* l) {
-    double u = p->view.sy, in = u * 4.0;
-    box_t pb = box_rect(p, l->plate);
-    uint32_t seed = 0x6A06;
+static void add_loading_text(fe_painter_t* p, const ld_text_t* t, uint32_t color, const char* text) {
+    fe_widget_t w;
     text_style_t st;
-    if (!l->gauge_count && !l->note_count) return;
-    add_shadow(p, pb, u * 2.0, u * 4.5, u * 12.0, u * 3.0, 0.75f);
-    make_torn(add_plate(p, pb, u * 2.5, u * 3.2, MAT_STEEL, 0, seed), u * 1.2, u * 7.0, seed);
-    add_plate(p, box_of(p, l->plate.left + 7, l->plate.top + 6, l->plate.right - 7, l->plate.bottom - 6), u * 2.0, u * 2.2,
-              MAT_BRASS, F_RECESSED | F_AO, seed + 1);
-    for (int corner = 0; corner < 4; corner++)
-        if (corner != 1)
-            add_rivet(p, corner & 1 ? pb.x1 - in : pb.x0 + in, corner & 2 ? pb.y1 - in : pb.y0 + in, u * 1.8, MAT_STEEL,
-                      seed + 2 + (uint32_t)corner, 1.0f);
-    memset(&st, 0, sizeof st);
-    st.role = FE_FONT_LABEL;
-    st.weight = FW_NORMAL;
-    st.px = 11.5 * u;
-    st.flags = FE_TEXT_CENTER | FE_TEXT_VCENTER;
-    st.shadow = u * 0.7 > 1.0 ? u * 0.7 : 1.0;
-    st.fit = 1;
-    for (int i = 0; i < l->note_count; i++) {
-        st.color = rgb_hex(s->note_colors[i]);
-        add_text(p, &st, s->notes[i], box_rect(p, l->notes[i]));
+    memset(&w, 0, sizeof w);
+    w.text_h = (float)t->points;
+    w.weight = (uint16_t)t->weight;
+    w.color = color;
+    w.text_flags = (uint16_t)(t->flags | FE_TEXT_EXACT);
+    w.shadow_offset = t->shadow_offset;
+    w.shadow_color = t->shadow_color;
+    game_text_style(p, &w, &st);
+    add_text(p, &st, text, box_rect(p, t->rect));
+}
+
+static void add_loading_gauge(fe_painter_t* p, const ld_gauge_t* g, const ld_layout_t* l) {
+    fe_rect_t bar = fe_view_rect(&p->view, g->bar);
+    int right = ld_fill_right(l, g, g->fraction);
+    op_t* o;
+    add_loading_text(p, &g->text, g->text_color, g->caption);
+    if (g->frame_bits && g->frame_w > 0 && g->frame_h > 0) {
+        fa_source_t source;
+        fe_rect_t d = fe_view_rect(&p->view, fe_rect(g->frame.left, g->frame.top, g->frame.left + g->frame_w, g->frame.top + g->frame_h));
+        memset(&source, 0, sizeof source);
+        source.bits = g->frame_bits;
+        source.w = g->frame_w;
+        source.h = g->frame_h;
+        source.pitch = g->frame_pitch;
+        source.keyed = g->frame_keyed;
+        source.key = g->frame_key;
+        source.hash = g->frame_hash;
+        add_bitmap(p, fa_cache_get16(p->art, &source, NULL, d.right - d.left, d.bottom - d.top,
+                                     FA_DEDITHER | (g->frame_keyed ? FA_CRISP_EDGE : 0)), d);
     }
-    for (int i = 0; i < l->gauge_count; i++) {
-        const ld_gauge_t* g = &s->gauges[i];
-        box_t groove = box_rect(p, l->grooves[i]);
-        double right = ld_fill_right(l, i, g->fraction);
-        op_t* o;
-        st.color = rgb_hex(g->text_color);
-        add_text(p, &st, g->caption, box_rect(p, l->captions[i]));
-        o = op(p, OP_GROOVE, groove.x0, groove.y0, groove.x1, groove.y1, 1);
-        if (o) {
-            o->radius = u * 3.0;
-            o->width = u * 2.5;
-            o->color = rgb(0.03f, 0.03f, 0.028f);
-            o->flags = F_RECESSED;
-        }
-        o = right > groove.x0 + u * 1.5 ? op(p, OP_BAR, groove.x0 + u, groove.y0 + u, right, groove.y1 - u, 1) : NULL;
-        if (o) {
-            o->radius = u * 2.0;
-            o->color = rgb_hex(g->color);
-            o->flags = F_GRADIENT;
-            o->alpha = 0.95f;
-        }
-        for (int t = 0; t <= 10; t++) {
-            double x = groove.x0 + (groove.x1 - groove.x0) * t / 10.0;
-            o = op(p, OP_BAR, x - u * 0.35, groove.y1 + u * 1.5, x + u * 0.35, groove.y1 + u * (t % 5 ? 3.5 : 5.0), 1);
-            if (o) {
-                o->color = rgb(0.85f, 0.78f, 0.62f);
-                o->alpha = 0.5f;
-            }
-        }
-    }
+    o = right > bar.left ? op(p, OP_FILL, bar.left, bar.top, right, bar.bottom, 0) : NULL;
+    if (o) o->color = rgb_hex(g->color);
 }
 
 /* A message the game writes over the screen, on a plaque as the menus' own. */
@@ -2305,13 +1931,14 @@ int fe_paint_loading(fe_painter_t* p, const ld_scene_t* s, uint32_t* pixels, lon
     if (fe_rect_empty(clip)) return 1;
     ld_layout_scene(&l, s);
     p->view = l.view;
-    if (s->kind == LD_SCENE_LOADER && !prepare_photo(p, s)) return 0;
     p->op_count = 0;
     p->marking_base = 0;
     p->clipping = 0;
+    fa_cache_begin(p->art);
     if (s->kind == LD_SCENE_LOADER) {
-        add_loading_picture(p, &l);
-        add_gauges(p, s, &l);
+        if (!add_loading_art(p, s, &l)) return 0;
+        for (int i = 0; i < s->gauge_count; i++) add_loading_gauge(p, &s->gauges[i], &l);
+        for (int i = 0; i < s->note_count; i++) add_loading_text(p, &s->note_text[i], s->note_colors[i], s->notes[i]);
     } else if (s->message[0]) {
         add_message(p, s, &l);
     }

@@ -1,7 +1,7 @@
 # HD loading art
 
 The game's loading screen shows one 640x480 render per level (`data\menu\li_*_0.tga`, 15-bit, 1998). The port draws
-that picture again at the screen's resolution (de-dithered, framed, over its own blurred surroundings) and can use a
+that picture again at the screen's resolution (de-dithered, whole and unframed, black beside it when the screen is wider than 4:3) and can use a
 picture drawn for it instead: put `<slot>.png` or `<slot>.jpg` here and the build copies it next to `trespasser_recomp.exe`,
 into `assets\frontend\loading_hd`. A missing or unreadable file only means the game's own picture is shown.
 
@@ -23,5 +23,5 @@ The game picks the row itself (CLoaderWnd, 0x00415C40): the first scene name equ
 
 Each picture is drawn in the same frame as the game's: 4:3, opaque, 2880x2160 recommended (anything from 1440x1080 up
 works; larger pictures are made smaller when a level loads, other shapes are cropped by up to a third, then
-letterboxed). The progress plate covers the band from 18% to 82% of the width and from 76% to 96% of the height:
-keep what identifies the level out of it. Keep the look of the game's own render of that place.
+letterboxed). The game's progress bars and captions are drawn over the picture where its loader.ddf puts them, from 29% to
+71% of the width and from 38% to 57% of the height: keep what identifies the level out of that band. Keep the look of the game's own render of that place.

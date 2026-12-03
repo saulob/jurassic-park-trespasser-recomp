@@ -213,8 +213,8 @@ static int probe_frontend(void) {
     int painted = painter && fe_painter_text_width(painter, FE_FONT_UI, 400, 20.0, "Hg") > 0.0;
     fe_painter_destroy(painter);
     cap("frontend_hd", painted, "the HD front end's painter, text from the embedded face (%s)", painted ? "measured" : "not available");
-    ld_layout_make(&layout, 1280, 960, 1, 0);
-    cap("loading_hd", install != NULL && layout.photo.right > layout.photo.left, "the HD loading screen's layout and overrides");
+    ld_layout_make(&layout, 1280, 960);
+    cap("loading_hd", install != NULL && layout.art.right > layout.art.left, "the HD loading screen's layout and overrides");
     return painted;
 }
 

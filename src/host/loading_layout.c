@@ -42,61 +42,35 @@ int ld_slot_name(const char* image, char* out, int cap) {
     return n > 0;
 }
 
-#define FRAME_BORDER 8
-#define PLATE_W 380
-#define PLATE_PAD 12
-#define PLATE_BOTTOM 444
-#define ROW_H 36
-#define CAPTION_H 14
-#define GROOVE_TOP 18
-#define GROOVE_H 10
-#define ROW_INSET 22
-#define NOTE_H 18
-
-static int clamp_count(int n, int most) { return n < 0 ? 0 : n > most ? most : n; }
-
-void ld_layout_make(ld_layout_t* l, int screen_w, int screen_h, int gauge_count, int note_count) {
-    int top, left = (FE_CANVAS_W - PLATE_W) / 2, height;
+void ld_layout_make(ld_layout_t* l, int screen_w, int screen_h) {
     memset(l, 0, sizeof *l);
     l->view = fe_view_make(screen_w, screen_h);
-    l->photo = fe_rect(24, 18, 616, 462);
-    l->frame = fe_rect_inflate(l->photo, FRAME_BORDER, FRAME_BORDER);
+    l->art = fe_rect(0, 0, FE_CANVAS_W, FE_CANVAS_H);
     l->message = fe_rect(160, 214, 480, 266);
-    gauge_count = clamp_count(gauge_count, LD_MAX_GAUGES);
-    note_count = clamp_count(note_count, LD_MAX_NOTES);
-    l->gauge_count = gauge_count;
-    l->note_count = note_count;
-    if (!gauge_count && !note_count) return;
-    height = 2 * PLATE_PAD + NOTE_H * note_count + (gauge_count ? ROW_H * gauge_count - (ROW_H - GROOVE_TOP - GROOVE_H) : 0);
-    l->plate = fe_rect(left, PLATE_BOTTOM - height, left + PLATE_W, PLATE_BOTTOM);
-    top = l->plate.top + PLATE_PAD;
-    for (int i = 0; i < note_count; i++, top += NOTE_H)
-        l->notes[i] = fe_rect(left + ROW_INSET, top, left + PLATE_W - ROW_INSET, top + CAPTION_H);
-    for (int i = 0; i < gauge_count; i++, top += ROW_H) {
-        l->captions[i] = fe_rect(left + ROW_INSET, top, left + PLATE_W - ROW_INSET, top + CAPTION_H);
-        l->grooves[i] = fe_rect(left + ROW_INSET, top + GROOVE_TOP, left + PLATE_W - ROW_INSET, top + GROOVE_TOP + GROOVE_H);
-    }
 }
 
-void ld_layout_scene(ld_layout_t* l, const ld_scene_t* s) {
-    int loader = s->kind == LD_SCENE_LOADER;
-    ld_layout_make(l, s->screen_w, s->screen_h, loader ? s->gauge_count : 0, loader ? s->note_count : 0);
+void ld_layout_scene(ld_layout_t* l, const ld_scene_t* s) { ld_layout_make(l, s->screen_w, s->screen_h); }
+
+fe_rect_t ld_gauge_pixels(const ld_layout_t* l, const ld_gauge_t* g) {
+    return fe_rect_intersect(fe_view_rect(&l->view, g->bar), fe_rect(0, 0, l->view.screen_w, l->view.screen_h));
 }
 
-fe_rect_t ld_gauge_pixels(const ld_layout_t* l, int gauge) {
-    if (gauge < 0 || gauge >= l->gauge_count) return fe_rect(0, 0, 0, 0);
-    return fe_rect_intersect(fe_rect_inflate(fe_view_rect(&l->view, l->grooves[gauge]), 3, 3),
-                             fe_rect(0, 0, l->view.screen_w, l->view.screen_h));
-}
-
-int ld_fill_right(const ld_layout_t* l, int gauge, float fraction) {
-    double x0, x1;
-    if (gauge < 0 || gauge >= l->gauge_count) return 0;
+int ld_fill_right(const ld_layout_t* l, const ld_gauge_t* g, float fraction) {
+    fe_rect_t bar = fe_view_rect(&l->view, g->bar);
     if (!(fraction > 0.0f)) fraction = 0.0f;
     if (fraction > 1.0f) fraction = 1.0f;
-    x0 = fe_view_x(&l->view, l->grooves[gauge].left + 1.0);
-    x1 = fe_view_x(&l->view, l->grooves[gauge].right - 1.0);
-    return (int)floor(x0 + (x1 - x0) * fraction + 0.5);
+    return bar.left + (int)floor((double)(bar.right - bar.left) * fraction + 0.5);
+}
+
+static int same_text(const ld_text_t* a, const ld_text_t* b) {
+    return fe_rect_equal(a->rect, b->rect) && a->points == b->points && a->weight == b->weight && a->flags == b->flags &&
+           a->shadow_offset == b->shadow_offset && a->shadow_color == b->shadow_color;
+}
+
+static int same_gauge(const ld_gauge_t* a, const ld_gauge_t* b) {
+    return a->color == b->color && a->text_color == b->text_color && !strcmp(a->caption, b->caption) &&
+           fe_rect_equal(a->bar, b->bar) && same_text(&a->text, &b->text) && fe_rect_equal(a->frame, b->frame) &&
+           a->frame_bits == b->frame_bits && a->frame_hash == b->frame_hash && a->frame_keyed == b->frame_keyed;
 }
 
 int ld_scene_diff(const ld_scene_t* before, const ld_scene_t* now, const ld_layout_t* l, fe_rect_t* dirty) {
@@ -106,12 +80,14 @@ int ld_scene_diff(const ld_scene_t* before, const ld_scene_t* now, const ld_layo
         before->note_count != now->note_count || strcmp(before->message, now->message))
         return LD_DIFF_ALL;
     for (int i = 0; i < now->note_count; i++)
-        if (before->note_colors[i] != now->note_colors[i] || strcmp(before->notes[i], now->notes[i])) return LD_DIFF_ALL;
+        if (before->note_colors[i] != now->note_colors[i] || strcmp(before->notes[i], now->notes[i]) ||
+            !same_text(&before->note_text[i], &now->note_text[i]))
+            return LD_DIFF_ALL;
     for (int i = 0; i < now->gauge_count; i++) {
         const ld_gauge_t *a = &before->gauges[i], *b = &now->gauges[i];
-        if (a->color != b->color || a->text_color != b->text_color || strcmp(a->caption, b->caption)) return LD_DIFF_ALL;
-        if (ld_fill_right(l, i, a->fraction) != ld_fill_right(l, i, b->fraction))
-            *dirty = fe_rect_union(*dirty, ld_gauge_pixels(l, i));
+        if (!same_gauge(a, b)) return LD_DIFF_ALL;
+        if (ld_fill_right(l, a, a->fraction) != ld_fill_right(l, b, b->fraction))
+            *dirty = fe_rect_union(*dirty, ld_gauge_pixels(l, b));
     }
     return fe_rect_empty(*dirty) ? LD_DIFF_SAME : LD_DIFF_GAUGES;
 }

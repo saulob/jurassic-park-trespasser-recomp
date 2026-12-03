@@ -31,11 +31,28 @@ int ld_select(const char* scene, const char* const* scenes, int count);
 /* The HD art slot of a picture base: "menu\\li_be" gives "li_be"; 0 unless it is a plain [A-Za-z0-9_] name. */
 int ld_slot_name(const char* image, char* out, int cap);
 
+/* A text box of the loader window as the game draws it, in the picture's 640x480 canvas units. */
+typedef struct {
+    fe_rect_t rect;
+    int points, weight;
+    uint16_t flags; /* FE_TEXT_* */
+    uint8_t shadow_offset;
+    uint32_t shadow_color;
+} ld_text_t;
+
+/* A progress bar with the picture of its frame (a static control) and the caption above it. */
 typedef struct {
     float fraction; /* the part of the bar the game fills, 0..1 */
     uint32_t color; /* 0xRRGGBB, the bar's own colour */
     uint32_t text_color;
     char caption[LD_TEXT_BYTES];
+    fe_rect_t bar;
+    ld_text_t text;
+    fe_rect_t frame; /* where the frame picture's corner is; empty when the window has none */
+    const uint16_t* frame_bits;
+    int frame_w, frame_h, frame_pitch, frame_keyed;
+    uint16_t frame_key;
+    uint32_t frame_hash;
 } ld_gauge_t;
 
 enum { LD_SCENE_NONE, LD_SCENE_LOADER, LD_SCENE_MESSAGE };
@@ -48,27 +65,26 @@ typedef struct {
     uint32_t art_key;
     ld_gauge_t gauges[LD_MAX_GAUGES];
     int gauge_count;
-    char notes[LD_MAX_NOTES][LD_TEXT_BYTES]; /* the window's other lines of text, over the gauges */
+    char notes[LD_MAX_NOTES][LD_TEXT_BYTES]; /* the window's other lines of text */
     uint32_t note_colors[LD_MAX_NOTES];
+    ld_text_t note_text[LD_MAX_NOTES];
     int note_count;
     char message[LD_TEXT_BYTES];
 } ld_scene_t;
 
-/* Canvas units (fe_view): the picture fills the 4:3 canvas in an iron frame, the notes and gauges sit on a plate over
- * its lower part, a message plaque at its centre; the rest of the screen is the picture's blurred surroundings. */
+/* Canvas units (fe_view): the picture fills the 4:3 canvas as the game shows it, the window's parts keep the places
+ * loader.ddf gives them; a message plaque sits at the centre. */
 typedef struct {
     fe_view_t view;
-    fe_rect_t frame, photo, plate, message;
-    fe_rect_t notes[LD_MAX_NOTES], captions[LD_MAX_GAUGES], grooves[LD_MAX_GAUGES];
-    int gauge_count, note_count;
+    fe_rect_t art, message;
 } ld_layout_t;
 
-void ld_layout_make(ld_layout_t* l, int screen_w, int screen_h, int gauge_count, int note_count);
+void ld_layout_make(ld_layout_t* l, int screen_w, int screen_h);
 void ld_layout_scene(ld_layout_t* l, const ld_scene_t* s);
 /* The screen pixels a gauge's fill can change. */
-fe_rect_t ld_gauge_pixels(const ld_layout_t* l, int gauge);
+fe_rect_t ld_gauge_pixels(const ld_layout_t* l, const ld_gauge_t* g);
 /* The screen x where a gauge's fill ends. */
-int ld_fill_right(const ld_layout_t* l, int gauge, float fraction);
+int ld_fill_right(const ld_layout_t* l, const ld_gauge_t* g, float fraction);
 
 enum { LD_DIFF_SAME, LD_DIFF_GAUGES, LD_DIFF_ALL };
 /* What must be painted again: nothing, *dirty (screen pixels, only gauge fills moved) or the whole screen. */

@@ -58,6 +58,14 @@
 #define BAR_MAX 0x24u
 #define BAR_POS 0x28u
 #define BAR_COLOR 0x30u
+#define TEXT_SHADOW_COLOR 0x34u
+#define TEXT_SHADOW_OFFSET 0x38u
+#define TEXT_DT 0x3Cu
+#define TEXT_SHADOW 0x40u
+#define TEXT_POINTS 0x4Eu
+#define TEXT_WEIGHT 0x50u
+#define STATIC_TRANSPARENT 0x20u
+#define STATIC_IMAGE 0x24u
 #define RASTER_W 0x08u
 #define RASTER_H 0x0Cu
 #define RASTER_BPP 0x10u
@@ -109,7 +117,7 @@ static uint32_t rgb_of_565(uint32_t c) {
 static uint32_t rgb_of_colorref(uint32_t c) { return ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF); }
 
 /* The level's picture as CLoaderWnd laid it: 640x480, centred in its screen-sized background raster. */
-static int read_art(uint32_t loader, ld_scene_t* s) {
+static int read_art(uint32_t loader, ld_scene_t* s, int* origin_x, int* origin_y) {
     uint32_t raster = peek32(loader + WND_BACKGROUND), w, h, bpp, pitch, bits;
     if (!raster || !read32(raster + RASTER_W, &w) || !read32(raster + RASTER_H, &h) || !read32(raster + RASTER_BPP, &bpp) ||
         !read32(raster + RASTER_PITCH, &pitch) || !read32(raster + RASTER_BITS, &bits))
@@ -117,7 +125,9 @@ static int read_art(uint32_t loader, ld_scene_t* s) {
     if (!bits || w < ART_W || h < ART_H || !jpt_raster_565_valid(w, h, bpp, pitch, 16384) ||
         !guest_readable(bits, (pitch * (h - 1u) + w) * 2u))
         return 0;
-    s->art565 = (const uint16_t*)ADDR(bits) + (size_t)((int)h / 2 - ART_H / 2) * pitch + ((int)w / 2 - ART_W / 2);
+    *origin_x = (int)w / 2 - ART_W / 2;
+    *origin_y = (int)h / 2 - ART_H / 2;
+    s->art565 = (const uint16_t*)ADDR(bits) + (size_t)*origin_y * pitch + *origin_x;
     s->art_w = ART_W;
     s->art_h = ART_H;
     s->art_pitch = (int)pitch;
@@ -146,6 +156,7 @@ typedef struct {
     int32_t id;
     char text[LD_TEXT_BYTES];
     uint32_t color;
+    ld_text_t style;
     int used;
 } caption_t;
 
@@ -154,6 +165,12 @@ typedef struct {
     int32_t id, lo, hi, pos;
     uint32_t color;
 } bar_t;
+
+typedef struct {
+    fe_rect_t rect;
+    const uint16_t* bits;
+    int w, h, pitch, keyed;
+} picture_t;
 
 static int refuse(const char* why) {
     if (strcmp(L.refusal, why)) {
@@ -207,12 +224,25 @@ static int caption_of(caption_t* captions, int count, const bar_t* bar) {
     return best;
 }
 
+static void read_text_style(uint32_t c, fe_rect_t rect, ld_text_t* t) {
+    uint8_t points = 12;
+    uint32_t offset = peek32(c + TEXT_SHADOW_OFFSET) & 0xFF;
+    if (guest_readable(c + TEXT_POINTS, 1)) points = *(const volatile uint8_t*)ADDR(c + TEXT_POINTS);
+    t->rect = rect;
+    t->points = points;
+    t->weight = (int)(peek32(c + TEXT_WEIGHT) & 0xFFFF);
+    t->flags = frontend_hd_text_flags(peek32(c + TEXT_DT));
+    t->shadow_offset = (peek32(c + TEXT_SHADOW) & 0xFF) && offset && offset <= 8 ? (uint8_t)offset : 0;
+    t->shadow_color = t->shadow_offset ? rgb_of_colorref(peek32(c + TEXT_SHADOW_COLOR)) : 0;
+}
+
 static void read_caption(uint32_t c, int32_t id, fe_rect_t r, caption_t* captions, int* count) {
     caption_t* t = &captions[*count];
     t->rect = r;
     t->id = id;
     t->used = 0;
     t->color = rgb_of_colorref(peek32(c + TEXT_FG));
+    read_text_style(c, r, &t->style);
     if (!guest_read_string(peek32(c + TEXT_STRING), t->text, sizeof t->text)) t->text[0] = 0;
     if (t->text[0]) {
         const char* label = l10n_label(t->text);
@@ -231,23 +261,58 @@ static void read_bar(uint32_t c, int32_t id, fe_rect_t r, bar_t* bars, int* coun
     b->color = guest_readable(c + BAR_COLOR, 2) ? rgb_of_565(*(const volatile uint16_t*)ADDR(c + BAR_COLOR)) : 0xFF4100;
 }
 
-static void make_gauge(ld_gauge_t* g, const bar_t* bar, caption_t* caption) {
+static void read_picture(uint32_t c, fe_rect_t r, picture_t* out) {
+    uint8_t keyed = 1;
+    if (guest_readable(c + STATIC_TRANSPARENT, 1)) keyed = *(const volatile uint8_t*)ADDR(c + STATIC_TRANSPARENT);
+    out->rect = r;
+    out->keyed = keyed != 0;
+    if (!frontend_hd_read_image(peek32(c + STATIC_IMAGE), &out->bits, &out->w, &out->h, &out->pitch)) out->bits = NULL;
+}
+
+/* The static control whose picture holds the bar, as the game draws the bar over it. */
+static const picture_t* frame_of(const picture_t* pictures, int count, const bar_t* bar) {
+    for (int i = 0; i < count; i++) {
+        const picture_t* p = &pictures[i];
+        if (p->bits && bar->rect.left >= p->rect.left && bar->rect.top >= p->rect.top && bar->rect.right <= p->rect.left + p->w &&
+            bar->rect.bottom <= p->rect.top + p->h)
+            return p;
+    }
+    return NULL;
+}
+
+static fe_rect_t shifted(fe_rect_t r, int dx, int dy) { return fe_rect(r.left - dx, r.top - dy, r.right - dx, r.bottom - dy); }
+
+static void make_gauge(ld_gauge_t* g, const bar_t* bar, caption_t* caption, const picture_t* frame, int dx, int dy) {
     double span = (double)bar->hi - bar->lo;
     g->fraction = span > 0 ? (float)(((double)bar->pos - bar->lo) / span) : 0.0f;
     if (!(g->fraction > 0.0f)) g->fraction = 0.0f;
     if (g->fraction > 1.0f) g->fraction = 1.0f;
     g->color = bar->color;
+    g->bar = shifted(bar->rect, dx, dy);
     g->text_color = caption ? caption->color : 0xFFFFFF;
     g->caption[0] = 0;
+    if (frame) {
+        g->frame = shifted(frame->rect, dx, dy);
+        g->frame_bits = frame->bits;
+        g->frame_w = frame->w;
+        g->frame_h = frame->h;
+        g->frame_pitch = frame->pitch;
+        g->frame_keyed = frame->keyed;
+        g->frame_key = frame->bits[0];
+        g->frame_hash = fe_hash_pixels(frame->bits, frame->w, frame->h, frame->pitch, 1);
+    }
     if (!caption) return;
     caption->used = 1;
+    g->text = caption->style;
+    g->text.rect = shifted(g->text.rect, dx, dy);
     strcpy(g->caption, caption->text);
 }
 
-static int read_controls(uint32_t loader, ld_scene_t* s) {
+static int read_controls(uint32_t loader, ld_scene_t* s, int dx, int dy) {
     caption_t captions[MAX_CONTROLS];
     bar_t bars[MAX_CONTROLS];
-    int caption_count = 0, bar_count = 0;
+    picture_t pictures[MAX_CONTROLS];
+    int caption_count = 0, bar_count = 0, picture_count = 0;
     uint32_t begin = peek32(loader + WND_CONTROLS_BEGIN), end = peek32(loader + WND_CONTROLS_END);
     if (end < begin || (end - begin) % 4 || (end - begin) / 4 > MAX_CONTROLS || !guest_readable(begin, end - begin))
         return refuse("its controls cannot be read");
@@ -258,8 +323,9 @@ static int read_controls(uint32_t loader, ld_scene_t* s) {
             omit(OMIT_CONTROL, "a control that cannot be read");
             continue;
         }
-        if (vt == VT_STATIC || !drawn_by_game(vt, flags)) continue;
-        if (vt == VT_TEXTBOX) read_caption(c, (int32_t)id, r, captions, &caption_count);
+        if (!drawn_by_game(vt, flags)) continue;
+        if (vt == VT_STATIC) read_picture(c, r, &pictures[picture_count++]);
+        else if (vt == VT_TEXTBOX) read_caption(c, (int32_t)id, r, captions, &caption_count);
         else if (vt == VT_PROGRESS) read_bar(c, (int32_t)id, r, bars, &bar_count);
         else omit(OMIT_CONTROL, "a control it does not know");
     }
@@ -271,7 +337,7 @@ static int read_controls(uint32_t loader, ld_scene_t* s) {
     }
     for (int i = 0; i < bar_count; i++) {
         int k = caption_of(captions, caption_count, &bars[i]);
-        make_gauge(&s->gauges[i], &bars[i], k >= 0 ? &captions[k] : NULL);
+        make_gauge(&s->gauges[i], &bars[i], k >= 0 ? &captions[k] : NULL, frame_of(pictures, picture_count, &bars[i]), dx, dy);
     }
     s->gauge_count = bar_count;
     for (int i = 0; i < caption_count; i++) {
@@ -281,6 +347,8 @@ static int read_controls(uint32_t loader, ld_scene_t* s) {
             break;
         }
         strcpy(s->notes[s->note_count], captions[i].text);
+        s->note_text[s->note_count] = captions[i].style;
+        s->note_text[s->note_count].rect = shifted(captions[i].style.rect, dx, dy);
         s->note_colors[s->note_count++] = captions[i].color;
     }
     return 1;
@@ -288,12 +356,13 @@ static int read_controls(uint32_t loader, ld_scene_t* s) {
 
 int loading_hd_read(uint32_t loader, int screen_w, int screen_h, ld_scene_t* s, char* slot, int slot_cap) {
     char scene[SCENE_CAP];
+    int origin_x, origin_y;
     memset(s, 0, sizeof *s);
     slot[0] = 0;
     if (peek32(loader) != LOADER_VTABLE) return refuse("the window in front is not the loading window");
     if (screen_w <= ART_W || screen_h <= ART_H) return refuse("the screen is no larger than the game's 640x480");
-    if (!read_art(loader, s)) return refuse("its picture cannot be read");
-    if (!read_controls(loader, s)) return 0;
+    if (!read_art(loader, s, &origin_x, &origin_y)) return refuse("its picture cannot be read");
+    if (!read_controls(loader, s, origin_x, origin_y)) return 0;
     read_slot(slot, slot_cap, scene, sizeof scene);
     s->kind = LD_SCENE_LOADER;
     s->screen_w = screen_w;
@@ -331,8 +400,8 @@ static void load_hd_art(int screen_w, int screen_h, const char* slot) {
     L.art_tried = 1;
     snprintf(L.art_slot, sizeof L.art_slot, "%s", slot);
     art_folder(folder, sizeof folder);
-    ld_layout_make(&l, screen_w, screen_h, 0, 0);
-    box = fe_view_rect(&l.view, l.photo);
+    ld_layout_make(&l, screen_w, screen_h);
+    box = fe_view_rect(&l.view, l.art);
     for (int i = 0; folder[0] && i < 2; i++) {
         if (_snprintf(L.art_path, sizeof L.art_path - 1, "%s%s%s", folder, slot, k_types[i]) < 0) continue;
         L.art_path[sizeof L.art_path - 1] = 0;

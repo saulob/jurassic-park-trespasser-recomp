@@ -916,7 +916,7 @@ static void test_loading_texts(void) {
     ld_scene_t s;
     char slot[LD_SLOT_BYTES];
     CHECK(read_loader(L_PLEASE_WAIT, &s, slot) && retail_gauges(&s) && s.note_count == 1 && !strcmp(s.notes[0], "Please Wait"),
-          "a text of its own (the DDF's commented Please Wait) is a line on the plate, not a fallback");
+          "a text of its own (the DDF's commented Please Wait) is a line of its own, not a fallback");
     free_fakes();
     CHECK(read_loader(L_EMPTY_TEXT, &s, slot) && retail_gauges(&s) && s.note_count == 0, "an empty text is ignored");
     free_fakes();
@@ -925,7 +925,7 @@ static void test_loading_texts(void) {
     free_fakes();
     CHECK(read_loader(L_THREE_TEXTS, &s, slot) && retail_gauges(&s) && s.note_count == LD_MAX_NOTES &&
               !strcmp(s.notes[0], "Please Wait") && !strcmp(s.notes[1], "Second line"),
-          "texts past the plate's room are left out alone, top first (%d notes)", s.note_count);
+          "texts past the second free line are left out alone, top first (%d notes)", s.note_count);
     free_fakes();
     CHECK(read_loader(L_CAPTIONS_MOVED, &s, slot) && retail_gauges(&s) && s.note_count == 0,
           "captions find their bars by id wherever they are placed");
@@ -934,6 +934,58 @@ static void test_loading_texts(void) {
     free_fakes();
     CHECK(read_loader(L_FIVE_BARS, &s, slot) && s.gauge_count == LD_MAX_GAUGES && !strcmp(s.gauges[0].caption, "World Initialization"),
           "bars past the fourth are left out, the screen stays HD (%d)", s.gauge_count);
+    free_fakes();
+}
+
+/* loader.ddf's window as the game builds it (14 point captions, the frames' pictures, bars of 259x3): the scene keeps
+ * each part's place in the picture's own 640x480 units and its look, wherever the window sits in the guest's raster. */
+static uint32_t composed_label(int32_t id, fe_rect_t r, const char* text) {
+    uint32_t c = label(id, r, text, 0);
+    put32(c + 0x38, 0x5A5A5A01u);
+    put32(c + 0x3C, 0x21);
+    put32(c + 0x40, 1);
+    put32(c + 0x50, 500);
+    *(uint8_t*)(uintptr_t)(c + 0x4E) = 14;
+    return c;
+}
+
+static uint32_t composed_frame(fe_rect_t r) {
+    uint32_t c = control(VT_STATIC, -1, r);
+    put32(c + 0x24, raster(274, 24, 0x1234));
+    *(uint8_t*)(uintptr_t)(c + 0x20) = 1;
+    return c;
+}
+
+static void test_loading_composition(void) {
+    static const fe_rect_t k_bar[2] = { { 189, 221, 448, 224 }, { 189, 256, 448, 259 } };
+    static const fe_rect_t k_frame[2] = { { 183, 207, 457, 231 }, { 183, 250, 457, 274 } };
+    static const fe_rect_t k_caption[2] = { { 160, 185, 480, 200 }, { 160, 235, 480, 250 } };
+    const int sw = 2560, sh = 1920;
+    fe_rect_t b = fe_rect(sw / 2 - 160, sh / 2 - 100, sw / 2 + 160, sh / 2 + 100);
+    uint32_t c[6], w;
+    ld_scene_t s;
+    char slot[LD_SLOT_BYTES];
+    game_tables("BE.SCN");
+    c[0] = composed_label(1000, at(b, 0, 45, 320, 60), "World Initialization");
+    c[1] = composed_frame(at(b, 23, 67, 297, 91));
+    c[2] = progress(100, at(b, 29, 81, 288, 84), 0, 99, 99);
+    c[3] = composed_label(1001, at(b, 0, 95, 320, 110), "Level File Copy");
+    c[4] = composed_frame(at(b, 23, 110, 297, 134));
+    c[5] = progress(101, at(b, 29, 116, 288, 119), 0, 99, 0);
+    w = window(VT_LOADER, fe_rect(0, 0, sw, sh), c, 6, raster(sw, sh, 0));
+    CHECK(loading_hd_read(w, sw, sh, &s, slot, sizeof slot) && retail_gauges(&s), "the composed retail window is read");
+    for (int i = 0; i < 2 && s.gauge_count == 2; i++) {
+        const ld_gauge_t* g = &s.gauges[i];
+        CHECK(fe_rect_equal(g->bar, k_bar[i]) && fe_rect_equal(g->frame, k_frame[i]) && fe_rect_equal(g->text.rect, k_caption[i]),
+              "gauge %d keeps its place in the 640x480 picture (bar %d,%d frame %d,%d caption %d,%d)", i, g->bar.left, g->bar.top,
+              g->frame.left, g->frame.top, g->text.rect.left, g->text.rect.top);
+        CHECK(g->frame_bits && g->frame_w == 274 && g->frame_h == 24 && g->frame_keyed && g->frame_key == 0x1234,
+              "gauge %d carries its frame picture, keyed by its corner", i);
+        CHECK(g->text.points == 14 && g->text.weight == 500 && (g->text.flags & FE_TEXT_CENTER) && !(g->text.flags & FE_TEXT_VCENTER) &&
+                  g->text.shadow_offset == 1 && g->text.shadow_color == 0,
+              "gauge %d caption is 14 point, weight 500, centred at the top, back lit by 1 (the offset is a byte)", i);
+    }
+    CHECK(s.gauges[0].fraction == 1.0f && s.gauges[1].fraction == 0.0f, "the actual progress is read");
     free_fakes();
 }
 
@@ -1182,6 +1234,7 @@ void frontend_bridge_tests(int* checks, int* failures) {
     g_failures = failures;
     test_loading_window();
     test_loading_042();
+    test_loading_composition();
     test_loading_texts();
     test_loading_labels_translated();
     test_loading_fallbacks();

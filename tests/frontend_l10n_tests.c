@@ -346,8 +346,9 @@ static int load_language(const char* code) {
 
 /* Every label fits its plate, smaller by no more than LABEL_TWO_LINES allows (two lines where it has a space), in a
  * face that has all of its characters. */
-/* The loading screen's captions and message in every language, in the face and size the plate draws them: the captions
- * fit their row without being made smaller, the message the plaque's widest. */
+/* The loading screen's captions and message in every language, in the face and size the game draws them: the captions
+ * (loader.ddf's 14 point, weight 500, in a 320 unit wide row) fit without being made smaller, the message the plaque's
+ * widest. */
 typedef struct {
     char text[16][256];
     int has[16];
@@ -365,7 +366,7 @@ static void collect_loading(void* ctx, unsigned id, const char* utf8) {
 static void test_loading_fit(fe_painter_t* p) {
     ld_layout_t layout;
     const double u = 4.0;
-    ld_layout_make(&layout, 2560, 1920, 2, 0);
+    ld_layout_make(&layout, 2560, 1920);
     for (size_t l = 0; l < sizeof k_languages / sizeof k_languages[0]; l++) {
         loading_strings_t s;
         char path[MAX_PATH];
@@ -381,12 +382,13 @@ static void test_loading_fit(fe_painter_t* p) {
         jpt_l10n_set_display_codepage(lang->codepage);
         for (int k = 0; k < 3; k++) {
             char cp[256];
-            double width, room = (layout.captions[0].right - layout.captions[0].left) * u;
+            double width, room = 320.0 * u;
             CHECK(s.has[k] && jpt_utf8_to_cp(lang->codepage, s.text[k], cp, sizeof cp) != (size_t)-1, "%s: loading text %d", k_languages[l], k);
             if (!s.has[k]) continue;
             jpt_utf8_to_cp(lang->codepage, s.text[k], cp, sizeof cp);
-            CHECK(*fe_painter_face_for(p, FE_FONT_LABEL, cp), "%s: no face has the characters of \"%s\"", k_languages[l], s.text[k]);
-            width = fe_painter_text_width(p, k == 2 ? FE_FONT_PLAQUE : FE_FONT_LABEL, FW_NORMAL, k == 2 ? (layout.message.bottom - layout.message.top) * 0.40 * u : 11.5 * u, cp);
+            CHECK(*fe_painter_face_for(p, k == 2 ? FE_FONT_LABEL : FE_FONT_UI, cp), "%s: no face has the characters of \"%s\"", k_languages[l], s.text[k]);
+            width = k == 2 ? fe_painter_text_width(p, FE_FONT_PLAQUE, FW_NORMAL, (layout.message.bottom - layout.message.top) * 0.40 * u, cp)
+                         : fe_painter_text_width(p, FE_FONT_UI, 500, 14.0 * u, cp);
             if (k < 2) CHECK(width <= room, "%s: \"%s\" is %.0f px wide in a row of %.0f", k_languages[l], s.text[k], width, room);
             else CHECK(width / u + 64.0 <= FE_CANVAS_W - 40.0, "%s: \"%s\" is wider than the message plaque", k_languages[l], s.text[k]);
         }

@@ -231,6 +231,8 @@ static uint16_t text_flags(uint32_t dt, int shadow) {
     return f;
 }
 
+uint16_t frontend_hd_text_flags(uint32_t dt) { return text_flags(dt, 0); }
+
 /* A 16-bit raster of the game's own image classes (memory and DIB rasters: their Lock does nothing). */
 static int read_image(uint32_t raster, const uint16_t** bits, int* w, int* h, int* pitch) {
     uint32_t rw, rh, bpp, rp, rb;
@@ -245,6 +247,10 @@ static int read_image(uint32_t raster, const uint16_t** bits, int* w, int* h, in
     *h = (int)rh;
     *pitch = (int)rp;
     return 1;
+}
+
+int frontend_hd_read_image(uint32_t raster, const uint16_t** bits, int* w, int* h, int* pitch) {
+    return read_image(raster, bits, w, h, pitch);
 }
 
 typedef struct {
