@@ -35,7 +35,7 @@ void host_log(const char* tag, const char* format, ...) {
 }
 
 static uint32_t s_now;
-static void press(int gameplay, int hardware) { geometry_guest_hotkey("Ctrl+F11", gameplay, hardware, s_now += 1000u); }
+static void press(int gameplay, int hardware) { geometry_guest_hotkey("Ctrl+F12", gameplay, hardware, s_now += 1000u); }
 
 static void put(fixture_t* memory, uint32_t at, uint32_t value) { memcpy(memory->bytes + at, &value, 4); }
 
@@ -245,7 +245,7 @@ static void test_guest_hook(const jpt_game_version_t* version, unsigned lift) {
     CHECK(s_entry.state == OVERRIDE_INSTALLED && s_hook_logs == 0);
     invoke_mesh(callers[lift], 0);
     CHECK(s_hook_logs == 1);
-    CHECK(key_policy(0x100, 0x7A, 0, 1, 0) == KEY_HOST_GEOMETRY);
+    CHECK(key_policy(0x100, 0x7B, 0, 1, 0) == KEY_HOST_GEOMETRY && key_policy(0x100, 0x7A, 0, 1, 0) == KEY_TO_GAME);
     press(0, 1);
     press(1, 0);
     CHECK(!jpt_geometry_enabled());

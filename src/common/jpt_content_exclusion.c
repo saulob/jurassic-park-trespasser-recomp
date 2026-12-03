@@ -83,3 +83,5 @@ int jpt_content_excluded_path(const char* path) {
         start = p + 1;
     }
 }
+
+int jpt_content_scene_pattern(const char* pattern) { return pattern && ends_with(pattern, strlen(pattern), ".scn"); }

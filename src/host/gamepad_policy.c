@@ -428,3 +428,5 @@ void pad_rumble_motors(float low, float high, uint16_t* motor_low, uint16_t* mot
     *motor_low = (uint16_t)(low * 65535.0f);
     *motor_high = (uint16_t)(high * 65535.0f);
 }
+
+int key_is_menu_chord(unsigned vk, int ctrl, int shift) { return ctrl && shift && (vk == 'Q' || vk == 'W'); }

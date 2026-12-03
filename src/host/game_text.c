@@ -9,6 +9,7 @@
 
 #include "jpt_display.h"
 #include "jpt_l10n.h"
+#include "loc_text.h"
 #include "text_layout.h"
 #include "tutorial_prompts.h"
 
@@ -28,6 +29,8 @@
 #define FONT_WIDTH_BASE 0x10u
 #define FONT_FIRST_CHAR 0x20
 #define FONT_END_CHAR 0xFF
+/* CGameWnd's LOC cheat prints Location and Facing in the screen DC's own font, from this function. */
+#define LOC_TEXT_VA GVA(0x0040C780)
 /* Both draws call TextOutA through this import slot. */
 #define TEXTOUT_IAT GVA(0x0064506C)
 
@@ -189,6 +192,13 @@ void shim_TextOutA(void) {
     int x = (int)GUEST_ARG(1), y = (int)GUEST_ARG(2), count = (int)GUEST_ARG(4);
     const char* text = (const char*)GUEST_PTR(3);
     RECT box;
+    if (g_cur_func == LOC_TEXT_VA && count > 0) {
+        int screen_w = 0, screen_h = 0;
+        window_host_display_size(&screen_w, &screen_h);
+        g_eax = (uint32_t)loc_text_draw(dc, x, y, text, count, screen_h);
+        GUEST_RETURN_STDCALL(5);
+        return;
+    }
     if (s_drawing > 0 && count > 0 && tutorial_prompts_textout(dc, x, y, text, count)) {
         g_eax = TRUE;
         GUEST_RETURN_STDCALL(5);

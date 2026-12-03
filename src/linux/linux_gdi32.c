@@ -10,6 +10,7 @@
 #include "linux_text.h"
 #include "linux_user32.h"
 #include "linux_window.h"
+#include "text_scale.h"
 
 #define MAX_OBJECTS 512
 #define MAX_SURFACES 8
@@ -468,6 +469,13 @@ static uint64_t g_CreateRectRgn(const uint32_t* a, void* u) {
     return t;
 }
 
+static uint64_t g_DeleteObject(const uint32_t* a, void* u);
+
+void lx_gdi_delete_object(uint32_t handle) {
+    const uint32_t a[1] = { handle };
+    g_DeleteObject(a, NULL);
+}
+
 static uint64_t g_DeleteObject(const uint32_t* a, void* u) {
     object_t* o = object_of(a[0], 0);
     (void)u;
@@ -706,16 +714,34 @@ static void text_clip(const surf_t* s, const int32_t* rect, int* clip) {
 }
 
 /* One line with its top-left corner at (x, y) in device space. */
-static void draw_run(const dc_t* dc, text_ctx_t* t, int x, int y, const char* s, int n) {
+static int (*s_text_boost)(void);
+
+void lx_gdi_set_text_boost(int (*active)(void)) { s_text_boost = active; }
+
+static void draw_run(const dc_t* dc, text_ctx_t* t, int x, int y, const char* s, int n, float scale) {
     const font_t* f = dc_font(dc);
     lx_text_metrics_t m;
     int pen = x;
-    lx_text_metrics(f->scale, &m);
-    if (dc->bk_mode == 2) fill_surface(&t->s, x, y, x + lx_text_width(f->scale, s, n, f->bold), y + m.height, colorref_to_xrgb(dc->bk_color));
+    lx_text_metrics(scale, &m);
+    if (dc->bk_mode == 2) fill_surface(&t->s, x, y, x + lx_text_width(scale, s, n, f->bold), y + m.height, colorref_to_xrgb(dc->bk_color));
     for (int i = 0; i < n; i++) {
-        lx_text_glyph(f->scale, (uint8_t)s[i], f->bold, pen, y + m.ascent, text_pixel, t);
-        pen += lx_text_advance(f->scale, (uint8_t)s[i], f->bold);
+        lx_text_glyph(scale, (uint8_t)s[i], f->bold, pen, y + m.ascent, text_pixel, t);
+        pen += lx_text_advance(scale, (uint8_t)s[i], f->bold);
     }
+}
+
+/* LOC's lines: white over a dark shadow on a transparent background, whatever the DC's colours and mode are. */
+static void loc_text_run(dc_t* dc, text_ctx_t* t, int x, int y, const char* s, int n) {
+    const int screen_h = lx_screen_mode().height, px = loc_font_px(screen_h), shadow = 1 + px / 24, bk_mode = dc->bk_mode;
+    const float scale = px ? lx_text_scale(-px) : dc_font(dc)->scale;
+    int ox, oy;
+    loc_text_origin(x, y, screen_h, &ox, &oy);
+    dc->bk_mode = 1;
+    t->fg = 0x000000;
+    draw_run(dc, t, ox + shadow - dc->org_x, oy + shadow - dc->org_y, s, n, scale);
+    t->fg = 0xFFFFFF;
+    draw_run(dc, t, ox - dc->org_x, oy - dc->org_y, s, n, scale);
+    dc->bk_mode = bk_mode;
 }
 
 static uint64_t g_TextOutA(const uint32_t* a, void* u) {
@@ -725,11 +751,18 @@ static uint64_t g_TextOutA(const uint32_t* a, void* u) {
     const font_t* f;
     const char* s = text_arg(a[3], (int32_t)a[4]);
     int x = (int32_t)a[1], y = (int32_t)a[2], n = (int32_t)a[4], w;
+    float scale;
     (void)u;
     if (!dc || !s || !dc_surface(dc, &t.s)) return 0;
     f = dc_font(dc);
-    lx_text_metrics(f->scale, &m);
-    w = lx_text_width(f->scale, s, n, f->bold);
+    scale = f->scale;
+    if (s_text_boost && s_text_boost()) {
+        loc_text_run(dc, &t, x, y, s, n);
+        window_drawn(dc);
+        return 1;
+    }
+    lx_text_metrics(scale, &m);
+    w = lx_text_width(scale, s, n, f->bold);
     if (dc->align & 1) x = dc->pos_x, y = dc->pos_y;
     if ((dc->align & 6) == 6) x -= w / 2;
     else if (dc->align & 2) x -= w;
@@ -737,7 +770,7 @@ static uint64_t g_TextOutA(const uint32_t* a, void* u) {
     else if (dc->align & 8) y -= m.height;
     t.fg = colorref_to_xrgb(dc->text_color);
     text_clip(&t.s, NULL, t.clip);
-    draw_run(dc, &t, x - dc->org_x, y - dc->org_y, s, n);
+    draw_run(dc, &t, x - dc->org_x, y - dc->org_y, s, n, scale);
     if (dc->align & 1) dc->pos_x = x + w;
     window_drawn(dc);
     return 1;
@@ -854,7 +887,7 @@ int lx_gdi_draw_text(uint32_t hdc, uint32_t text_va, int count, int32_t* rect, u
         int x = rect[0] + ml;
         if (flags & DT_CENTER) x += (avail - lines[i].width) / 2;
         else if (flags & DT_RIGHT) x += avail - lines[i].width;
-        draw_run(dc, &t, x - dc->org_x, y + i * m.height - dc->org_y, lines[i].text, lines[i].len);
+        draw_run(dc, &t, x - dc->org_x, y + i * m.height - dc->org_y, lines[i].text, lines[i].len, f->scale);
     }
     window_drawn(dc);
     return total;

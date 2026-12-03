@@ -147,6 +147,8 @@ Press **F10** in a level or from the main menu.
 
 Free Camera and Noclip return to normal in another level or the main menu, and a save never keeps a cheat.
 
+The game's own cheat console (**Ctrl+F11** in a level) and original level selection (**Ctrl+Shift+Q+W** in the main menu) are separate from F10 and run the retail code ([Controls](docs/CONTROLS.md)); they are restored but not yet validated in a running game.
+
 ## Controls
 
 - **Keyboard and mouse**: the game's own bindings are the defaults and are remapped in the game's Options > Controls screen. Mouse sensitivity (0.25 to 4.00) and the port's hotkeys are in the launcher.

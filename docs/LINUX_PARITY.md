@@ -9,7 +9,7 @@ Statuses: **PASS** is proved by suites that exist and passed in the run. **WINDO
 (justified)** name a platform-specific implementation and say why. **MISSING (blocked)** is a gap with a reason; no global
 feature may have one.
 
-208 features. 156 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
+209 features. 157 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
 
 | Feature | Scope | Windows | Linux | Windows evidence | Linux evidence | Justification |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -193,6 +193,7 @@ feature may have one.
 | `launcher-open-folder` | linux | LINUX ONLY (justified) | PASS | - | `test_linux_parity.py` | Windows opens Explorer |
 | `launcher-gamepad` | global | PASS | PASS | `test_linux_parity.py` | `test_linux_parity.py` | - |
 | `vulkan-gpu-list` | linux | LINUX ONLY (justified) | PASS | - | `vulkan_policy_tests`, `test_linux_parity.py` | Windows lists DXGI adapters (gpu-selection) |
+| `original-console-level-select` | global | PASS | PASS | `original_cheats_tests`, `menu_nav_tests`, `debug_menu_tests` | `original_cheats_tests`, `linux_overrides_tests`, `linux_features_tests` | - |
 | `level-select-numbers` | global | PASS | PASS | `debug_menu_tests` | `linux_panel_tests` | - |
 | `bug-report` | global | PASS | PASS | `bug_report_tests`, `test_player_polish.py`, `worker_script_tests.ps1`, `bug report worker` | `bug_report_tests`, `test_player_polish.py` | - |
 | `auto-update` | global | PASS | PASS | `update_tests`, `update_network_tests`, `update_helper_tests`, `test_player_polish.py` | `update_tests`, `update_network_tests`, `test_player_polish.py` | - |

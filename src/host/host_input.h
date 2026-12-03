@@ -9,6 +9,8 @@ enum { HOST_VK_ESCAPE = 0x1B, HOST_VK_SHIFT = 0x10, HOST_VK_CONTROL = 0x11, HOST
 
 /* Whether the key (a Windows virtual-key code) is held now. */
 int host_key_held(unsigned vk);
+/* Frees a GDI object the game created (its handle in the guest's 32 bits) that the host replaced. */
+void host_delete_gdi_object(uint32_t handle);
 /* The gamepad's buttons held now (JPT_PAD_BIT). */
 uint32_t host_pad_buttons(void);
 /* The game window has the keyboard. */

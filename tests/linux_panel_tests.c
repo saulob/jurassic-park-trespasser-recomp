@@ -9,6 +9,7 @@
 #include "compass_policy.h"
 #include "debug_menu.h"
 #include "debug_menu_panel.h"
+#include "debug_menu_policy.h"
 #include "guest_abi.h"
 #include "jpt_config.h"
 #include "linux_guest_ui.h"
@@ -32,6 +33,8 @@ static int g_checks, g_failures;
             printf("\n");                                                                                               \
         }                                                                                                               \
     } while (0)
+
+#include "console_presentation_checks.h"
 
 #define W 640
 #define H 480
@@ -391,6 +394,8 @@ static void test_level_select_numbers(void) {
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     test_level_select_numbers();
+    test_console_bar();
+    test_console_backing();
     test_minimap();
     test_compass();
     test_hud_visibility();

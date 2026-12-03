@@ -233,6 +233,16 @@ int dm_levels_add(dm_levels_t* l, const char* scene);
 int dm_teleport_valid(const float pos[3]);
 /* Radians about Z, counter-clockwise from +Y: the game's facing axis turned by the LOC cheat's own rotation. */
 float dm_yaw(const float rot[4]);
+/* The game's cheat console is an edit box (gamewnd.ddf, id 102) that CGameWnd lays out along the bottom of its screen, left
+ * aligned. On a screen taller than 600 lines its box and font follow console_scale_px, 20 % above the game text's scale; up to 600 lines it is the game's own. */
+typedef struct {
+    int left, top, right, bottom, font;
+} dm_bar_t;
+dm_bar_t dm_console_bar(int left, int base_w, int base_h, int base_font, int screen_w, int screen_h);
+/* The box's backing: a checkerboard of black over the colour-keyed background of the console's 16-bit raster, so the scene shows
+ * through half of it. The raster's last pixel is the key and is never one of the black ones. Returns the pixels darkened. */
+int dm_console_backing(uint16_t* bits, long pitch, int width, int height);
+
 #ifdef __cplusplus
 }
 #endif

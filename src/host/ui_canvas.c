@@ -274,6 +274,7 @@ static void raster_blt(void) {
         MEM32(rect_slot) = (uint32_t)(uintptr_t)clipped;
     }
     s_screen_blt_write_only = screen && destination == screen && source != screen;
+    if (s_screen_blt_write_only) debug_menu_console_backing(source);
     s_blt_lifted();
     s_screen_blt_write_only = outer;
     MEM32(rect_slot) = rect;

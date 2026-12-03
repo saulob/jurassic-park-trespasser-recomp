@@ -24,6 +24,7 @@
     "profile_dispatch_tests",
     "input_context_tests",
     "hotkey_tests",
+    "original_cheats_tests",
     "vulkan_policy_tests",
     "vulkan_render_tests",
     "bug_report_tests",

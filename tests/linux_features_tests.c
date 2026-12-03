@@ -18,6 +18,7 @@
 #include "linux_hostkeys.h"
 #include "guest_memory.h"
 #include "linux_boot.h"
+#include "linux_guest_ui.h"
 #include "linux_hle.h"
 #include "linux_log.h"
 #include "linux_overrides.h"
@@ -77,7 +78,7 @@ static const lx_gpu_ops_t k_recorder = { "Recorder", rec_yes, rec_begin, rec_siz
 #define LOG_FILE "build/linux_features_tests.log"
 #define SETTINGS_FILE "build/linux_features_tests.ini"
 #define MENU_FRAMES 300
-#define LEVEL_FRAMES 700
+#define LEVEL_FRAMES 900
 #define NEW_GAME_X 310
 #define NEW_GAME_Y 105
 
@@ -125,6 +126,10 @@ typedef struct {
     int geometry_enabled, geometry_packet, geometry_projected, geometry_disabled;
     unsigned geometry_triangles;
     char geometry_status[400];
+    int console_ammo_before, console_ammo_after, console_shown, console_input_open, console_input_closed, console_closed,
+        console_white_empty, console_white_typed, console_white_closed, console_dark_empty, console_dark_closed;
+    char console_text[4][16];
+    int pixels; /* this run presents the CPU picture (the software renderer): the edit box's pixels can be read from it */
 } state_t;
 
 #define WORLD_VA 0x0073F444u
@@ -140,6 +145,153 @@ static void queue_key(uint32_t vk) {
     lx_virtual_queue_event(&ev);
     ev.down = 0;
     lx_virtual_queue_event(&ev);
+}
+
+static void queue_key_state(uint32_t vk, int down) {
+    lx_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = LX_EV_KEY, ev.vk = vk, ev.down = down;
+    lx_virtual_queue_event(&ev);
+}
+
+static void queue_char(uint32_t c) {
+    lx_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = LX_EV_CHAR, ev.vk = c;
+    lx_virtual_queue_event(&ev);
+}
+
+static void queue_typed(uint32_t vk) {
+    queue_key_state(vk, 1);
+    queue_char(vk);
+    queue_key_state(vk, 0);
+}
+
+/* Ctrl is held while the game handles F11 (it reads GetAsyncKeyState): the chord is spread over frames as a keyboard does. */
+static void ctrl_f11_step(unsigned step) {
+    if (step == 0) queue_key_state(0x11, 1);
+    if (step == 5) queue_key_state(0x7A, 1);
+    if (step == 10) queue_key_state(0x7A, 0);
+    if (step == 15) queue_key_state(0x11, 0);
+}
+
+#define GAMEWND_CONSOLE 0x38u
+#define EDIT_TEXT 0x24u
+#define AMMO_FLAGS_VA 0x0066ECC1u
+#define INPUT_OBJECT_VA 0x0073DC88u
+#define INPUT_ENABLED 0x80u
+
+static uint32_t console_control(void) {
+    guest_ui_view_t v;
+    return lx_guest_ui_probe(&v) && v.kind == GUEST_WND_GAME ? read32(v.top + GAMEWND_CONSOLE) : 0;
+}
+
+static int read_byte(uint32_t va) {
+    const uint8_t* p = (const uint8_t*)gm_ptr_checked(va, 1, 0);
+    return p ? *p : -1;
+}
+
+static int game_input_enabled(void) {
+    const uint32_t object = read32(INPUT_OBJECT_VA);
+    return object ? read_byte(object + INPUT_ENABLED) : -1;
+}
+
+static void read_console_text(state_t* s, int slot) {
+    const uint32_t control = console_control(), text = control ? read32(control + EDIT_TEXT) : 0;
+    const char* typed = text ? (const char*)gm_ptr_checked(text, 1, 0) : NULL;
+    snprintf(s->console_text[slot], sizeof s->console_text[slot], "%.*s", 15, typed ? typed : "?");
+}
+
+/* The pixels of the game's own edit box in the last presented frame: bright ones in its rectangle along the bottom left. */
+static int console_white_pixels(const char* path) {
+    FILE* f;
+    int w = 0, h = 0, max = 0, count = 0;
+    unsigned char* rgb;
+    if (!lx_virtual_dump_ppm(path) || !(f = fopen(path, "rb"))) return -1;
+    if (fscanf(f, "P6 %d %d %d", &w, &h, &max) != 3 || fgetc(f) == EOF || w < 64 || h < 64 || (rgb = (unsigned char*)malloc((size_t)w * (size_t)h * 3u)) == NULL) {
+        fclose(f);
+        return -1;
+    }
+    if (fread(rgb, 3, (size_t)w * (size_t)h, f) == (size_t)w * (size_t)h)
+        for (int y = h - 20; y < h; y++)
+            for (int x = 0; x < 300 && x < w; x++) {
+                const unsigned char* p = rgb + ((size_t)y * (size_t)w + (size_t)x) * 3u;
+                count += p[0] > 200 && p[1] > 200 && p[2] > 200;
+            }
+    else
+        count = -1;
+    free(rgb);
+    fclose(f);
+    lx_log("DEBUG_SAULO", "console pixels: %d bright in the edit box's rectangle of %s", count, path);
+    return count;
+}
+
+/* White and near-black pixels of a rectangle of the last presented frame (a negative y counts from the bottom). */
+static int region_counts(const char* path, int x0, int y0, int x1, int y1, int* white, int* dark) {
+    FILE* f;
+    int w = 0, h = 0, max = 0, ok = 0;
+    unsigned char* rgb;
+    *white = *dark = 0;
+    if (!lx_virtual_dump_ppm(path) || !(f = fopen(path, "rb"))) return 0;
+    if (fscanf(f, "P6 %d %d %d", &w, &h, &max) != 3 || fgetc(f) == EOF || w < 64 || h < 64 || (rgb = (unsigned char*)malloc((size_t)w * (size_t)h * 3u)) == NULL) {
+        fclose(f);
+        return 0;
+    }
+    if (fread(rgb, 3, (size_t)w * (size_t)h, f) == (size_t)w * (size_t)h) {
+        ok = 1;
+        if (y0 < 0) y0 += h;
+        if (y1 <= 0) y1 += h;
+        for (int y = y0; y < y1 && y < h; y++)
+            for (int x = x0; x < x1 && x < w; x++) {
+                const unsigned char* p = rgb + ((size_t)y * (size_t)w + (size_t)x) * 3u;
+                *white += p[0] > 200 && p[1] > 200 && p[2] > 200;
+                *dark += p[0] < 24 && p[1] < 24 && p[2] < 24;
+            }
+    }
+    free(rgb);
+    fclose(f);
+    return ok;
+}
+
+static void console_steps(unsigned frame, state_t* s) {
+    const unsigned e = s->frames;
+    if (frame == e - 520) s->console_ammo_before = read_byte(AMMO_FLAGS_VA);
+    if (frame >= e - 520 && frame <= e - 505) ctrl_f11_step(frame - (e - 520));
+    if (frame == e - 500) {
+        s->console_shown = console_control() != 0 && (read32(console_control() + 8u) & 4u) != 0;
+        s->console_input_open = game_input_enabled();
+        if (s->pixels) {
+            int white;
+            s->console_white_empty = console_white_pixels("build/linux_features_console_empty.ppm");
+            region_counts("build/linux_features_console_empty.ppm", 0, -20, 300, 0, &white, &s->console_dark_empty);
+        }
+        read_console_text(s, 0);
+    }
+    if (frame == e - 497) {
+        queue_typed('W');
+        queue_typed('O');
+        queue_typed('X');
+    }
+    if (frame == e - 490) read_console_text(s, 1);
+    if (frame == e - 489) queue_key_state(0x08, 1), queue_key_state(0x08, 0);
+    if (frame == e - 482) read_console_text(s, 2);
+    if (frame == e - 481) queue_typed('O');
+    if (frame == e - 474) {
+        read_console_text(s, 3);
+        if (s->pixels) s->console_white_typed = console_white_pixels("build/linux_features_console_typed.ppm");
+    }
+    if (frame == e - 470) queue_typed(0x0D);
+    if (frame == e - 450) s->console_ammo_after = read_byte(AMMO_FLAGS_VA);
+    if (frame >= e - 440 && frame <= e - 425) ctrl_f11_step(frame - (e - 440));
+    if (frame == e - 420) {
+        s->console_closed = console_control() != 0 && (read32(console_control() + 8u) & 4u) == 0;
+        s->console_input_closed = game_input_enabled();
+        if (s->pixels) {
+            int white;
+            s->console_white_closed = console_white_pixels("build/linux_features_console_closed.ppm");
+            region_counts("build/linux_features_console_closed.ppm", 0, -20, 300, 0, &white, &s->console_dark_closed);
+        }
+    }
 }
 
 static void look_at_menu(state_t* s, int cheats) {
@@ -179,6 +331,7 @@ static void look_at_geometry(state_t* s) {
 
 static void hook(unsigned frame, void* user) {
     state_t* s = (state_t*)user;
+    console_steps(frame, s);
     if (frame == s->frames - 60) queue_key(0x79);
     if (frame == s->frames - 30) {
         look_at_menu(s, 1);
@@ -216,6 +369,52 @@ static void hook(unsigned frame, void* user) {
         const uint8_t* b = settings ? (const uint8_t*)gm_ptr_checked(settings + DETAIL_REDUCE, 1, 0) : NULL;
         s->detail = b ? *b : 0xFFFFu;
     }
+}
+
+#define VT_DIRECT_LOAD_116 0x00646888u
+#define VT_MAIN_WND_116 0x006466B8u
+
+typedef struct {
+    unsigned frames;
+    uint32_t front_before, front_open, front_closed;
+    unsigned depth_open, depth_closed;
+} direct_load_state_t;
+
+/* Ctrl+Shift+Q+W in the main menu: the game's own handler opens Direct Load over it, Escape closes it. */
+static void direct_load_hook(unsigned frame, void* user) {
+    direct_load_state_t* d = (direct_load_state_t*)user;
+    guest_ui_view_t v;
+    if (frame == MENU_FRAMES + 20 && lx_guest_ui_probe(&v)) d->front_before = v.top_vtable;
+    if (frame == MENU_FRAMES + 30) {
+        queue_key_state(0x11, 1);
+        queue_key_state(0x10, 1);
+        queue_key_state(0x51, 1);
+    }
+    if (frame == MENU_FRAMES + 40) {
+        queue_key_state(0x57, 1);
+        queue_key_state(0x57, 0);
+    }
+    if (frame == MENU_FRAMES + 50) {
+        queue_key_state(0x51, 0);
+        queue_key_state(0x10, 0);
+        queue_key_state(0x11, 0);
+    }
+    if (frame == MENU_FRAMES + 90 && lx_guest_ui_probe(&v)) {
+        d->front_open = v.top_vtable;
+        d->depth_open = v.depth;
+        queue_key(0x1B);
+    }
+    if (frame == MENU_FRAMES + 130 && lx_guest_ui_probe(&v)) {
+        d->front_closed = v.top_vtable;
+        d->depth_closed = v.depth;
+    }
+}
+
+static void software_hook(unsigned frame, void* user) {
+    if (frame == MENU_FRAMES) queue_mouse(LX_EV_MOUSE_MOVE, 0);
+    if (frame == MENU_FRAMES + 2) queue_mouse(LX_EV_MOUSE_BUTTON, 1);
+    if (frame == MENU_FRAMES + 4) queue_mouse(LX_EV_MOUSE_BUTTON, 0);
+    console_steps(frame, (state_t*)user);
 }
 
 static void write_settings(const char* extra) {
@@ -288,6 +487,16 @@ int main(int argc, char** argv) {
     CHECK(s.geometry_projected, "the selected object projects in front of the scene camera");
     CHECK(strstr(s.geometry_status, "Geometry ON") && strstr(s.geometry_status, "mesh calls"), "the visible status names the capture counters: %s", s.geometry_status);
     CHECK(s.geometry_disabled, "a second Ctrl+F12 switched geometry off");
+    CHECK(s.console_shown && s.console_input_open == 0,
+          "Ctrl+F11 ran the game's own handler: the console's edit box is shown and the game's input is off (shown %d, input %d)",
+          s.console_shown, s.console_input_open);
+    CHECK(!strcmp(s.console_text[0], "") && !strcmp(s.console_text[1], "WOX") && !strcmp(s.console_text[2], "WO") && !strcmp(s.console_text[3], "WOO"),
+          "the edit box takes characters and Backspace as in retail (\"%s\", \"%s\", \"%s\", \"%s\")", s.console_text[0], s.console_text[1],
+          s.console_text[2], s.console_text[3]);
+    CHECK(s.console_ammo_before == 1 && s.console_ammo_after == 0,
+          "Enter ran the game's own parser: WOO flipped g_bUnlimitedAmmo from the saved On (%d, then %d)", s.console_ammo_before, s.console_ammo_after);
+    CHECK(s.console_closed && s.console_input_closed == 1,
+          "a second Ctrl+F11 closed the console and gave the game its input back (closed %d, input %d)", s.console_closed, s.console_input_closed);
     CHECK(s.pairs > 0, "the broad-phase lift hook of the official Patch 1.1 ran inside the lifted physics (%u pairs)", s.pairs);
     log = read_log();
     CHECK(log != NULL, "the host log was written");
@@ -300,6 +509,55 @@ int main(int argc, char** argv) {
         CHECK(strstr(log, "legacy 100 MB disk-space startup check bypassed") != NULL, "the legacy disk-space check was bypassed");
         log_end = strlen(log);
         free(log);
+    }
+
+    /* The same console on the software renderer, which presents the CPU picture the game's own RasterBlt writes into. */
+    {
+        state_t sw;
+        memset(&sw, 0, sizeof sw);
+        sw.frames = MENU_FRAMES + LEVEL_FRAMES;
+        sw.pixels = 1;
+        o.frame_limit = sw.frames;
+        o.frame_hook = software_hook;
+        o.hook_user = &sw;
+        o.gpu = NULL;
+        write_settings("");
+        lx_boot_headless(&o, &r);
+        CHECK(r.status == LX_BOOT_FRAME_PRESENTED, "the software renderer plays into the first level: %s (%s)", lx_boot_status_name(r.status), r.detail);
+        CHECK(sw.console_shown && !strcmp(sw.console_text[3], "WOO"), "the console works on the software renderer too (shown %d, \"%s\")", sw.console_shown, sw.console_text[3]);
+        CHECK(sw.console_white_typed >= 0 && sw.console_white_typed > sw.console_white_empty + 10 && sw.console_white_typed > sw.console_white_closed + 10,
+              "the game's own edit box drew its text along the bottom left of the presented frame (%d bright pixels typed, %d empty, %d closed)",
+              sw.console_white_typed, sw.console_white_empty, sw.console_white_closed);
+        CHECK(sw.console_dark_empty > sw.console_dark_closed + 1000,
+              "an open empty console carries its translucent backing over the scene (%d dark pixels empty, %d closed)", sw.console_dark_empty,
+              sw.console_dark_closed);
+        o.gpu = &k_recorder;
+        o.frame_hook = hook;
+        o.hook_user = &s;
+    }
+
+    /* Direct Load: the original level selection of the main menu, opened by the game's own Ctrl+Shift+Q+W handler. */
+    {
+        direct_load_state_t d;
+        memset(&d, 0, sizeof d);
+        d.frames = MENU_FRAMES + 140;
+        o.frame_limit = d.frames;
+        o.frame_hook = direct_load_hook;
+        o.hook_user = &d;
+        write_settings("");
+        lx_boot_headless(&o, &r);
+        CHECK(r.status == LX_BOOT_FRAME_PRESENTED, "the guest reaches the main menu for Direct Load: %s (%s)", lx_boot_status_name(r.status), r.detail);
+        CHECK(d.front_before == VT_MAIN_WND_116 && d.front_open == VT_DIRECT_LOAD_116 && d.depth_open == 2,
+              "Ctrl+Shift+Q+W opened the game's Direct Load window over the main menu (front %08X, then %08X at depth %u)", d.front_before,
+              d.front_open, d.depth_open);
+        CHECK(d.front_closed == VT_MAIN_WND_116 && d.depth_closed == 1, "Escape closed it and left the main menu in front (%08X, depth %u)",
+              d.front_closed, d.depth_closed);
+        log = read_log();
+        CHECK(log && strstr(log + log_end, "scene listing") != NULL && strstr(log + log_end, "scene(s), 0 excluded") != NULL,
+              "Direct Load enumerated the scene files of data through the host's listing, which left no excluded scene out of the campaign's");
+        free(log);
+        o.frame_hook = hook;
+        o.hook_user = &s;
     }
 
     /* Skip Intro: the opening is answered through the game's own no-video path. */

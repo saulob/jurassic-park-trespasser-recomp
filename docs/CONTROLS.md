@@ -126,6 +126,28 @@ only in gameplay: F1, F2, F3, F10, the pause menu, dialogs, videos and loading s
 a tutorial prompt or the port's own hint at the top of the picture. The voice subtitles at the bottom do not: the
 compass, the markers and the trail stay while Anne speaks.
 
+### The game's own console and level selection
+
+Two shortcuts of the retail game work as the game runs them; the port only lets their keys through. They are separate from the
+port's F10 Cheats menu, which is unchanged.
+
+- **Ctrl+F11 in a level: the cheat console.** It opens the game's own input line, which the game draws itself along the bottom
+  left of the screen (white text with a dark shadow); on a screen taller than 600 lines the port enlarges its font and box, keeps a
+  small margin from the screen's edges, leaves room for longer commands and darkens half of the box's pixels (a checkerboard) while
+  it is open, so that an empty console can be seen over any scene. Type a command and press Enter; Esc closes it (Ctrl+F11 again does too). While it is open the game
+  takes no other input. The commands are those of the game's table: `BONES`, `INVUL`, `LOC`, `TELE`, `TNEXT`, `GORE`,
+  `IMOUSE`, `WIN`, `SORT`, `WOO`, `BIONICWOMAN` and `DINOS`, parsed by the game itself; what each one does is what the retail
+  build does (`INVUL` and `TELE` do nothing in it). `WOO` (Infinite Ammo) and `DINOS` (Freeze Dinosaurs) flip the flags F10 shows, so
+  F10 follows them and the next level keeps them. F11 alone stays Windowed / Borderless Fullscreen and does not close the console.
+- **Ctrl+Shift+Q, then W, in the main menu: Direct Load.** Hold Ctrl, Shift and Q and press W: the game's own Direct Load window
+  lists the `.scn` files of `data` by file name and loads the one chosen, as New Game does. Only the main menu has this shortcut
+  (in a level, use F10's Level Select). It is the original level selection,
+  not F10's numbered Level Select. A scene of a package the project does not support is never listed.
+
+Ctrl+F12 is a diagnostic of the port (geometry, hardware renderers only). Both shortcuts are restored from the game's own code
+and have not been validated in a running game yet; temporary log lines marked `DEBUG_SAULO` follow their keys, the console, Direct
+Load and the scene listing.
+
 ### Cheats
 
 F10 opens and closes it in a level or with the main menu in front; F10 and F3 replace each other, so only one is ever

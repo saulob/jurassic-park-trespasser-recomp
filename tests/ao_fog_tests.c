@@ -1723,8 +1723,8 @@ static void test_geometry_present(void) {
     frame(geometry_background, 0);
     CHECK(read_back(0), "geometry D3D11 control frame");
     if (!g_picture[0]) return;
-    const key_action_t action = key_policy(WM_KEYDOWN, VK_F11, 0, 1, 0);
-    CHECK(action == KEY_HOST_GEOMETRY, "Ctrl+F11 routes to geometry");
+    const key_action_t action = key_policy(WM_KEYDOWN, VK_F12, 0, 1, 0);
+    CHECK(action == KEY_HOST_GEOMETRY, "Ctrl+F12 routes to geometry");
     if (action != KEY_HOST_GEOMETRY) return;
     jpt_geometry_toggle();
     CHECK(jpt_geometry_status(status, sizeof status, "D3D11") && strstr(status, "Aim the center"), "geometry status precedes capture");

@@ -1,6 +1,7 @@
 /* The port's hotkeys on Linux, decided by the same table as the Windows host (key_policy in host_policy.c): F2 controls, F3
  * objectives, F4 show objective, F5 minimap, F6 frame counter, F7 and F8 the Quick keys of trespasser.ini, F10 cheats, F11
- * fullscreen, Alt+F4 close. The keys of the table never reach the game; the rest do. */
+ * fullscreen, Ctrl+F12 geometry diagnostic, Alt+F4 close. The keys of the table never reach the game; the rest do, Ctrl+F11
+ * (the game's own console) included. */
 #ifndef JPT_LINUX_HOSTKEYS_H
 #define JPT_LINUX_HOSTKEYS_H
 

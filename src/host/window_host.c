@@ -1142,11 +1142,11 @@ static void start_shutdown_watchdog(void) {
     if (t) CloseHandle(t);
 }
 
-static void geometry_hotkey(unsigned vk, const char* route) {
+static void geometry_hotkey(const char* route) {
     guest_ui_view_t v;
     char source[32];
     const int gameplay = guest_ui_probe(&v) && v.ui == GUEST_UI_GAMEPLAY && !overlay_blocks_gameplay();
-    snprintf(source, sizeof source, "Ctrl+%s (%s)", vk == VK_F11 ? "F11" : "F12", route);
+    snprintf(source, sizeof source, "Ctrl+F12 (%s)", route);
     geometry_guest_hotkey(source, gameplay, d3dr_hardware(), GetTickCount());
 }
 
@@ -1154,10 +1154,23 @@ static void geometry_hotkey(unsigned vk, const char* route) {
 static void poll_geometry_chord(void) {
     static int held;
     const int pressed = s.game && GetForegroundWindow() == s.game && (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
-                        !(GetAsyncKeyState(VK_MENU) & 0x8000) &&
-                        ((GetAsyncKeyState(VK_F12) & 0x8000) || (GetAsyncKeyState(VK_F11) & 0x8000));
-    if (pressed && !held) geometry_hotkey((GetAsyncKeyState(VK_F12) & 0x8000) ? VK_F12 : VK_F11, "keyboard state");
+                        !(GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState(VK_F12) & 0x8000);
+    if (pressed && !held) geometry_hotkey("keyboard state");
     held = pressed;
+}
+
+static void note_key(UINT msg, WPARAM wparam, LPARAM lparam, int ctrl, int alt, const char* decision) {
+    unsigned held = (ctrl ? DM_HELD_CTRL : 0u) | (alt ? DM_HELD_ALT : 0u);
+    if (GetKeyState(VK_SHIFT) < 0) held |= DM_HELD_SHIFT;
+    if (GetKeyState('Q') < 0) held |= DM_HELD_Q;
+    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) held |= DM_HELD_ASYNC_CTRL;
+    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) held |= DM_HELD_ASYNC_SHIFT;
+    if (GetAsyncKeyState('Q') & 0x8000) held |= DM_HELD_ASYNC_Q;
+    debug_menu_key_note((unsigned)wparam, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN, (lparam & 0x40000000) != 0, held, decision);
+}
+
+static const char* action_label(key_action_t action) {
+    return action == KEY_TO_GAME ? "the game" : action == KEY_DROP ? "dropped" : action == KEY_HOST_GEOMETRY ? "geometry" : "a host action";
 }
 
 static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, int* handled) {
@@ -1167,8 +1180,9 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
     key_action_t action = key_policy(msg, (unsigned)wparam, repeat, ctrl, alt);
     guest_ui_view_t g;
     *handled = 1;
+    note_key(msg, wparam, lparam, ctrl, alt, action_label(action));
     if (action == KEY_HOST_GEOMETRY) {
-        geometry_hotkey((unsigned)wparam, "window message");
+        geometry_hotkey("window message");
         return 0;
     }
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !repeat &&
@@ -1188,8 +1202,9 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
     }
     if (action == KEY_TO_GAME && ((lparam >> 16) & 0xFF) != PAD_SCAN_CODE &&
         gamepad_menu_key_event((unsigned)wparam, msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN, repeat,
-                               (GetKeyState(VK_SHIFT) & 0x8000) != 0, GetTickCount())) {
+                               (GetKeyState(VK_SHIFT) & 0x8000) != 0, ctrl, GetTickCount())) {
         if (msg == WM_KEYDOWN && !repeat) log_key(msg, wparam, lparam, "menu navigation");
+        note_key(msg, wparam, lparam, ctrl, alt, "taken by the menu navigation");
         return 0;
     }
     if (msg == WM_KEYDOWN || msg == WM_KEYUP) guest_ui_probe(&g);
@@ -1884,10 +1899,10 @@ void shim_PeekMessageA(void) {
     } else {
         got = PeekMessageA(msg, (HWND)GUEST_PTR(1), GUEST_ARG(2), GUEST_ARG(3), remove);
         if (got && (remove & PM_REMOVE) && s.game && msg->hwnd == s.game && !shutdown_active(&s.shutdown) &&
-            (msg->wParam == VK_F11 || msg->wParam == VK_F12) &&
+            msg->wParam == VK_F12 &&
             key_policy(msg->message, (unsigned)msg->wParam, (msg->lParam & 0x40000000) != 0,
                        GetKeyState(VK_CONTROL) < 0, (msg->lParam & 0x20000000) != 0) == KEY_HOST_GEOMETRY) {
-            geometry_hotkey((unsigned)msg->wParam, "message pump");
+            geometry_hotkey("message pump");
             msg->message = WM_NULL;
             msg->wParam = 0;
             msg->lParam = 0;

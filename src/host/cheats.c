@@ -318,6 +318,23 @@ static void apply_flags(int should) {
         note("Freeze Dinosaurs could not be applied");
 }
 
+/* Infinite Ammo and Freeze Dinosaurs are flags the game's own console (WOO, DINOS) flips as well: once this level's values are
+ * in the game, a flag that differs from the session's is the console's, and the session takes it, so a new level or a load keeps it. */
+static void adopt_console_flags(int should) {
+    uint32_t system, flags;
+    int ammo, frozen;
+    if (!should || C.armed_player || C.armed_ai) return;
+    if (read_byte(AMMO_FLAGS, AMMO_SHIFT, &ammo) && (effective(JPT_CHEAT_AMMO) != 0) != (ammo != 0)) {
+        remember(JPT_CHEAT_AMMO, ammo);
+        note(ammo ? "Infinite Ammo On (the game's console)" : "Infinite Ammo Off (the game's console)");
+    }
+    if (!cheats_read_ai(&system, &flags)) return;
+    frozen = ((flags >> CHEATS_AI_BORING_SHIFT) & 0xFFu) != 0;
+    if ((effective(JPT_CHEAT_FREEZE_AI) != 0) == frozen) return;
+    remember(JPT_CHEAT_FREEZE_AI, frozen);
+    note(frozen ? "Freeze Dinosaurs On (the game's console)" : "Freeze Dinosaurs Off (the game's console)");
+}
+
 void cheats_frame(const dm_world_t* w, uint32_t scratch) {
     int should;
     report_active(w);
@@ -335,6 +352,7 @@ void cheats_frame(const dm_world_t* w, uint32_t scratch) {
     if (C.applied && (!should || !unchanged())) suspend();
     if (!C.applied && should) apply(w->level, scratch);
     apply_flags(should);
+    adopt_console_flags(should);
     if (C.applied && C.want.camera == CH_CAMERA_FREE) free_camera_step(scratch);
     else C.last = 0;
 }

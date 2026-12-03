@@ -228,6 +228,10 @@ pad_nav_dir_t pad_repeat_update(pad_repeat_t* r, pad_nav_dir_t held, uint32_t no
  * game never asks for rumble: this is the capability both hosts keep for the host's own use. */
 void pad_rumble_motors(float low, float high, uint16_t* motor_low, uint16_t* motor_high);
 
+/* Ctrl+Shift+Q+W of the main menu is read by the game itself (0x00415550, on W's key-up, through GetAsyncKeyState): with Ctrl
+ * and Shift held, Q and W are the game's, never menu navigation. */
+int key_is_menu_chord(unsigned vk, int ctrl, int shift);
+
 #ifdef __cplusplus
 }
 #endif

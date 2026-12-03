@@ -218,14 +218,16 @@ static void begin_test(void) {
     gamepad_menu_forget_focus();
 }
 
-static int key_down(uint32_t vk, int repeat, int shift) {
+static int key_down_with(uint32_t vk, int repeat, int shift, int ctrl) {
     s_now += 100;
-    return gamepad_menu_key_event(vk, 1, repeat, shift, s_now);
+    return gamepad_menu_key_event(vk, 1, repeat, shift, ctrl, s_now);
 }
+
+static int key_down(uint32_t vk, int repeat, int shift) { return key_down_with(vk, repeat, shift, 0); }
 
 static int key_up(uint32_t vk) {
     s_now += 100;
-    return gamepad_menu_key_event(vk, 0, 0, 0, s_now);
+    return gamepad_menu_key_event(vk, 0, 0, 0, 0, s_now);
 }
 
 static int key_press(uint32_t vk) {
@@ -314,6 +316,30 @@ static void test_movement_bindings(void) {
     CHECK(key_press('K') == 1 && s_pad_x == 150 && s_pad_y == 75, "the bound walk-backwards key moves down");
     CHECK(key_press('L') == 1 && s_pad_x == 50 && s_pad_y == 75, "the bound sidestep-left key moves left");
     CHECK(key_press('J') == 1 && s_pad_x == 50 && s_pad_y == 25, "the bound run key moves up");
+}
+
+static void test_original_level_select_chord(void) {
+    uint32_t b[4], w;
+    begin_test();
+    b[0] = new_button(1, 10, 10, 90, 40);
+    b[1] = new_button(2, 110, 10, 190, 40);
+    b[2] = new_button(3, 10, 60, 90, 90);
+    b[3] = new_button(4, 110, 60, 190, 90);
+    w = new_window(VT_MAIN_WND, b, 4);
+    (void)w;
+    CHECK(key_press('W') == 1 && s_pad_x == 50 && s_pad_y == 25, "W alone is the menu's Up (focus)");
+    s_pad_x = s_pad_y = -1;
+    CHECK(key_down_with('Q', 0, 1, 1) == 0 && key_up('Q') == 0, "Ctrl+Shift+Q is the game's: Q reaches it");
+    CHECK(key_down_with('W', 0, 1, 1) == 0 && s_pad_x == -1 && s_pad_y == -1, "Ctrl+Shift+W is not menu navigation");
+    CHECK(key_up('W') == 0, "its key-up, which the main menu acts on, reaches the game");
+    CHECK(key_down_with('W', 0, 1, 0) == 1 && key_up('W') == 1, "Shift+W alone is still the menu's");
+    CHECK(key_down_with('W', 0, 0, 1) == 1 && key_up('W') == 1, "Ctrl+W alone is still the menu's");
+    CHECK(key_down_with(VK_DOWN_, 0, 1, 1) == 1 && key_up(VK_DOWN_) == 1, "Ctrl+Shift+Down is still navigation");
+    set_key(JPT_CMD_JUMP, 'W');
+    set_key(JPT_CMD_RUN, 'Q');
+    CHECK(key_press('Q') == 1, "a Q bound to a movement key is the menu's Up without the chord");
+    s_pad_x = s_pad_y = -1;
+    CHECK(key_down_with('Q', 0, 1, 1) == 0 && key_up('Q') == 0 && s_pad_x == -1, "but the chord's Q is the game's");
 }
 
 static void test_enter_once(void) {
@@ -553,6 +579,7 @@ int main(void) {
     test_repeated_and_changed_direction();
     test_hold_repeat();
     test_movement_bindings();
+    test_original_level_select_chord();
     test_enter_once();
     test_tab_and_skips();
     test_slider();

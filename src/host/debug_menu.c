@@ -16,7 +16,9 @@
 #include "cheats.h"
 #include "debug_menu_panel.h"
 #include "debug_menu_policy.h"
+#include "host_input.h"
 #include "jpt_config.h"
+#include "jpt_content_exclusion.h"
 #include "jpt_custom_level.h"
 #include "level_actions.h"
 #include "jpt_fs.h"
@@ -67,6 +69,41 @@ static struct {
     const dml_hits_t* (*hits)(void);
 } D = { .world = { .ai = -1 } };
 
+#define GAMEWND_CONSOLE 0x38u
+#define CONTROL_FLAGS 0x08u
+#define EDIT_TEXT_BEGIN 0x24u
+#define EDIT_TEXT_END 0x28u
+#define EDIT_TEXT_LIMIT 96u
+#define CONTROL_SHOWN 0x04u
+#define EDIT_RECT 0x10u
+#define EDIT_RASTER 0x30u
+#define EDIT_FONT_HEIGHT 0x48u
+#define EDIT_FONT 0x50u
+#define SCREEN_RASTER GVA(0x0073DC40)
+#define SCREEN_DISPLAY_WIDTH 0x7Cu
+#define SCREEN_DISPLAY_HEIGHT 0x80u
+#define RASTER_WIDTH 0x08u
+#define RASTER_HEIGHT 0x0Cu
+#define RASTER_BPP 0x10u
+#define RASTER_PITCH 0x14u
+#define RASTER_BITS 0x18u
+#define VT_DIRECT_LOAD GVA(0x00646888)
+#define TRACE_WAIT_UI_LOOPS 90
+#define CONSOLE_LOG_LIMIT 60u
+#define KEY_LOG_LIMIT 80u
+#define DIRECT_LOAD_LOG_LIMIT 24u
+
+/* DEBUG_SAULO: the game's cheat console (an edit box of CGameWnd) and Direct Load, followed from the original shortcuts. */
+static struct {
+    int visible;
+    char text[EDIT_TEXT_LIMIT];
+    unsigned console_logs, key_logs, direct_load_logs;
+    int console_wait, chord_wait, direct_load_open;
+} K;
+
+#define TRACE_CONSOLE(...) do { if (K.console_logs < CONSOLE_LOG_LIMIT && ++K.console_logs) host_log("DEBUG_SAULO", __VA_ARGS__); } while (0)
+#define TRACE_DIRECT_LOAD(...) do { if (K.direct_load_logs < DIRECT_LOAD_LOG_LIMIT && ++K.direct_load_logs) host_log("DEBUG_SAULO", __VA_ARGS__); } while (0)
+
 void debug_menu_set_hooks(void (*input_changed)(void), const dml_hits_t* (*hits)(void)) {
     D.changed = input_changed;
     D.hits = hits;
@@ -114,6 +151,123 @@ static int read_eye(dm_placement_t* out) {
     for (int i = 0; i < 4; i++)
         if (!isfinite(out->rot[i])) return 0;
     return 1;
+}
+
+static void sample_console(const guest_ui_view_t* v, dm_place_t place) {
+    uint32_t control = 0, flags = 0, begin = 0, end = 0;
+    char text[EDIT_TEXT_LIMIT];
+    int shown = 0;
+    text[0] = 0;
+    if (place == DM_PLACE_LEVEL && guest_read32(v->top + GAMEWND_CONSOLE, &control) && control &&
+        guest_read32(control + CONTROL_FLAGS, &flags)) {
+        shown = (flags & CONTROL_SHOWN) != 0;
+        if (shown && guest_read32(control + EDIT_TEXT_BEGIN, &begin) && guest_read32(control + EDIT_TEXT_END, &end) && begin &&
+            end >= begin && end - begin < EDIT_TEXT_LIMIT && guest_readable(begin, end - begin + 1u)) {
+            memcpy(text, (const void*)ADDR(begin), end - begin);
+            text[end - begin] = 0;
+        }
+    }
+    if (shown != K.visible)
+        TRACE_CONSOLE("console %s: CGameWnd %08X, edit box %08X, flags %08X, text %08X..%08X", shown ? "shown" : "hidden", v->top,
+                      control, flags, begin, end);
+    if (shown && strcmp(text, K.text)) TRACE_CONSOLE("console line \"%s\"", text);
+    if (shown) K.console_wait = 0;
+    if (K.console_wait > 0 && --K.console_wait == 0 && !shown)
+        TRACE_CONSOLE("no console %d UI loops after Ctrl+F11: place %d, front %s, edit box %08X, flags %08X", TRACE_WAIT_UI_LOOPS,
+                      (int)place, guest_ui_class_name(v->top_vtable), control, flags);
+    K.visible = shown;
+    memcpy(K.text, text, sizeof K.text);
+}
+
+static uint32_t s_console_control;
+
+/* Called before every RasterBlt: when source is the console's raster, darkens half of its keyed background (dm_console_backing). */
+void debug_menu_console_backing(uint32_t source) {
+    uint32_t raster = 0, w = 0, h = 0, bpp = 0, pitch = 0, bits = 0;
+    if (!source || !s_console_control || !guest_read32(s_console_control + EDIT_RASTER, &raster) || raster != source ||
+        !guest_read32(raster + RASTER_WIDTH, &w) || !guest_read32(raster + RASTER_HEIGHT, &h) ||
+        !guest_read32(raster + RASTER_BPP, &bpp) || !guest_read32(raster + RASTER_PITCH, &pitch) ||
+        !guest_read32(raster + RASTER_BITS, &bits) || bpp != 16 || !bits || !w || !h || w > 16384 || h > 16384 || pitch < w ||
+        !guest_readable(bits, ((pitch * (h - 1u) + w) * 2u)))
+        return;
+    dm_console_backing((uint16_t*)ADDR(bits), (long)pitch, (int)w, (int)h);
+}
+
+/* The edit box grows with the screen: its rectangle and font height change, and the raster and font its text was drawn with are
+ * released (the game's own destructor frees them the same way) so that its next draw builds both at the new size. */
+static void fit_console(const guest_ui_view_t* v, dm_place_t place) {
+    static struct {
+        uint32_t control;
+        int left, width, height, font;
+    } base;
+    uint32_t control = 0, screen = 0, height = 0, width = 0, rect[4], font_word = 0;
+    dm_bar_t bar;
+    s_console_control = 0;
+    if (place != DM_PLACE_LEVEL || !guest_read32(v->top + GAMEWND_CONSOLE, &control) || !control ||
+        !guest_read32(SCREEN_RASTER, &screen) || !screen || !guest_read32(screen + SCREEN_DISPLAY_HEIGHT, &height) ||
+        !height || !guest_read32(screen + SCREEN_DISPLAY_WIDTH, &width) || !guest_read32(control + EDIT_FONT_HEIGHT, &font_word))
+        return;
+    s_console_control = control;
+    for (int i = 0; i < 4; i++)
+        if (!guest_read32(control + EDIT_RECT + 4u * (uint32_t)i, &rect[i])) return;
+    if (control != base.control) {
+        base.control = control;
+        base.left = (int)rect[0];
+        base.width = (int)(rect[2] - rect[0]);
+        base.height = (int)(rect[3] - rect[1]);
+        base.font = (int)(font_word & 0xFFu);
+    }
+    bar = dm_console_bar(base.left, base.width, base.height, base.font, (int)width, (int)height);
+    if ((int)rect[0] == bar.left && (int)rect[1] == bar.top && (int)rect[2] == bar.right && (int)rect[3] == bar.bottom &&
+        (int)(font_word & 0xFFu) == bar.font)
+        return;
+    rect[0] = (uint32_t)bar.left;
+    rect[1] = (uint32_t)bar.top;
+    rect[2] = (uint32_t)bar.right;
+    rect[3] = (uint32_t)bar.bottom;
+    for (int i = 0; i < 4; i++) guest_write32(control + EDIT_RECT + 4u * (uint32_t)i, rect[i]);
+    guest_write32(control + EDIT_FONT_HEIGHT, (font_word & ~0xFFu) | (uint32_t)bar.font);
+    if (guest_read32(control + EDIT_RASTER, &font_word) && font_word) {
+        const uint32_t destroy = 1;
+        guest_call_virtual(font_word, 0, &destroy, 1, NULL);
+        guest_write32(control + EDIT_RASTER, 0);
+    }
+    if (guest_read32(control + EDIT_FONT, &font_word) && font_word) {
+        host_delete_gdi_object(font_word);
+        guest_write32(control + EDIT_FONT, 0);
+    }
+    TRACE_CONSOLE("console box %d,%d-%d,%d font %d px on a %u line screen (the game laid out %dx%d at %d px)", bar.left, bar.top, bar.right,
+                  bar.bottom, bar.font, height, base.width, base.height, base.font);
+}
+
+static void trace_direct_load(const guest_ui_view_t* v) {
+    const int open = v->top_vtable == VT_DIRECT_LOAD;
+    if (open != K.direct_load_open) {
+        TRACE_DIRECT_LOAD("Direct Load window %s: window %08X, stack depth %u, ui %d", open ? "opened" : "closed", v->top, v->depth,
+                          (int)v->ui);
+        if (open) K.chord_wait = 0;
+    }
+    K.direct_load_open = open;
+    if (K.chord_wait > 0 && --K.chord_wait == 0)
+        TRACE_DIRECT_LOAD("no Direct Load window %d UI loops after Ctrl+Shift+Q+W: front %s, stack depth %u, ui %d",
+                          TRACE_WAIT_UI_LOOPS, guest_ui_class_name(v->top_vtable), v->depth, (int)v->ui);
+}
+
+void debug_menu_key_note(unsigned vk, int down, int repeat, unsigned held, const char* decision) {
+    guest_ui_view_t v;
+    uint32_t ended = 0;
+    if ((vk != 0x7Au && vk != 0x51 && vk != 0x57 && vk != 0x10 && vk != 0x11) || (down && repeat) || K.key_logs >= KEY_LOG_LIMIT) return;
+    K.key_logs++;
+    guest_ui_probe(&v);
+    if (v.top) guest_read32(v.top + 8u, &ended);
+    host_log("DEBUG_SAULO", "key 0x%02X %s -> %s: ctrl %u shift %u Q %u alt %u (GetKeyState), ctrl %u shift %u Q %u (GetAsyncKeyState); "
+             "front %s (ended flag %u), stack depth %u", vk, down ? "down" : "up", decision, held & DM_HELD_CTRL, (held & DM_HELD_SHIFT) != 0,
+             (held & DM_HELD_Q) != 0, (held & DM_HELD_ALT) != 0, (held & DM_HELD_ASYNC_CTRL) != 0,
+             (held & DM_HELD_ASYNC_SHIFT) != 0, (held & DM_HELD_ASYNC_Q) != 0, guest_ui_class_name(v.top_vtable), ended & 0xFFu, v.depth);
+    if (vk == 0x7Au && down && !K.visible && (held & (DM_HELD_CTRL | DM_HELD_ASYNC_CTRL))) K.console_wait = TRACE_WAIT_UI_LOOPS;
+    if (vk == 0x57 && !down && (held & (DM_HELD_CTRL | DM_HELD_ASYNC_CTRL)) && (held & (DM_HELD_SHIFT | DM_HELD_ASYNC_SHIFT)) &&
+        (held & (DM_HELD_Q | DM_HELD_ASYNC_Q)))
+        K.chord_wait = TRACE_WAIT_UI_LOOPS;
 }
 
 static int load_pending(void) {
@@ -366,6 +520,9 @@ void debug_menu_ui_loop(void) {
     g_esp -= SCRATCH_BYTES;
     scratch = g_esp;
     sample(&v, scratch);
+    fit_console(&v, D.world.place);
+    sample_console(&v, D.world.place);
+    trace_direct_load(&v);
     dm_world_seen(&D.state, &D.world);
     start_level(&v, scratch);
     if (dm_take(&D.state, &action)) run(&action, &v, scratch, now);
@@ -388,7 +545,8 @@ static const jpt_draw_frame_t* script_frame(void) {
 }
 
 static void add_level(const char* name, int is_dir, void* user) {
-    if (!is_dir && strlen(name) > 4 && !_stricmp(name + strlen(name) - 4, ".scn")) dm_levels_add((dm_levels_t*)user, name);
+    if (!is_dir && strlen(name) > 4 && !_stricmp(name + strlen(name) - 4, ".scn") && !jpt_content_excluded_name(name))
+        dm_levels_add((dm_levels_t*)user, name);
 }
 
 static void read_levels(void) {

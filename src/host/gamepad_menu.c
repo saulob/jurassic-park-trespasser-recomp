@@ -529,7 +529,7 @@ static int menu_prepare(guest_ui_view_t* v, scan_t* s) {
     return 1;
 }
 
-int gamepad_menu_key_event(unsigned vk, int down, int repeat, int shift, uint32_t now_ms) {
+int gamepad_menu_key_event(unsigned vk, int down, int repeat, int shift, int ctrl, uint32_t now_ms) {
     guest_ui_view_t v;
     scan_t s;
     pad_nav_dir_t dir;
@@ -547,6 +547,7 @@ int gamepad_menu_key_event(unsigned vk, int down, int repeat, int shift, uint32_
         return 1;
     }
     if (repeat || M.key_used[vk]) return M.key_used[vk] ? 1 : 0;
+    if (key_is_menu_chord(vk, ctrl, shift)) return 0;
     if (host_panel_visible() || overlay_blocks_gameplay()) return 0;
     if (!menu_prepare(&v, &s) || s.count <= 0) return 0;
     if (rebind_waiting(&s)) return 0;

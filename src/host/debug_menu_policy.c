@@ -9,6 +9,7 @@
 #include "cheats_policy.h"
 #include "jpt_cheats.h"
 #include "jpt_config.h"
+#include "text_scale.h"
 #include "jpt_gamepad.h"
 #include "jpt_tr.h"
 
@@ -825,4 +826,29 @@ int dm_mouse_click(dm_state_t* s, const dm_world_t* w, const dml_hits_t* hits, f
     at = dml_hit_find(hits, x, y);
     if (at >= 0 && select_hit(s, w, hits->hit[at].item)) activate(s, w, now_ms);
     return 1;
+}
+
+dm_bar_t dm_console_bar(int left, int base_w, int base_h, int base_font, int screen_w, int screen_h) {
+    dm_bar_t bar;
+    const int margin = edge_margin_px(screen_h), tall = screen_h > 600;
+    bar.left = left + margin;
+    bar.right = bar.left + (tall ? console_scale_px(base_w, screen_h) * 3 / 2 : base_w);
+    if (tall && screen_w > 0 && bar.right > screen_w - margin) bar.right = screen_w - margin;
+    bar.bottom = screen_h - margin;
+    bar.top = bar.bottom - console_scale_px(base_h, screen_h);
+    bar.font = console_scale_px(base_font, screen_h);
+    return bar;
+}
+
+int dm_console_backing(uint16_t* bits, long pitch, int width, int height) {
+    int changed = 0;
+    uint16_t key;
+    if (!bits || width < 2 || height < 2 || pitch < width) return 0;
+    key = bits[(long)(height - 1) * pitch + width - 1];
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            uint16_t* p = &bits[(long)y * pitch + x];
+            if (((x + y) & 1) != ((width + height) & 1) && *p == key) *p = 0, changed++;
+        }
+    return changed;
 }

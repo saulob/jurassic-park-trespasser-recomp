@@ -1,6 +1,7 @@
 #include "l10n.h"
 #include "linux_hle.h"
 #include "missing_textures.h"
+#include "jpt_content_exclusion.h"
 #include "jpt_level_gate.h"
 #include "engine_mode.h"
 #include "level_abort.h"
@@ -1024,12 +1025,17 @@ typedef struct {
     char** names;
     int count, cap;
     const char* pattern;
+    int hidden;
 } find_collect_t;
 
 static void find_visit(const char* name, int is_dir, void* user) {
     find_collect_t* c = (find_collect_t*)user;
     (void)is_dir;
     if (!wildcard_match(c->pattern, name)) return;
+    if (jpt_content_scene_pattern(c->pattern) && jpt_content_excluded_name(name)) {
+        c->hidden++;
+        return;
+    }
     if (c->count == c->cap) {
         int cap = c->cap ? c->cap * 2 : 32;
         char** grown = (char**)realloc(c->names, (size_t)cap * sizeof *grown);
@@ -1130,7 +1136,7 @@ static uint32_t find_open(const char* pattern) {
     char dir[JPT_PATH_MAX], host[JPT_PATH_MAX];
     const char* last = pattern;
     handle_t h;
-    find_collect_t c = { NULL, 0, 0, NULL };
+    find_collect_t c = { NULL, 0, 0, NULL, 0 };
     size_t n;
     uint32_t v;
     if (!pattern || !s_vpath) return set_error(ERROR_INVALID_PARAMETER), INVALID_HANDLE;
@@ -1145,6 +1151,7 @@ static uint32_t find_open(const char* pattern) {
     c.pattern = last;
     if (!jpt_fs_list(host, find_visit, &c)) return set_error(ERROR_PATH_NOT_FOUND), INVALID_HANDLE;
     if (!strcasecmp(last, "SAVEGAME.*")) keep_readable_saves(host, &c);
+    if (jpt_content_scene_pattern(last)) lx_log("DEBUG_SAULO", "scene listing %s: %d scene(s), %d excluded scene(s) left out", pattern, c.count, c.hidden);
     if (!c.count) {
         free(c.names);
         return set_error(ERROR_FILE_NOT_FOUND), INVALID_HANDLE;

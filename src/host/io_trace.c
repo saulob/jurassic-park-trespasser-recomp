@@ -16,6 +16,7 @@
 #include "audio/audio_policy.h"
 #include "audio/platform/windows_dsound_imports.h"
 #include "debug_menu.h"
+#include "jpt_content_exclusion.h"
 #include "frontend_hd.h"
 #include "jpt_custom_level.h"
 #include "jpt_tr.h"
@@ -44,6 +45,7 @@ static struct {
     char path[MAX_PATH], temp[MAX_PATH];
 } s_save = { -1, "", "" };
 static HANDLE s_save_list = INVALID_HANDLE_VALUE;
+static HANDLE s_scene_list = INVALID_HANDLE_VALUE;
 static char s_save_folder[MAX_PATH];
 static crt_path_t s_crt_mkdir, s_crt_remove;
 static crt_rename_t s_crt_rename;
@@ -292,6 +294,7 @@ void shim_FindFirstFileA(void) {
     DWORD error = GetLastError();
     report("FindFirstFileA", pattern, h != INVALID_HANDLE_VALUE, error);
     if (h == s_save_list) s_save_list = INVALID_HANDLE_VALUE;
+    if (h == s_scene_list) s_scene_list = INVALID_HANDLE_VALUE;
     if (h != INVALID_HANDLE_VALUE && lists_saves(pattern)) {
         BOOL more = TRUE;
         while (more && !listed(found)) more = FindNextFileA(h, found);
@@ -299,6 +302,21 @@ void shim_FindFirstFileA(void) {
         if (!more) {
             FindClose(h);
             s_save_list = h = INVALID_HANDLE_VALUE;
+            error = ERROR_FILE_NOT_FOUND;
+        }
+    } else if (h != INVALID_HANDLE_VALUE && jpt_content_scene_pattern(pattern)) {
+        BOOL more = TRUE;
+        unsigned hidden = 0;
+        static unsigned logs;
+        while (more && jpt_content_excluded_name(found->cFileName)) {
+            hidden++;
+            more = FindNextFileA(h, found);
+        }
+        if (logs < 8 && ++logs) host_log("DEBUG_SAULO", "scene listing %s: first %s, %u excluded scene(s) left out", pattern, more ? found->cFileName : "none", hidden);
+        s_scene_list = h;
+        if (!more) {
+            FindClose(h);
+            s_scene_list = h = INVALID_HANDLE_VALUE;
             error = ERROR_FILE_NOT_FOUND;
         }
     }
@@ -312,6 +330,7 @@ void shim_FindNextFileA(void) {
     WIN32_FIND_DATAA* found = (WIN32_FIND_DATAA*)GUEST_PTR(1);
     BOOL more = FindNextFileA(h, found);
     while (more && h == s_save_list && !listed(found)) more = FindNextFileA(h, found);
+    while (more && h == s_scene_list && jpt_content_excluded_name(found->cFileName)) more = FindNextFileA(h, found);
     g_eax = (uint32_t)more;
     GUEST_RETURN_STDCALL(2);
 }

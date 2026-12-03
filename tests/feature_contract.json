@@ -6483,6 +6483,50 @@
    }
   },
   {
+   "id": "original-console-level-select",
+   "name": "The game's own cheat console (Ctrl+F11) and level selection (Ctrl+Shift+Q+W) reach the retail code in all four profiles; F11, Ctrl+F12 and F10 keep their own functions; Direct Load never lists an excluded scene",
+   "owner": "input",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "original_cheats_tests",
+     "file": "tests/original_cheats_tests.c",
+     "pattern": "MENU_CHORD"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "menu_nav_tests",
+      "file": "tests/menu_nav_tests.c",
+      "pattern": "test_original_level_select_chord"
+     },
+     {
+      "suite": "debug_menu_tests",
+      "file": "tests/debug_menu_tests.c",
+      "pattern": "is 50 % larger than the game's own text scale"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "linux_overrides_tests",
+      "file": "tests/linux_overrides_tests.c",
+      "pattern": "is the game's own console: it reaches the game"
+     },
+     {
+      "suite": "linux_features_tests",
+      "file": "tests/linux_features_tests.c",
+      "pattern": "ran the game's own handler: the console"
+     }
+    ]
+   }
+  },
+  {
    "id": "level-select-numbers",
    "name": "Level Select lists the retail levels as \"1 - Beach\", \"2 - Jungle Road\", ... from the one level table; a row selects by its scene, never by its text",
    "owner": "overlay",

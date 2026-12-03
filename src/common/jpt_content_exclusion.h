@@ -16,6 +16,8 @@ int jpt_content_excluded_name(const char* name);
 int jpt_content_excluded_id(const char* id);
 /* Any component of a '/' or '\\' separated path. */
 int jpt_content_excluded_path(const char* path);
+/* A pattern that lists scene files ("data\*.scn", the game's Direct Load): its results never offer an excluded scene. */
+int jpt_content_scene_pattern(const char* pattern);
 
 #ifdef __cplusplus
 }

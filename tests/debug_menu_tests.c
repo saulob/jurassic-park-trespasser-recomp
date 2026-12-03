@@ -32,6 +32,8 @@ static int g_checks, g_failures;
         }                                                                                                               \
     } while (0)
 
+#include "console_presentation_checks.h"
+
 #define DOWN 1
 #define UP 0
 #define PAD(b) JPT_PAD_BIT(JPT_PAD_##b)
@@ -1454,6 +1456,8 @@ int main(void) {
     test_open_close();
     test_input_capture();
     test_navigation_and_pad();
+    test_console_bar();
+    test_console_backing();
     test_levels();
     test_start_level();
     test_level_names();

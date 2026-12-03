@@ -52,7 +52,7 @@ int gamepad_rumble(float low, float high, unsigned ms);
 void gamepad_menu_frame(const pad_state_t* pad, uint32_t held, uint32_t pressed, uint32_t released, int device_gamepad,
                         uint32_t now_ms, float dt, float stick_deadzone);
 /* A keyboard event in a menu of the game: 1 when the menu used it and the game must not see it. */
-int gamepad_menu_key_event(unsigned vk, int down, int repeat, int shift, uint32_t now_ms);
+int gamepad_menu_key_event(unsigned vk, int down, int repeat, int shift, int ctrl, uint32_t now_ms);
 /* A different window came to the front, or menus started: focus is chosen again. */
 void gamepad_menu_reset(void);
 /* The mouse took the pointer: the next gamepad or keyboard press starts from the control under it. */

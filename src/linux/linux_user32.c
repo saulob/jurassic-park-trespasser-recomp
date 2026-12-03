@@ -297,9 +297,13 @@ static void translate_event(const lx_event_t* ev) {
         uint32_t lp = 1u | ((ev->scancode & 0xFFu) << 16);
         unsigned msg = ev->down ? (alt || ev->vk == 0x12 ? WM_SYSKEYDOWN : WM_KEYDOWN) : (alt || ev->vk == 0x12 ? WM_SYSKEYUP : WM_KEYUP);
         if (ev->down && !ev->synthetic) lx_gamepad_note_keyboard();
-        if (lx_hostkeys_filter(msg, ev->vk, ev->repeat, (s_keys[0x10] & 0x80) != 0, (s_keys[0x11] & 0x80) != 0, alt)) break;
+        if (lx_hostkeys_filter(msg, ev->vk, ev->repeat, (s_keys[0x10] & 0x80) != 0, (s_keys[0x11] & 0x80) != 0, alt)) {
+            if (!ev->down) s_keys[ev->vk & 0xFF] = 0;
+            break;
+        }
         if (!ev->synthetic &&
-            gamepad_menu_key_event(ev->vk, ev->down, ev->repeat, (s_keys[0x10] & 0x80) != 0, (uint32_t)jpt_time_ms()))
+            gamepad_menu_key_event(ev->vk, ev->down, ev->repeat, (s_keys[0x10] & 0x80) != 0, (s_keys[0x11] & 0x80) != 0,
+                               (uint32_t)jpt_time_ms()))
             break;
         s_keys[ev->vk & 0xFF] = ev->down ? 0x80 : 0;
         if (ev->down && was_down) lp |= 1u << 30;

@@ -122,8 +122,8 @@ void key_policy_set_quick_keys(unsigned save_vk, unsigned load_vk) {
 key_action_t key_policy(unsigned msg, unsigned vk, int repeat, int ctrl, int alt) {
     int down = msg == MSG_KEYDOWN || msg == MSG_SYSKEYDOWN;
     if (msg != MSG_KEYDOWN && msg != MSG_KEYUP && msg != MSG_SYSKEYDOWN && msg != MSG_SYSKEYUP) return KEY_TO_GAME;
-    if ((vk == VK_F11_ || vk == VK_F12_) && ctrl)
-        return down && !alt && !repeat ? KEY_HOST_GEOMETRY : KEY_DROP;
+    if (vk == VK_F12_ && ctrl) return down && !alt && !repeat ? KEY_HOST_GEOMETRY : KEY_DROP;
+    if (vk == VK_F11_ && ctrl) return alt || (down && repeat) ? KEY_DROP : KEY_TO_GAME;
     if (vk && vk == s_quick_save_vk)
         return !ctrl && !alt && msg == MSG_KEYDOWN && !repeat ? KEY_HOST_QUICK_SAVE : KEY_DROP;
     if (vk && vk == s_quick_load_vk)

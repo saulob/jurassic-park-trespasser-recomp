@@ -144,6 +144,7 @@ set(HOST_SOURCES
   src/host/widescreen.c
   src/host/fov_policy.c
   src/host/game_text.c
+  src/host/loc_text.c
   src/host/text_layout.c
   src/host/l10n.c
   src/host/l10n_assets.cpp
@@ -1008,6 +1009,14 @@ target_include_directories(hotkey_tests PRIVATE src/host)
 target_link_libraries(hotkey_tests PRIVATE jpt_common jpt_profile)
 target_compile_options(hotkey_tests PRIVATE /W3)
 target_compile_definitions(hotkey_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+# The game's own cheat console (Ctrl+F11) and level selection (Ctrl+Shift+Q+W): the retail code in each profile's guest image, the
+# key routing of both hosts and the scene listing (headless, the same source runs on Linux): ninja -C <build dir> original_cheats_tests
+add_executable(original_cheats_tests EXCLUDE_FROM_ALL tests/original_cheats_tests.c src/host/host_policy.c src/host/gamepad_policy.c src/host/loc_text.c)
+target_include_directories(original_cheats_tests PRIVATE src/host)
+target_link_libraries(original_cheats_tests PRIVATE jpt_common jpt_profile gdi32 user32)
+target_compile_options(original_cheats_tests PRIVATE /W3)
+set_source_files_properties(tests/original_cheats_tests.c PROPERTIES COMPILE_OPTIONS "/W4")
+target_compile_definitions(original_cheats_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 # Active AI: limits, loop orders, the physics box guard, the save block and the retail lint (headless):
 #   ninja -C <build dir> active_ai_tests && active_ai_tests.exe
 add_executable(active_ai_tests EXCLUDE_FROM_ALL tests/active_ai_tests.c src/host/active_ai_policy.c)

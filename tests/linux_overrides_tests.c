@@ -183,15 +183,19 @@ static void test_f2_card(void) {
     CHECK(!lx_card_shown(), "closes the card");
     lx_hostkeys_filter(WM_KEYDOWN + 1, VK_F2, 0, 0, 0, 0);
     lx_host_ui_loop();
-    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 0) && !jpt_geometry_enabled(), "Software consumes geometry chord");
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7B, 0, 0, 1, 0) && !jpt_geometry_enabled(), "Software consumes geometry chord");
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 0) == 0 && !jpt_geometry_enabled(),
+          "Ctrl+F11 is the game's own console: it reaches the game and never toggles geometry");
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 1, 0, 1, 0) == 1, "a held Ctrl+F11 does not repeat the console toggle");
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 1) == 1, "Ctrl+Alt+F11 is neither the console nor the geometry chord");
     static const lx_gpu_ops_t gpu = { .name = "test", .available = gpu_yes, .generation = gpu_generation };
     lx_d3d_set_gpu(&gpu);
-    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 0) && jpt_geometry_enabled(), "gameplay Ctrl+F11 enables geometry");
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7B, 0, 0, 1, 0) && jpt_geometry_enabled(), "gameplay Ctrl+F12 enables geometry");
     char status[400];
     CHECK(jpt_geometry_status(status, sizeof status, "Vulkan") && strstr(status, "Aim the center"), "overlay is ready before the mesh hook");
-    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 1, 0, 1, 0) && jpt_geometry_enabled(), "auto-repeat does not toggle geometry");
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7B, 1, 0, 1, 0) && jpt_geometry_enabled(), "auto-repeat does not toggle geometry");
     jpt_sleep_ms(300);
-    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 0) && !jpt_geometry_enabled(), "a second Ctrl+F11 disables geometry");
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7B, 0, 0, 1, 0) && !jpt_geometry_enabled(), "a second Ctrl+F12 disables geometry");
     lx_d3d_set_gpu(NULL);
     gm_release(region);
 }

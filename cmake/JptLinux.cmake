@@ -264,6 +264,8 @@ jpt_linux_test(ce_tests SOURCES tests/ce_tests.c src/host/ce_policy.c src/host/c
   LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(input_context_tests SOURCES tests/input_context_tests.c src/host/guest_ui_model.c src/host/host_policy.c LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(hotkey_tests SOURCES tests/hotkey_tests.c src/host/host_policy.c LIBS jpt_profile_linux INCLUDES src/host tests)
+jpt_linux_test(original_cheats_tests SOURCES tests/original_cheats_tests.c src/host/host_policy.c src/host/gamepad_policy.c
+               LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(frame_metrics_tests SOURCES tests/frame_metrics_tests.c src/host/frame_metrics.c src/host/perf_sections.c INCLUDES src/host)
 jpt_linux_test(render_queue_tests SOURCES tests/render_queue_tests.c src/host/frame_metrics.c src/host/perf_sections.c
   src/host/frame_pacing.c src/common/jpt_render_queue.c src/common/jpt_frame_pacer.c LIBS pthread INCLUDES src/host src/common)

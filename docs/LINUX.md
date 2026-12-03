@@ -595,7 +595,9 @@ Measured headless (virtual window, SDL dummy audio and video drivers, nothing sh
   default action, connect, remove, reconnect, two controllers, no key from LB/RB/D-pad. The game imports only `joyGetPosEx`: it
   has no force feedback, so nothing drives rumble; `lx_gamepad_rumble` exists and reaches the device. Menu navigation by pad, the
   shortcuts and the glyphs are the shared ones (see JPT-PAR9F below).
-* **Host keys.** F11 (fullscreen) and Alt+F4 work in the SDL backend (`linux_sdl_window_tests`). F3 (Objectives), F4 (Show Objective), F5
+* **Host keys.** Ctrl+F11 (the game's own console) and Ctrl+Shift+Q+W (the main menu's Direct Load) reach the game, which reads Ctrl, Shift and Q through
+  `GetAsyncKeyState` (`s_keys`); a key-up the port keeps from the game never leaves its key held there. Ctrl+F12 is the geometry diagnostic.
+  F11 (fullscreen) and Alt+F4 work in the SDL backend (`linux_sdl_window_tests`). F3 (Objectives), F4 (Show Objective), F5
   (minimap), F6 (frame counter), F7/F8 (Quick Save/Load), F9 (physics snapshot) and F10 (Cheats) are the Windows host's, from the same table
   (`key_policy`) and the same menu model; F2 opens the controls card (JPT-PAR9F).
 * **Sanitizers.** ASan and UBSan (`-DJPT_LINUX_SANITIZE=ON`, leak detection off) run clean on the stream, save, gamepad, SDL window,

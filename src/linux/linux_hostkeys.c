@@ -39,9 +39,18 @@ static int menu_keys_apply(key_action_t action) {
            action != KEY_HOST_FULLSCREEN && action != KEY_HOST_CLOSE && action != KEY_HOST_SHOW_OBJECTIVE && action != KEY_HOST_FRAME_COUNTER;
 }
 
+static const char* action_label(key_action_t action) {
+    return action == KEY_TO_GAME ? "the game" : action == KEY_DROP ? "dropped" : action == KEY_HOST_GEOMETRY ? "geometry" : "a host action";
+}
+
 int lx_hostkeys_filter(unsigned msg, unsigned vk, int repeat, int shift, int ctrl, int alt) {
     key_action_t action = key_policy(msg, vk, repeat, ctrl, alt);
     const int down = msg == 0x100u || msg == 0x104u, host = lx_features_running();
+    if (host)
+        debug_menu_key_note(vk, down, repeat,
+                            (ctrl ? DM_HELD_CTRL : 0u) | (shift ? DM_HELD_SHIFT : 0u) | (alt ? DM_HELD_ALT : 0u) |
+                                (host_key_held(0x51) ? DM_HELD_Q : 0u),
+                            action_label(action));
     if (host && action != KEY_HOST_GEOMETRY) {
         if (overlay_key_event(vk, down, repeat)) return 1;
         if (menu_keys_apply(action) && debug_menu_key_event(vk, down, repeat, shift, ctrl)) return 1;
@@ -60,7 +69,7 @@ int lx_hostkeys_filter(unsigned msg, unsigned vk, int repeat, int shift, int ctr
         return 1;
     case KEY_HOST_GEOMETRY: {
         guest_ui_view_t v;
-        if (host) geometry_guest_hotkey(vk == 0x7Au ? "Ctrl+F11" : "Ctrl+F12",
+        if (host) geometry_guest_hotkey("Ctrl+F12",
             lx_guest_ui_probe(&v) && v.ui == GUEST_UI_GAMEPLAY && !overlay_blocks_gameplay(), lx_d3d_hardware(), jpt_time_ms());
         return 1;
     }

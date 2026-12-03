@@ -190,7 +190,7 @@ static void probe_input(void) {
     const input_state_t gameplay = state_for(GUEST_UI_GAMEPLAY, 1), menu = state_for(GUEST_UI_MENU, 1), dialog = state_for(GUEST_UI_DIALOG, 1);
     void (*volatile step)(gamepad_ui_t*, const gamepad_ui_in_t*) = gamepad_ui_step;
     int (*volatile menu_free)(void) = gamepad_menu_pointer_free;
-    int (*volatile menu_key)(unsigned, int, int, int, uint32_t) = gamepad_menu_key_event;
+    int (*volatile menu_key)(unsigned, int, int, int, int, uint32_t) = gamepad_menu_key_event;
     int (*volatile menu_keyboard_focus)(void) = gamepad_menu_has_focus;
     int (*volatile pad_init)(const jpt_gamepad_settings_t*) = lx_gamepad_init;
     lx_mouse_stats_t stats;

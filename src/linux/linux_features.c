@@ -12,8 +12,10 @@
 #include "guest_features.h"
 #include "guest_memory.h"
 #include "guest_ui_model.h"
+#include "guest_abi.h"
 #include "guest_va.h"
 #include "host_input.h"
+#include "linux_gdi32.h"
 #include "l10n.h"
 #include "level_actions.h"
 #include "linux_d3d.h"
@@ -40,7 +42,7 @@
 
 static char s_game_dir[DATA_DIR_MAX], s_settings_file[DATA_DIR_MAX];
 static int s_started;
-static recomp_func_t s_cinput_lifted;
+static recomp_func_t s_cinput_lifted, s_blt_lifted;
 
 int guest_ui_probe(guest_ui_view_t* out) { return lx_guest_ui_probe(out); }
 
@@ -79,6 +81,8 @@ int guest_load_string(unsigned id, char* out, int cap) {
 }
 
 int host_key_held(unsigned vk) { return lx_user32_key_held(vk); }
+
+void host_delete_gdi_object(uint32_t handle) { lx_gdi_delete_object(handle); }
 
 uint32_t host_pad_buttons(void) {
 #ifdef JPT_LINUX_SDL_VIDEO
@@ -152,6 +156,8 @@ void tutorial_prompts_hide_card(void) { lx_card_hide(); }
 
 int tutorial_prompts_hint(void) { return lx_card_hint(); }
 
+static int loc_text_active(void) { return g_cur_func == GVA(0x0040C780); }
+
 int lx_features_start(const jpt_config_t* cfg, const char* game_dir, const char* version, const char* settings_file, const char* cache_dir) {
     char error[256];
     const jpt_game_version_t* v = jpt_game_version_by_id(version ? version : "en-116");
@@ -186,6 +192,7 @@ int lx_features_start(const jpt_config_t* cfg, const char* game_dir, const char*
     lx_frontend_install();
     debug_menu_set_hooks(lx_mouse_update, lx_panel_hits);
     lx_features_install_cinput();
+    lx_gdi_set_text_boost(loc_text_active);
     s_started = 1;
     return 1;
 }
@@ -243,7 +250,14 @@ static void cinput_read(void) {
     g_eax = result;
 }
 
+/* RasterBlt(source, rect, destination, ...): the console's raster gets its backing just before it is copied. */
+static void raster_blt(void) {
+    if (!g_alias_entry) debug_menu_console_backing(MEM32(g_esp + 4));
+    s_blt_lifted();
+}
+
 int lx_features_install_cinput(void) {
+    guest_override_install(GVA(0x004128A0), raster_blt, &s_blt_lifted);
     return guest_override_install(GVA(0x005F80B0), cinput_read, &s_cinput_lifted);
 }
 

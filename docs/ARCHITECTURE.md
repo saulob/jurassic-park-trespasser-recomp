@@ -510,11 +510,17 @@ window procedure still receives the messages it received before.
 ### Keys
 
 `F1 Hint | F2 Controls | F3 Objectives | F4 Show Objective | F5 Minimap | F6 FPS | F10 Cheats | F11 Fullscreen | Esc Menu`
-(logged once as `[hotkeys]`). F2, F3, F4, F5, F6, F10, F11 (without Ctrl it toggles fullscreen; Ctrl+F11 is dropped) and Alt+F4 belong to the host and never reach the
+(logged once as `[hotkeys]`). F2, F3, F4, F5, F6, F10, F11 (without Ctrl it toggles fullscreen) and Alt+F4 belong to the host and never reach the
 game (F10's key-up included, which would open the window's menu bar); F2 opens and closes the port's controls card in a level, as the gamepad's View does (`CGameWnd::OnKey`'s
 table at `0x0040C220` gives F2, F3 and F4 no action: only Esc, Space, F1, F11, F12, `=` and `-` have one). F4 alone is
 Show Objective in gameplay (`debug_menu_show_objective`, D-pad Down's own); with Alt it stays Exit. F12, which opened the game's `CControlsWnd` (still under Options >
-Controls), is not passed on. Everything else goes to the game unchanged. Esc and F1
+Controls), is not passed on; Ctrl+F12 is the geometry diagnostic. Ctrl+F11 reaches the game: `CGameWnd::OnKey`'s F11 case
+(`0x0040C059` in 1.0.116, key table `0x0040C220`, case table `0x0040C200`) tests `GetAsyncKeyState(VK_CONTROL)` and opens or
+closes the game's console window, whose Enter runs the retail cheat parser (`0x0040B6A0`, table `0x00660180`); the host has no
+parser of its own. Ctrl+Shift+Q+W is read by the main menu's `OnKey` (`0x00415550`) on W's key-up through `GetAsyncKeyState` and
+opens Direct Load (`0x004157D0`); the menu navigation that binds W to Up lets Q and W through while Ctrl and Shift are held
+(`key_is_menu_chord`), and Direct Load's `data\*.scn` listing (`FindFirstFileA`, `FindNextFileA`; `find_open` on Linux) omits
+the scenes of `jpt_content_excluded_name`. Everything else goes to the game unchanged. Esc and F1
 open a modal window of the game on key-down (`CGameWnd::OnKey`, `0x0040BE70`), but `CUIWnd::OnKey`
 (`0x0040AF50`) cancels a window on Esc key-up. The key-up of the press that opened a window (the
 game's window stack grew between the key-down and it) is kept from the game, once per press; the

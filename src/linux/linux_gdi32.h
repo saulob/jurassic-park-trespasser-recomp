@@ -14,6 +14,10 @@ void hle_gdi32_init(void);
 void hle_gdi32_shutdown(void);
 
 /* GetDC / BeginPaint for a window, and the matching release. 0 when the window has no client area. */
+/* Frees a GDI object of the guest by its handle (a host that replaced it). */
+void lx_gdi_delete_object(uint32_t handle);
+/* While active() says so, TextOutA draws LOC's lines (white, shadowed, transparent, at loc_font_px size). */
+void lx_gdi_set_text_boost(int (*active)(void));
 uint32_t lx_gdi_window_dc(uint32_t hwnd, int client_w, int client_h);
 int lx_gdi_release_dc(uint32_t hdc);
 /* The window no longer exists: its surface and the contexts on it go. */
