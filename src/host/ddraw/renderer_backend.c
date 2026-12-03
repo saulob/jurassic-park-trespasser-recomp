@@ -279,16 +279,6 @@ void d3dr_state_kept_batch(d3d_device_t* dev) {
     if (current_ops()->state_kept_batch) current_ops()->state_kept_batch(dev);
 }
 static void (*s_instead)(d3d_device_t*, const void*, DWORD);
-/* DEBUG_SAULO: the render census (src/host/render_census.c), NULL outside the host. */
-static void (*s_census_draw)(const d3d_device_t*, DWORD, const void*, DWORD);
-static void (*s_census_flip)(void);
-static void (*s_census_level)(void);
-
-void renderer_backend_set_census(void (*draw)(const d3d_device_t*, DWORD, const void*, DWORD), void (*flip)(void), void (*level)(void)) {
-    s_census_draw = draw;
-    s_census_flip = flip;
-    s_census_level = level;
-}
 
 void d3dr_replace_next_draw(void (*instead)(d3d_device_t*, const void*, DWORD)) { s_instead = instead; }
 
@@ -301,7 +291,6 @@ HRESULT d3dr_draw(d3d_device_t* dev, int type, DWORD fvf, const void* vertices, 
         return DD_OK;
     }
     fm_count(FM_DRAW_CALLS, 1);
-    if (s_census_draw) s_census_draw(dev, fvf, vertices, count);
     return current_ops()->draw ? current_ops()->draw(dev, type, fvf, vertices, count, indices, index_count)
                                : DDERR_UNSUPPORTED;
 }
@@ -316,7 +305,6 @@ void d3dr_surface_cpu_access(dd_surface_t* s, int will_write, cpu_access_t acces
     if (current_ops()->surface_cpu_access) current_ops()->surface_cpu_access(s, will_write, access);
 }
 void d3dr_surface_cpu_written(dd_surface_t* s, const RECT* r) {
-    s->override_cleared += s->override_id != 0;
     s->override_id = 0;
     if (current_ops()->surface_cpu_written) current_ops()->surface_cpu_written(s, r);
 }
@@ -327,7 +315,6 @@ int d3dr_surface_fill(dd_surface_t* s, const RECT* r, DWORD color) {
     return current_ops()->surface_fill ? current_ops()->surface_fill(s, r, color) : 0;
 }
 int d3dr_flip(dd_surface_t* front, int vsync) {
-    if (s_census_flip) s_census_flip();
     return current_ops()->flip ? current_ops()->flip(front, vsync) : 0;
 }
 void d3dr_frame_presented(double present_ms) {
@@ -388,7 +375,6 @@ void d3dr_texture_polygon_warm(void) {
     if (current_ops()->texture_polygon_warm) current_ops()->texture_polygon_warm();
 }
 void d3dr_level_loaded(unsigned generation) {
-    if (s_census_level) s_census_level();
     if (current_ops()->level_loaded) current_ops()->level_loaded(generation);
 }
 uint32_t d3dr_lock_caller(void) {

@@ -140,8 +140,8 @@ static void run_on_guest(body_fn fn) {
 
 static void test_tables(void) {
     CHECK(override_registry_valid(&lift116_registry), "the override list is sorted, unique and every stable entry points at its lifted body");
-    CHECK(lx_lift116_override_count() == 81, "81 overrides are listed (%u)", lx_lift116_override_count());
-    CHECK(lx_lift116_hook_count() == 29, "29 lift hooks are listed (%u)", lx_lift116_hook_count());
+    CHECK(lx_lift116_override_count() == 82, "82 overrides are listed (%u)", lx_lift116_override_count());
+    CHECK(lx_lift116_hook_count() == 31, "31 lift hooks are listed (%u)", lx_lift116_hook_count());
     CHECK(lift116_registry.count == lx_lift116_override_count(), "the registry holds the whole list");
 }
 

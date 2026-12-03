@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(trespasser_recomp VERSION 0.1.4 LANGUAGES C CXX)
+project(trespasser_recomp VERSION 0.1.5 LANGUAGES C CXX)
 
 # The version of the executable's resources (src/trespasser_recomp.rc).
 if(NOT PROJECT_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
@@ -207,7 +207,6 @@ set(HOST_SOURCES
   src/host/profiles/guest_profile_data.c
   src/host/profiles/guest_gsub_tables.c
   src/host/texture_streaming.c
-  src/host/render_census.c
   src/host/texhw_guest.c
   src/host/terrain_quality.c
   src/host/cpu_polygons.c

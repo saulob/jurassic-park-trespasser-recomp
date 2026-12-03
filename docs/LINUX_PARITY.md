@@ -9,7 +9,7 @@ Statuses: **PASS** is proved by suites that exist and passed in the run. **WINDO
 (justified)** name a platform-specific implementation and say why. **MISSING (blocked)** is a gap with a reason; no global
 feature may have one.
 
-205 features. 153 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
+207 features. 155 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
 
 | Feature | Scope | Windows | Linux | Windows evidence | Linux evidence | Justification |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -58,9 +58,9 @@ feature may have one.
 | `ffmpeg` | linux | LINUX ONLY (justified) | PASS | `smacker_ffmpeg_tests` | `smacker_ffmpeg_tests` | Windows keeps the original SMACKW32.DLL |
 | `video-hd` | windows | PASS | WINDOWS ONLY (justified) | `video_tests`, `video_focus_tests` | - | the HD pass is a Direct3D 11 effect; Linux presents the decoded frames through the software path |
 | `skip-intro` | global | PASS | PASS | `host_tests` | `linux_features_tests`, `linux_overrides_tests` | - |
-| `window` | global | PASS | PASS | `presentation_tests` | `linux_user32_tests`, `linux_sdl_window_tests` | - |
+| `window` | global | PASS | PASS | `presentation_tests`, `host_tests` | `linux_user32_tests`, `linux_sdl_window_tests` | - |
 | `presentation` | global | PASS | PASS | `presentation_tests` | `linux_present_tests` | - |
-| `window-sizing` | global | PASS | PASS | `presentation_tests` | `linux_present_tests` | - |
+| `window-sizing` | global | PASS | PASS | `presentation_tests` | `linux_present_tests`, `presentation_tests` | - |
 | `sdl3-platform` | global | PASS | PASS | `platform_tests`, `build_script_tests.ps1` | `linux_sdl_window_tests` | - |
 | `fullscreen` | global | PASS | PASS | `hotkey_tests`, `platform_tests` | `hotkey_tests`, `linux_sdl_window_tests` | - |
 | `software-renderer` | global | PASS | PASS | `host_tests`, `launcher_tests` | `linux_ddraw_tests`, `linux_present_tests`, `linux_gdi_tests` | - |
@@ -84,7 +84,7 @@ feature may have one.
 | `vulkan-frontend-hd` | global | PASS | PASS | `vulkan_policy_tests` | `vulkan_policy_tests` | - |
 | `vulkan-loading-hd` | global | PASS | PASS | `vulkan_policy_tests` | `vulkan_policy_tests` | - |
 | `vulkan-gpu-selection` | global | PASS | PASS | `vulkan_policy_tests` | `vulkan_policy_tests` | - |
-| `water-refraction` | global | PASS | PASS | `ce_gpu_tests`, `water_tests` | `linux_d3d_tests` | - |
+| `water-refraction` | global | PASS | PASS | `renderer_benchmark_d3d11_tests`, `ce_gpu_tests`, `water_tests` | `linux_d3d_tests` | - |
 | `enhanced-sky` | global | PASS | PASS | `ce_gpu_tests`, `ce_tests` | `linux_d3d_tests` | - |
 | `ambient-occlusion` | global | PASS | PASS | `ao_tests`, `ao_fog_tests` | `linux_d3d_tests` | - |
 | `texture-filtering` | windows | PASS | WINDOWS ONLY (justified) | `launcher_tests`, `host_tests` | - | a Direct3D 11 / DXGI effect: Windows only |
@@ -106,6 +106,7 @@ feature may have one.
 | `gamepad-rumble` | global | PASS | PASS | `gamepad_tests` | `gamepad_tests`, `linux_gamepad_tests` | - |
 | `controls-card` | global | PASS | PASS | `gamepad_tests` | `gamepad_tests`, `linux_frontend_tests`, `linux_gamepad_tests`, `linux_overrides_tests` | - |
 | `gamepad-menu-navigation` | global | PASS | PASS | `gamepad_tests` | `gamepad_tests`, `linux_gamepad_tests` | - |
+| `keyboard-menu-navigation` | global | PASS | PASS | `menu_nav_tests` | `menu_nav_tests`, `linux_gamepad_tests` | - |
 | `russian-text` | global | PASS | PASS | `frontend_tests`, `l10n_tests` | `linux_frontend_tests`, `linux_panel_tests`, `linux_video_subtitle_tests`, `linux_gdi_tests` | - |
 | `fov` | global | PASS | PASS | `fov_mouse_tests`, `test_setting_parity.py` | `linux_features_tests`, `linux_overrides_tests` | - |
 | `frame-counter` | global | PASS | PASS | `hotkey_tests`, `frame_metrics_tests`, `host_tests`, `debug_menu_tests`, `launcher_tests` | `hotkey_tests`, `frame_metrics_tests`, `linux_hotkey_tests` | - |
@@ -114,8 +115,8 @@ feature may have one.
 | `async-resources` | global | PASS | PASS | `resource_tests`, `ao_fog_tests` | `resource_tests` | - |
 | `bindless-textures` | global | PASS | PASS | `vulkan_render_tests`, `test_vulkan_shaders.py` | `vulkan_render_tests`, `test_vulkan_shaders.py` | - |
 | `objectives` | global | PASS | PASS | `test_objectives_retail.py`, `debug_menu_tests` | `test_objectives_retail.py`, `linux_panel_tests`, `linux_features_tests` | - |
-| `minimap` | global | PASS | PASS | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `debug_menu_tests`, `minimap_terrain_tests` | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `linux_panel_tests`, `minimap_terrain_tests` | - |
-| `minimap-terrain` | global | PASS | PASS | `minimap_terrain_tests` | `minimap_terrain_tests` | level-load completion builds and caches the terrain raster from the resolved PID/SWP/SPZ and WTD, and both platforms use the same ImGui path |
+| `minimap` | global | PASS | PASS | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `debug_menu_tests` | `test_minimap_map.py`, `test_minimap_bounds.py`, `test_minimap_controls.py`, `linux_panel_tests` | - |
+| `minimap-terrain` | global | PASS | PASS | `minimap_terrain_tests` | `minimap_terrain_tests` | - |
 | `cheats` | global | PASS | PASS | `test_cheat_parity.py`, `debug_menu_tests` | `test_cheat_parity.py`, `linux_features_tests`, `linux_panel_tests` | - |
 | `overlay-menus` | global | PASS | PASS | `debug_menu_tests` | `linux_panel_tests` | - |
 | `physics-telemetry` | windows | PASS | WINDOWS ONLY (justified) | `debug_menu_tests` | - | Windows-only diagnostic, to be removed |
@@ -202,12 +203,12 @@ feature may have one.
 | `steam-deck-paths` | linux | LINUX ONLY (justified) | PASS | - | `linux_paths_tests`, `port_tests`, `test_linux_packaging.py` | AppImage and SteamOS SD card paths are Linux-specific |
 | `steam-deck-updater` | linux | LINUX ONLY (justified) | PASS | - | `update_tests`, `test_linux_parity.py`, `test_linux_packaging.py` | AppImage self-update applies to Linux; Windows uses trg-updater.exe |
 | `launcher-recovery` | global | PASS | PASS | `launcher_startup_tests`, `vulkan_policy_tests` | `launcher_startup_tests`, `vulkan_policy_tests` | - |
-| `custom-levels` | global | PASS | PASS | `custom_level_session_tests`, `custom_level_tests`, `texhw_tests`, `sky_tests`, `bug_report_tests`, `debug_menu_tests`, `engine_heaps_tests`, `level_actions_tests`, `test_community_levels.py` | `custom_level_session_tests`, `custom_level_tests`, `texhw_tests`, `sky_tests`, `bug_report_tests`, `linux_level_abort_tests` | - |
+| `custom-levels` | global | PASS | PASS | `custom_level_session_tests`, `custom_level_tests`, `texhw_tests`, `sky_tests`, `bug_report_tests`, `level_actions_tests`, `debug_menu_tests`, `engine_heaps_tests`, `test_community_levels.py` | `custom_level_session_tests`, `custom_level_tests`, `texhw_tests`, `sky_tests`, `bug_report_tests`, `level_actions_tests`, `linux_level_abort_tests` | - |
 | `custom-level-links` | global | PASS | PASS | `custom_level_tests` | `custom_level_tests` | - |
 | `custom-level-compatibility` | global | PASS | PASS | `custom_level_tests`, `launcher_tests`, `test_community_levels.py` | `custom_level_tests` | - |
 | `level-session-log` | global | PASS | PASS | `level_session_tests` | `level_session_tests` | - |
 | `ce-script-interpreter` | global | PASS | PASS | `script_vm_tests` | `script_vm_tests` | - |
-| `ce-script-lifecycle` | global | PASS | PASS | `script_plan_tests`, `script_session_tests`, `script_save_tests`, `custom_level_session_tests` | `script_plan_tests`, `script_session_tests`, `script_save_tests`, `custom_level_session_tests` | - |
+| `ce-script-lifecycle` | global | PASS | PASS | `script_plan_tests`, `script_session_tests`, `script_save_tests`, `custom_level_session_tests`, `script_instance_tests` | `script_plan_tests`, `script_session_tests`, `script_save_tests`, `custom_level_session_tests` | - |
 | `ce-script-api` | global | PASS | PASS | `script_bindings_tests`, `script_session_tests` | `script_bindings_tests`, `script_session_tests` | - |
 | `ce-instance-scripts` | global | PASS | PASS | `script_instance_tests` | `script_instance_tests` | - |
 | `ce-script-drawing` | global | PASS | PASS | `script_draw_tests` | `script_draw_tests` | - |

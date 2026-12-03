@@ -466,6 +466,8 @@ $helperTestFiles = @{
     'tests\script_api_fixture.h' = 'shared script session over the model world, without scripts of its own: script_draw_tests, script_input_tests and script_player_tests'
     'tests\script_world.h' = 'shared model world of the script API suites (the engine side of jpt_script_engine.h): script_bindings_tests and script_instance_tests'
     'tests\texhw_fixture.h' = 'shared generator of synthetic texhw pictures: texhw_tests'
+    'tests\cloning_facility_assets.h' = 'shared reader of the Cloning Facility package: ao_fog_tests and vulkan_render_tests'
+    'tests\fade_cube_geometry.h' = 'the fade cube of the Cloning Facility as triangles: ao_fog_tests and vulkan_render_tests'
 }
 $toolRole = @{
     'tools\_common.ps1' = 'helper dot-sourced by the tool scripts'

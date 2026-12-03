@@ -667,15 +667,26 @@ static void test_outline(void) {
     CHECK(out[3 * 7 + 6] == 0u && out[0] == 0u, "beyond the outline: nothing");
 }
 
-static int contains(const char* relative, const char* needle) {
+static char* read_text(const char* relative) {
     char* text = read_file(relative, NULL);
+    char* in = text;
+    char* out = text;
+    if (!text) return NULL;
+    for (; *in; in++)
+        if (*in != '\r') *out++ = *in;
+    *out = 0;
+    return text;
+}
+
+static int contains(const char* relative, const char* needle) {
+    char* text = read_text(relative);
     int found = text && strstr(text, needle) != NULL;
     free(text);
     return found;
 }
 
 static int before(const char* relative, const char* first, const char* second) {
-    char* text = read_file(relative, NULL);
+    char* text = read_text(relative);
     const char* a = text ? strstr(text, first) : NULL;
     const char* b = a ? strstr(a, second) : NULL;
     free(text);
@@ -727,12 +738,12 @@ static void test_no_reference_material(void) {
 
 static void test_wiring(void) {
     const char* video = "src/host/video_hd.c";
-    CHECK(before(video, "if (skip_intro_try(guest_name, mode != VL_PLAY_AUTO, V.play_lifted)) return;", "video_subtitles_begin(guest_name);"),
+    CHECK(before(video, "if (skip_intro_try(guest_name, mode != VL_PLAY_AUTO, V.play_lifted)) {", "video_subtitles_begin(guest_name);"),
           "Skip Intro returns before any subtitle session");
     CHECK(before(video, "video_subtitles_begin(guest_name);\n    V.play_lifted();\n    video_subtitles_end();",
                  "vl_session_end(&V.session);"),
           "the session spans the game's own Play and ends with it");
-    CHECK(contains(video, "V.player = g_ecx;\n        video_subtitles_begin(guest_name);\n        V.play_lifted();\n"
+    CHECK(contains(video, "V.player = video;\n        video_subtitles_begin(guest_name);\n        V.play_lifted();\n"
                           "        video_subtitles_end();"),
           "the Video Test's ORIGINAL playback too");
     CHECK(before(video, "video_gpu_draw(V.gpu, &f, &layout", "d3dr_draw_video_subtitle(V.rtv, V.chain_w, V.chain_h"),

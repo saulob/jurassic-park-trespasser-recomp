@@ -18,7 +18,6 @@
 #include "ddraw/d3d_legacy.h"
 #include "ddraw/renderer_backend.h"
 #include "gamepad.h"
-#include "render_census.h"
 #include "jpt_config.h"
 #include "jpt_custom_level.h"
 #include "debug_menu.h"
@@ -892,7 +891,6 @@ static int host_main(int argc, char** argv) {
     ce_graphics_install(d3dr_hardware());
     engine_limits_install(d3dr_hardware());
     texture_streaming_install();
-    render_census_install(); /* DEBUG_SAULO */
     engine_heaps_install();
     terrain_quality_install();
     cpu_polygons_install();

@@ -18,7 +18,7 @@
 
 ## Status
 
-**v0.1.4, the Compatibility and Quality of Life Update** (the game imported from an existing installation or a copy of the disc without an ISO, custom levels played from external folders and Trespasser CE mod folders, Limited Compatibility levels started with Play Anyway, Nearest (Unfiltered) texture filtering and fixes; see the [v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md)). It follows v0.1.3, the Custom Levels update ([v0.1.3 release notes](docs/RELEASE_NOTES_v0.1.3.md)). Windows is the primary platform; the native Linux x86_64 build (AppImage), which also targets the Steam Deck, is experimental. The game installs from your disc image or an existing installation, starts, and runs its menus and levels with the Direct3D 11, Vulkan or software renderer.
+**v0.1.5, the Compatibility and Performance Update** (World Detail and a simpler Graphics page, an optional Performance optimizations switch, texture-based minimaps for custom levels, wider Trespasser CE and ATX compatibility including scripted actions, ending screens and rain, keyboard navigation of the game's menus, and renderer, water, fade and Ambient Occlusion fixes; see the [v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md)). It follows v0.1.4, the Compatibility and Quality of Life update ([v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md)). Windows is the primary platform; the native Linux x86_64 build (AppImage), which also targets the Steam Deck, is experimental. The game installs from your disc image or an existing installation, starts, and runs its menus and levels with the Direct3D 11, Vulkan or software renderer.
 
 | Milestone | State |
 |---|---|
@@ -85,7 +85,7 @@ See [CUSTOM_LEVELS](docs/CUSTOM_LEVELS.md) and [CE_SCRIPTS](docs/CE_SCRIPTS.md).
 **Custom level limitations**
 
 - Not every community level is supported, and most Ready levels have not been played from start to finish in the port. No scripted community level has been confirmed in a full play-through yet.
-- Not implemented: the rest of Trespasser CE's extended AI (`EnableAiActivityEx` bits other than ActJump and ActDie), `MaxAiActivateOnRenderDist`, wood sap particles, texhw textures on meshes the original game bump-maps, stars and meteors sky layers and the rest of CE's scripting API the port does not have yet. Scripted actions (ActionType 99), with `GetDuration` and `GetGroffObjTransform`, and instance scripts reading their object's properties are implemented and still await validation in play. `EndGameDDF`, `OnGameCompleted`, `OnLevelTransitionRequested`, `SignalGameCompleted` and `OnLevelEnd(false)` are supported. A level that needs a missing feature is listed as Limited Compatibility, with the reason, and plays without it only through Play Anyway. The full list is in the [v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md#known-limitations).
+- Not implemented: the rest of Trespasser CE's extended AI (`EnableAiActivityEx` bits other than ActJump and ActDie), `MaxAiActivateOnRenderDist`, wood sap particles, texhw textures on meshes the original game bump-maps, stars and meteors sky layers and the rest of CE's scripting API the port does not have yet. Scripted actions (ActionType 99), with `GetDuration` and `GetGroffObjTransform`, and instance scripts reading their object's properties are implemented and still await validation in play. `EndGameDDF`, `OnGameCompleted`, `OnLevelTransitionRequested`, `SignalGameCompleted` and `OnLevelEnd(false)` are supported. A level that needs a missing feature is listed as Limited Compatibility, with the reason, and plays without it only through Play Anyway. The full list is in the [v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md#known-limitations).
 - A linked folder on Windows must have a path the system's code page can spell and its files at most 250 characters deep; otherwise use **Import Folder**.
 - Encrypted, multi-volume and RAR 1.5 archives, and RAR dictionaries over 256 MB, are refused: extract them and use **Import Folder**.
 - Scripts run with memory and instruction budgets and without file, system or thread access; that limits what a script can reach, but it is not a guarantee that a faulty script cannot slow down or stop the game.
@@ -96,7 +96,8 @@ See [CUSTOM_LEVELS](docs/CUSTOM_LEVELS.md) and [CE_SCRIPTS](docs/CE_SCRIPTS.md).
 - **Native resolution** (Windows): 720p, 1080p, 1440p, 4K, Native and custom sizes; the 3D world, text and viewport use the render size, which does not depend on the window size. Menus and videos keep their 4:3 canvas, centred and scaled.
 - **Field of view**: 60 to 110 degrees across the 4:3 view (75, the original, by default).
 - **Texture filtering and anti-aliasing**: anisotropic filtering up to 16x, MSAA up to 8x where the card supports it, and generated mipmaps (the game's files are never changed). **Nearest (Unfiltered)** keeps the 3D world's textures sharp and pixelated while every other graphics improvement stays on.
-- **Draw distance, LOD and terrain**: objects stay drawn 1.2 times as far and stay 3D models out to 25-150 m before becoming flat impostors (15 m in 1998); the terrain keeps its textures out to 750 m; textures and impostors use 256 pixels instead of the 1998 limit of 128; optional Maximum object detail.
+- **World detail** (Standard, High, Maximum): how far the world keeps its real 3D models. Standard draws objects 1.2 times as far as the level's culling and keeps them 3D out to 25-150 m before they become flat impostors (15 m in 1998), with the terrain's own textures out to 750 m. High draws 2.0 times as far with finer terrain and mesh detail; Maximum draws 3.0 times as far and keeps every mesh at its most detailed level, as CE's `ForceMaxObjectDetail`. Textures and impostors use 256 pixels instead of the 1998 limit of 128. Details in [LAUNCHER](docs/LAUNCHER.md).
+- **Performance optimizations** (Off by default; Direct3D 11 and Vulkan): one switch for a render thread, persistent shader and pipeline caches, shader compilation on worker threads and Vulkan bindless textures. It is a measurement-driven option, not a promise of a higher frame rate on every machine; the log and the F6 overlay show frame times so you can compare. **Frame rate limit** and **VSync** are separate settings; see [PERFORMANCE](docs/PERFORMANCE.md).
 - **Ambient occlusion** (Off to Ultra), **water refraction** and **enhanced sky**, as Direct3D 11 and Vulkan passes. Ambient occlusion respects the fog.
 - **Fog and Shadows**: the original distance fog and the shadows of objects and dinosaurs can each be turned off, in every renderer; terrain shadows keep their contrast at the default brightness, and Gamma 8 and 9 no longer remove them.
 - **Texture cache and streaming**: texture memory grows from 24 MB to 96 MB, and uploads are timed precisely so new scenery gets its textures sooner.
@@ -111,19 +112,19 @@ The Linux Vulkan build has its own filtering, MSAA, ambient occlusion, water, sk
 - **True Ultrawide** is this Hor+ rendering at 21:9 and 32:9: a 21:9 screen shows more than 16:9, and 32:9 more than 21:9. It is supported on **Windows**.
 - **Stretch is not ultrawide.** The launcher's Presentation setting has Letterbox (keeps the picture's shape, with bars) and Stretch (fills the window by stretching the finished picture). Stretch does not add any world to the sides; use Letterbox for correct geometry.
 - Menus and dialogs stay 4:3 and are pillarboxed. There is no dedicated ultrawide HUD layout.
-- On **Linux**, the guest stays at its 4:3 mode and is scaled to the window; native 4K and 21:9 / 32:9 gameplay are Windows-only in v0.1.4.
+- On **Linux**, the guest stays at its 4:3 mode and is scaled to the window; native 4K and 21:9 / 32:9 gameplay are Windows-only in v0.1.5.
 
 ## Navigation
 
 The minimap, compass, objective markers and waypoint were added by this port; the 1998 interface had none of them.
 
 - **Minimap**: circular, bottom-left, player-up, fixed 2x zoom. Press **F5** (keyboard) or **L3 + R3** (gamepad) to toggle it. It can start on or off from the launcher's Gameplay page (**Enable Minimap**, On by default).
-- **Terrain appearance**. The minimap uses the level's own terrain palettes and layers. It builds and caches the raster after the level loads and uses the geometric land colour where the terrain data is unavailable.
+- **Terrain appearance**. The minimap reads the level's own terrain colours (its GRF, PID and SWP or SPZ files) and composites the visible terrain layers over the base picture, before 3D lighting. It builds the raster once the level is ready, caches it in `user_data\cache\minimap`, and uses the geometric land colour where the terrain data is unavailable. Water and landmarks come from the level's guide; ocean floors and invisible swim limits are never drawn as landmarks.
 - **Compass** and **Waypoints**: the compass strip with the cardinal directions, and the objective markers (3D diamond and arrow, distance, route markers, and the objective on the compass and the minimap). Each has its own On/Off switch in the launcher's Gameplay page (**Enable Compass**, **Enable Waypoints**, both On by default), independent of each other and of the minimap; they have no hotkey.
 - **Creature markers**: red when the animal's brain is awake and engaged, green otherwise; the dot grows in four steps with the animal's size.
 - **Vehicle markers**: ground vehicles such as jeeps, trucks and the Unimog appear as small orange rectangles.
 - **Compass**: a strip at the top of the picture. The objective is a diamond with Anne's distance in metres, and an arrow when it is beyond the ends of the strip.
-- **Waypoints and 3D markers**: the waypoint is **the current objective**, not a point you place. A diamond marks it in the 3D picture and becomes an edge arrow when it is off-screen. Where a level has stepping stones on the route, chevrons mark the next ones.
+- **Waypoints and 3D markers**: the waypoint is **the current objective**, not a point you place. A diamond marks it in the 3D picture and becomes an edge arrow when it is off-screen. Where a level has stepping stones on the route, chevrons mark the next ones. A custom level has objectives and a waypoint only because they are generated from its own triggers (each hint the level sets leads to the triggers that set the next one, the last to its exits); a level with no hint has its exit as the one objective, and a level whose world is not the installed game's own may have no map or objective information. Arbitrary objects of a level are not waypoints.
 - **Objectives**: **F3** (or D-pad Right) lists them; **F4** (or D-pad Down) shows the current title under its distance for 4 seconds. Objectives follow the game's own hints in the eight campaign levels.
 - Everything hides in menus, dialogs, videos and loading screens.
 
@@ -193,7 +194,7 @@ or Original choice that keeps the retail behaviour.
   refractive water, as a Direct3D 11 pass (a GPU copy or MSAA resolve of the scene and one shader; no CPU readback).
 - **Enhanced sky** (Graphics): the sky fades into the level's fog colour towards the horizon by view direction with the
   level's own sky fog band, as CE's enhanced sky, in Direct3D 11 over the retail sky plane and texture.
-- **Maximum object detail** (Graphics): every object keeps its most detailed model, as CE's `ForceMaxObjectDetail`.
+- **World detail Maximum** (Graphics): every object keeps its most detailed model, as CE's `ForceMaxObjectDetail`.
 - **Mouse sensitivity** (launcher, Controls > Keyboard & Mouse): one value for both axes, as CE's
   `MouseSensX`/`MouseSensY`.
 - **Footstep and collision sounds** no longer go silent after loading a save or restarting a level (always on).
@@ -378,7 +379,7 @@ The disc is recognised by file sizes and SHA-256, never by its name. The origina
 
 **Import Existing Installation** takes the same files from folders instead of an image: the disc copied to a folder, or an installation, with no ISO needed. Each file must have the retail bytes, wherever and however it is named; nothing in the folder is run or changed. An installation that keeps its levels on the CD, was patched to 1.1 or carries Trespasser CE's files is incomplete on its own: the launcher names the missing files and **Add the Disc's Folder...** completes it with a folder copy of the original disc. The guest image is always made from the retail `tpassp6.exe`; Patch 1.1, CE and other modified executables are never used. See [LAUNCHER](docs/LAUNCHER.md#import-existing-installation). No demo or total conversion is supported as a game version; community levels are played from the [Custom Levels](#custom-levels) page. See [GAME_VERSIONS](docs/GAME_VERSIONS.md).
 
-The Windows and Linux executables in v0.1.4 carry the same three lifted builds: `lift116` serves English (1.0.116) and Russian Fargus (1.0.116), `lift_es117` serves Spanish (1.1.117), and `lift_ptbr117` serves Brazilian Portuguese (1.1.117). The installed version selects the active lift, and Linux also maps the lifted MSVCIRT module shared by all four releases.
+The Windows and Linux executables in v0.1.5 carry the same three lifted builds: `lift116` serves English (1.0.116) and Russian Fargus (1.0.116), `lift_es117` serves Spanish (1.1.117), and `lift_ptbr117` serves Brazilian Portuguese (1.1.117). The installed version selects the active lift, and Linux also maps the lifted MSVCIRT module shared by all four releases.
 
 All four versions pass the headless first-frame boot tests on Linux. Full gameplay, interface, audio and input on real Linux hardware still require manual validation. (The earlier published **v0.1.0** Linux AppImage predated this parity fix and ran English and Russian only.)
 
@@ -386,7 +387,7 @@ All four versions pass the headless first-frame boot tests on Linux. Full gamepl
 
 Windows 10 or 11, 64-bit. The Windows program is a 32-bit (x86) host that runs on 64-bit Windows.
 
-1. Download **JurassicParkTrespasserRecompiled-v0.1.4-windows-x86.zip** from the [latest release](https://github.com/saulob/jurassic-park-trespasser-recomp/releases/latest) and extract it into a writable folder.
+1. Download **JurassicParkTrespasserRecompiled-v0.1.5-windows-x86.zip** from the [latest release](https://github.com/saulob/jurassic-park-trespasser-recomp/releases/latest) and extract it into a writable folder.
 2. Run **trespasser_recomp.exe**, keeping `trg-updater.exe` beside it.
 3. On the **Play** page choose **Import Disc Image...** and select your own Trespasser `.iso` disc image, or **Import Existing Installation...** and select the folder of the game you already have (a copy of the disc, or an installation). Both are only read.
 4. When Play says the game is ready, press **PLAY**.
@@ -407,7 +408,7 @@ The Windows executable is not code-signed, so SmartScreen may warn on the first 
 
 **Steam Deck** support is experimental and uses the same AppImage: add it with **Games > Add a Non-Steam Game to My Library**. It has **not been validated on Steam Deck hardware**, and it is not Steam Deck Verified. See [docs/LINUX.md](docs/LINUX.md) and [docs/LINUX_PARITY.md](docs/LINUX_PARITY.md).
 
-Verified limits on Linux in v0.1.4:
+Verified limits on Linux in v0.1.5:
 
 - Linux support is still experimental, and the Steam Deck has not been validated on physical hardware.
 - The guest keeps its 4:3 presentation, scaled to the window; there is no native True Ultrawide on Linux.
@@ -423,7 +424,7 @@ Verified limits on Linux in v0.1.4:
 - Windows Vulkan is selectable but D3D11 is recommended; the playable host is 32-bit (the 64-bit host is groundwork only).
 - The Windows executable and updater are unsigned.
 
-See the [v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md#known-limitations), the [v0.1.3 release notes](docs/RELEASE_NOTES_v0.1.3.md#known-limitations), the [v0.1.2 release notes](docs/RELEASE_NOTES_v0.1.2.md#known-limitations), the [v0.1.1 release notes](docs/RELEASE_NOTES_v0.1.1.md#known-limitations) and the [v0.1.0 release notes](docs/RELEASE_NOTES_v0.1.0.md#known-issues-and-limitations) for the full list.
+See the [v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md#known-limitations), the [v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md#known-limitations), the [v0.1.3 release notes](docs/RELEASE_NOTES_v0.1.3.md#known-limitations), the [v0.1.2 release notes](docs/RELEASE_NOTES_v0.1.2.md#known-limitations), the [v0.1.1 release notes](docs/RELEASE_NOTES_v0.1.1.md#known-limitations) and the [v0.1.0 release notes](docs/RELEASE_NOTES_v0.1.0.md#known-issues-and-limitations) for the full list.
 
 ## Bug reports
 
@@ -433,18 +434,18 @@ Use the launcher's **Bug Report** page: describe the problem, choose a log and p
 
 Get the published release files from the [latest release](https://github.com/saulob/jurassic-park-trespasser-recomp/releases/latest) page. The Windows port is x86; the Linux build is x86_64.
 
-v0.1.4 release assets:
+v0.1.5 release assets:
 
 | Platform | File | Checksum |
 |---|---|---|
-| Windows 10 / 11 | `JurassicParkTrespasserRecompiled-v0.1.4-windows-x86.zip` | `JurassicParkTrespasserRecompiled-v0.1.4-windows-x86.zip.sha256` |
-| Linux x86_64 / Steam Deck (experimental) | `JurassicParkTrespasserRecompiled-v0.1.4-x86_64.AppImage` | `JurassicParkTrespasserRecompiled-v0.1.4-x86_64.AppImage.sha256` |
+| Windows 10 / 11 | `JurassicParkTrespasserRecompiled-v0.1.5-windows-x86.zip` | `JurassicParkTrespasserRecompiled-v0.1.5-windows-x86.zip.sha256` |
+| Linux x86_64 / Steam Deck (experimental) | `JurassicParkTrespasserRecompiled-v0.1.5-x86_64.AppImage` | `JurassicParkTrespasserRecompiled-v0.1.5-x86_64.AppImage.sha256` |
 
 No game files are in the downloads.
 
 ## Security
 
-SHA-256 checksums for v0.1.4 are published alongside the release artifacts; the per-file table is in the [v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md#security). A clean scan is an additional verification step, not an absolute guarantee of safety: verify the SHA-256 values before running a file, and download only from this repository's Releases page.
+SHA-256 checksums for v0.1.5 are published alongside the release artifacts; the per-file table is in the [v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md#checksums). A clean scan is an additional verification step, not an absolute guarantee of safety: verify the SHA-256 values before running a file, and download only from this repository's Releases page.
 
 For the published **v0.1.0** release, the four files (the Windows ZIP, `trespasser_recomp.exe`, `trg-updater.exe` and the Linux AppImage) were scanned on VirusTotal with no detections: [ZIP](https://www.virustotal.com/gui/file/4b677fb36519f63221ff25dffd5b5a50a250672db56658b07865810649bc1a36), [EXE](https://www.virustotal.com/gui/file/52b4dc10c9da024b1c10ef152615f1235d21301f9bcacf0d1d6f742f91c0d7fd), [updater](https://www.virustotal.com/gui/file/ba019e55a195d234c8f6b02e6f2bc2dc04aeb0df27ac3aa3570c29cb514c4be6), [AppImage](https://www.virustotal.com/gui/file/eb4e8d6308fa41407b503668e59536c387da654baf0ffa87bc88b2e4447856d9). A clean scan is an additional signal, not a guarantee of safety: verify the SHA-256 and download only from this repository. The full v0.1.0 table is in the [v0.1.0 release notes](docs/RELEASE_NOTES_v0.1.0.md#security-and-virustotal); see also [RELEASE_SECURITY](docs/RELEASE_SECURITY.md).
 

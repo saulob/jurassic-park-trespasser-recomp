@@ -187,7 +187,10 @@ int ui_frozen_picture(const uint16_t** bits, int* w, int* h, long* pitch) {
     return 1;
 }
 void d3dr_frontend_release(void) {}
+void window_host_level_load_begin(void) {}
 void window_host_level_load_done(void) {}
+void engine_limits_level_loaded(void) {}
+void d3dr_level_loaded(unsigned generation) { (void)generation; }
 void d3dr_texture_polygon_reset(void) {}
 void d3dr_texture_polygon_warm(void) {}
 void guest_threads_trace(const char* event) { (void)event; }

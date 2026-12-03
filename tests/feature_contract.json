@@ -1644,6 +1644,11 @@
       "suite": "linux_present_tests",
       "file": "tests/linux_present_tests.c",
       "pattern": "test_views"
+     },
+     {
+      "suite": "presentation_tests",
+      "file": "tests/presentation_tests.c",
+      "pattern": "test_old_frame_never_meets_the_new_window"
      }
     ]
    }
