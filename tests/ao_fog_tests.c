@@ -21,9 +21,11 @@
 #include "ddraw/sky_draw.h"
 #include "frame_metrics.h"
 #include "guest_ui_model.h"
+#include "host_policy.h"
 #include "jpt_blob_cache.h"
 #include "jpt_config.h"
 #include "jpt_fs.h"
+#include "jpt_geometry_bridge.h"
 #include "jpt_lit.h"
 #include "jpt_level_session.h"
 #include "jpt_texhw.h"
@@ -1702,6 +1704,67 @@ static void test_shader_cache(void) {
     CHECK(jpt_fs_remove_dir(dir), "the test folder is left empty and removed");
 }
 
+static void geometry_background(unsigned unused) { (void)unused; }
+
+static void test_geometry_present(void) {
+    static const float points[][3] = {
+        { -.28f, .5f, .28f }, { .08f, .5f, .27f }, { .02f, .5f, -.09f },
+        { .08f, .5f, .2f }, { .29f, .5f, .09f }, { .16f, .5f, -.24f },
+    };
+    char status[256];
+    ops->configure_ao(JPT_AO_OFF);
+    frame(geometry_background, 0);
+    CHECK(read_back(0), "geometry D3D11 control frame");
+    if (!g_picture[0]) return;
+    const key_action_t action = key_policy(WM_KEYDOWN, VK_F11, 0, 1, 0);
+    CHECK(action == KEY_HOST_GEOMETRY, "Ctrl+F11 routes to geometry");
+    if (action != KEY_HOST_GEOMETRY) return;
+    jpt_geometry_toggle();
+    CHECK(jpt_geometry_status(status, sizeof status, "D3D11") && strstr(status, "Aim the center"), "geometry status precedes capture");
+    jpt_geometry_packet_t packet = { 0 };
+    jpt_geometry_packet_t* p = &packet;
+    p->mesh = p->lod = 1;
+    p->instance = 2;
+    p->world = jpt_session_world_generation();
+    p->point_count = 6;
+    p->triangle_count = 2;
+    memcpy(p->points, points, sizeof points);
+    for (unsigned i = 0; i < 6; ++i) p->triangles[i / 3][i % 3] = (uint16_t)i;
+    p->object_to_camera[0] = p->object_to_camera[4] = p->object_to_camera[8] = 1;
+    p->viewport[2] = W;
+    p->viewport[3] = H;
+    p->scale[0] = p->origin[0] = W / 2;
+    p->scale[1] = -H / 2;
+    p->origin[1] = H / 2;
+    p->near_clip = .1f;
+    p->far_clip = 1.0f;
+    for (unsigned frame_id = 0; frame_id < 2; ++frame_id) {
+        p->frame = frame_id;
+        CHECK(jpt_geometry_offer(p), "camera center selects geometry for the presenter");
+        frame(geometry_background, 0);
+        CHECK(read_back(1), "geometry D3D11 frame %u", frame_id);
+        if (!g_picture[1]) break;
+        for (unsigned i = 0; i < 6; ++i) {
+            float x = p->origin[0] + p->scale[0] * points[i][0] / points[i][1];
+            float y = p->origin[1] + p->scale[1] * points[i][2] / points[i][1];
+            int found = 0;
+            for (int row = (int)y - 2; row <= (int)y + 2; ++row)
+                for (int col = (int)x - 2; col <= (int)x + 2; ++col) {
+                    const float dx = (float)col - x, dy = (float)row - y;
+                    const uint32_t pixel = g_picture[1][(UINT)row * P.w + (UINT)col];
+                    found |= dx * dx + dy * dy <= 4 && channel(pixel, 16) > 224 && channel(pixel, 0) > 150 &&
+                             channel(pixel, 8) < 45;
+                }
+            CHECK(found, "D3D11 geometry presented landmark %u within two pixels", i);
+        }
+    }
+    CHECK(jpt_geometry_status(status, sizeof status, "D3D11") && strstr(status, "drawing") && strstr(status, "| 1 uploads"),
+          "D3D11 geometry buffer reused on the next frame");
+    jpt_geometry_toggle();
+    frame(geometry_background, 0);
+    CHECK(read_back(1) && !memcmp(g_picture[0], g_picture[1], g_picture_pixels * 4), "D3D11 geometry disabled matches control");
+}
+
 int main(void) {
     g_stub_frames_allowed = 1;
     g_stub_ui = GUEST_UI_GAMEPLAY;
@@ -1719,6 +1782,8 @@ int main(void) {
         printf("FAIL ao_fog_tests: the renderer did not start\n");
         return 1;
     }
+    test_geometry_present();
+    ops->configure_ao(JPT_AO_MEDIUM);
     test_fog_levels();
     test_fog_exact();
     test_near_and_far();

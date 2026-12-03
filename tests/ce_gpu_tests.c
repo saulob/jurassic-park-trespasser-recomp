@@ -18,6 +18,7 @@
 
 #include "ce_effects.h"
 #include "d3d11_shaders.h"
+#include "jpt_geometry_bridge.h"
 
 static int s_failures, s_checks;
 
@@ -526,6 +527,90 @@ static void deferred_water_tests(ID3DBlob* vs_code, ID3D11VertexShader* vs, ID3D
     ID3D11PixelShader_Release(ps);
 }
 
+static void geometry_warp(void) {
+    static const float points[6][3] = {
+        { -.28f, .5f, .28f }, { -.1f, .5f, .27f }, { -.19f, .5f, -.09f },
+        { .08f, .5f, .2f }, { .29f, .5f, .09f }, { .16f, .5f, -.24f },
+    };
+    const D3D11_INPUT_ELEMENT_DESC element = { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 };
+    const D3D11_BUFFER_DESC vb_desc = { sizeof points, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0 };
+    const D3D11_SUBRESOURCE_DATA data = { points, 0, 0 };
+    const float clear[] = { 0, 0, 0, 1 };
+    const UINT stride = sizeof points[0], offset = 0;
+    ID3D11VertexShader* vs = NULL;
+    ID3D11PixelShader* ps = NULL;
+    ID3D11InputLayout* il = NULL;
+    ID3D11Buffer* vb = NULL;
+    ID3DBlob* vs_code = build("vs_geometry", "vs_4_0");
+    ID3DBlob* ps_code = build("ps_geometry", "ps_4_0");
+    CHECK(vs_code && ps_code, "geometry D3D11 shaders compile");
+    if (!vs_code || !ps_code) goto done;
+    ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vs_code), ID3D10Blob_GetBufferSize(vs_code), NULL, &vs);
+    ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(ps_code), ID3D10Blob_GetBufferSize(ps_code), NULL, &ps);
+    ID3D11Device_CreateInputLayout(dev, &element, 1, ID3D10Blob_GetBufferPointer(vs_code), ID3D10Blob_GetBufferSize(vs_code), &il);
+    ID3D11Device_CreateBuffer(dev, &vb_desc, &data, &vb);
+    CHECK(vs && ps && il && vb, "geometry WARP draw resources");
+    if (!vs || !ps || !il || !vb) goto done;
+    for (UINT height = 54; height <= 72; height += 18) {
+        const UINT width = 96;
+        jpt_geometry_packet_t p = { 0 };
+        float matrix[4][4];
+        D3D11_VIEWPORT vp = { 0, 0, (float)width, (float)height, 0, 1 };
+        ID3D11Texture2D* dst = texture(width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 1, D3D11_BIND_RENDER_TARGET, NULL, 0);
+        ID3D11RenderTargetView* rtv = NULL;
+        uint32_t pixels[96 * 72];
+        p.object_to_camera[0] = p.object_to_camera[4] = p.object_to_camera[8] = 1;
+        p.viewport[2] = (float)width;
+        p.viewport[3] = (float)height;
+        p.scale[0] = p.origin[0] = (float)width / 2;
+        p.scale[1] = -(float)height / 2;
+        p.origin[1] = (float)height / 2;
+        p.near_clip = .15f;
+        p.far_clip = 1;
+        CHECK(jpt_geometry_clip_matrix(&p, (float)width, (float)height, matrix), "geometry WARP projection matrix");
+        ID3D11Buffer* cb = constants(matrix, sizeof matrix);
+        if (dst) ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource*)dst, NULL, &rtv);
+        CHECK(rtv && cb, "geometry WARP target and constants");
+        if (rtv && cb) {
+            ID3D11DeviceContext_ClearState(ctx);
+            ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, clear);
+            ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
+            ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+            ID3D11DeviceContext_IASetInputLayout(ctx, il);
+            ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &offset);
+            ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP);
+            ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
+            ID3D11DeviceContext_VSSetConstantBuffers(ctx, 4, 1, &cb);
+            ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
+            ID3D11DeviceContext_Draw(ctx, 3, 0);
+            ID3D11DeviceContext_Draw(ctx, 3, 3);
+            ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, NULL);
+            read_all(dst, pixels);
+            for (unsigned i = 0; i < 6; ++i) {
+                float x = p.origin[0] + p.scale[0] * points[i][0] / points[i][1];
+                float y = p.origin[1] + p.scale[1] * points[i][2] / points[i][1];
+                int found = 0;
+                for (int row = (int)y - 2; row <= (int)y + 2; ++row)
+                    for (int col = (int)x - 2; col <= (int)x + 2; ++col) {
+                        const float dx = (float)col - x, dy = (float)row - y;
+                        found |= dx * dx + dy * dy <= 4 && close_to(pixels[(UINT)row * width + (UINT)col], 255, 26, 204);
+                    }
+                CHECK(found, "geometry WARP landmark %u at %.2f,%.2f for %ux%u", i, x, y, width, height);
+            }
+        }
+        if (rtv) ID3D11RenderTargetView_Release(rtv);
+        if (dst) ID3D11Texture2D_Release(dst);
+        if (cb) ID3D11Buffer_Release(cb);
+    }
+done:
+    if (vb) ID3D11Buffer_Release(vb);
+    if (il) ID3D11InputLayout_Release(il);
+    if (vs) ID3D11VertexShader_Release(vs);
+    if (ps) ID3D11PixelShader_Release(ps);
+    if (vs_code) ID3D10Blob_Release(vs_code);
+    if (ps_code) ID3D10Blob_Release(ps_code);
+}
+
 int main(void) {
     HMODULE dll = LoadLibraryA("d3dcompiler_47.dll");
     D3D_FEATURE_LEVEL level;
@@ -542,6 +627,7 @@ int main(void) {
         printf("ce_gpu_tests: no WARP device\n");
         return 1;
     }
+    geometry_warp();
     vs_code = build("vs_tl", "vs_4_0");
     water_code = build("ps_water", "ps_4_0");
     sky_code = build("ps_sky", "ps_4_0");

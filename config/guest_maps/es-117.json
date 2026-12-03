@@ -1080,6 +1080,13 @@
    "via": "hash",
    "where": "src/host/engine_limits.c:27"
   },
+  "005194F0": {
+   "class": "aligned",
+   "to": "004FF480",
+   "function": "005194F0",
+   "via": "vtable",
+   "where": "src/host/geometry_guest.c"
+  },
   "0051FD90": {
    "class": "aligned",
    "to": "00505D60",

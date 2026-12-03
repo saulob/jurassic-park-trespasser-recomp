@@ -11,6 +11,7 @@
 #include "host_code.h"
 #include "jpt_custom_level.h"
 #include "jpt_fs.h"
+#include "jpt_geometry_bridge.h"
 #include "jpt_level_scripts.h"
 #include "jpt_picture.h"
 #include "jpt_save.h"
@@ -1376,6 +1377,7 @@ static void load_world(void) {
 /* The game's Restart Level reads the scene again over the world it has, so the player, the objects and the triggers a custom level
  * changed stay as they are: a custom session loads the level whole instead, purged first, through the game's level load. */
 static void game_restart(uint32_t self, const char* scene, jpt_level_source_t source) {
+    jpt_geometry_invalidate();
     jpt_session_level_begin(JPT_REASON_RESTART, scene, source);
     jpt_level_scripts_begin(JPT_REASON_RESTART, scene, NULL);
     g_ecx = self;

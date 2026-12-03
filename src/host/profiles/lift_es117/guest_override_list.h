@@ -48,6 +48,7 @@ GUEST_OVERRIDE(004F47B0, REQUIRED) /* text line draw (game_text.c) */
 GUEST_OVERRIDE(004F4840, OPTIONAL) /* text layout, translated text (game_text.c) */
 GUEST_OVERRIDE(004F4A80, REQUIRED) /* text draw (game_text.c) */
 GUEST_OVERRIDE(004FAFA0, REQUIRED) /* CAGPTextureMemManager::AllocateMemory (engine_limits.c) */
+GUEST_OVERRIDE(004FF480, OPTIONAL) /* CMesh::Render (geometry_guest.c) */
 GUEST_OVERRIDE(00505D60, REQUIRED) /* CCamera::SetProperties (widescreen.c) */
 GUEST_OVERRIDE(0050A2B0, OPTIONAL) /* CSkyRender::DrawD3D, Enhanced sky (ce_graphics.c) */
 GUEST_OVERRIDE(00529810, REQUIRED) /* bShouldCache (engine_limits.c) */

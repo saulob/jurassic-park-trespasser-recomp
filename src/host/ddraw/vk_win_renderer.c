@@ -11,6 +11,7 @@
 #include "host.h"
 #include "jpt_config.h"
 #include "jpt_display.h"
+#include "jpt_level_session.h"
 #include "jpt_present_policy.h"
 #include "jpt_renderer.h"
 #include "jpt_texhw.h"
@@ -489,8 +490,12 @@ static void bank_vk_stats(void) {
     memset(&V.stats_window_base, 0, sizeof V.stats_window_base);
 }
 
+static uint32_t s_geometry_device;
+
 static void release_vk_instance(void) {
     if (V.vk) {
+        jpt_geometry_invalidate();
+        ++s_geometry_device;
         if (V.active_target) tsync_gpu_gone(&V.active_target->sync);
         bank_vk_stats();
         drop_all_textures();
@@ -1597,6 +1602,12 @@ static int present_vk(void) {
     int ok, queued = jpt_vk_renderer_threaded(V.vk);
     if (!queued) fm_frame_rendered();
     jpt_vk_renderer_set_timings(V.vk, V.stats_on || fm_detail());
+    const unsigned world = jpt_session_world_generation();
+    const int geometry = jpt_geometry_enabled();
+    const jpt_geometry_packet_t* packet = geometry ? jpt_geometry_consume(world, s_geometry_device) : NULL;
+    if (jpt_vk_renderer_geometry(V.vk, packet && vkp_gameplay_now() ? packet : NULL, world, geometry) == 2 && jpt_geometry_uploaded()) {
+        host_log("DEBUG_SAULO", "geometry Vulkan uploaded mesh %08X, world %u (cached across frames)", packet->mesh, world);
+    }
     ok = jpt_vk_renderer_end_and_present(V.vk);
     if (ok && !queued) fm_note_present(acc_now() - start);
     if (queued) {

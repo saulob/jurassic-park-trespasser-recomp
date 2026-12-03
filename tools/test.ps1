@@ -405,6 +405,7 @@ Add-Suite $s 'script' 'tests\worker_script_tests.ps1' 'tools\worker.ps1 on synth
 Add-Suite $s 'check' 'bug report worker' 'server\trespasser-bug-reports: its own node test suite (API, limits, reports, admin, dashboard); DATA UNAVAILABLE without Node.js' @{ Run = 'Test-BugReportWorker' }
 
 $s = 'Vulkan renderer'
+Add-Exes $s @(, @('geometry_bridge_tests', 'native geometry bridge: retail profile layouts, checked guest reads, world and projection transforms, and diagnostic packet lifetime', 20))
 Add-Exes $s @(
     , @('vulkan_policy_tests', 'Vulkan 1.2 policy: renderer/auto backend, GPU selection & stable IDs, capability fallbacks, present mode, swapchain stress, pipeline key canonicalization, barriers, geometry, SPIR-V bundle', 40)
     , @('vulkan_render_tests', 'Vulkan 1.2 headless offscreen parity fixtures: textures, alpha test, alpha blend, fog, Z-overlap, deferred water coverage and one composition after interfering draws at 1x/4x/8x, 60 water batches, launcher setting on and off, target recreation, enhanced sky, AO valid from its first frame, Cloning Facility''s own sea, foam and opening fade cube when the package is installed (every frame read from the first, no occlusion from the foam or the cube, 1x/4x/8x, immediate and threaded, renderer recreated, no validation errors where a validation layer is installed), readback, the last presented frame kept for the pause, GPU time of frames that submitted early, 0-leak resource lifetime', 20)

@@ -9,10 +9,11 @@ Statuses: **PASS** is proved by suites that exist and passed in the run. **WINDO
 (justified)** name a platform-specific implementation and say why. **MISSING (blocked)** is a gap with a reason; no global
 feature may have one.
 
-207 features. 155 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
+208 features. 156 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
 
 | Feature | Scope | Windows | Linux | Windows evidence | Linux evidence | Justification |
 | --- | --- | --- | --- | --- | --- | --- |
+| `geometry-bridge` | global | PASS | PASS | `geometry_bridge_tests` | `geometry_bridge_tests`, `linux_features_tests` | - |
 | `boot-guest` | global | PASS | PASS | `profile_dispatch_tests` | `linux_boot_tests`, `linux_session_tests` | - |
 | `supported-builds` | global | PASS | PASS | `test_build_parity.py`, `test_profiles.py`, `test_layout.py`, `tools/check_profiles.py`, `tools/host_offsets.py`, `profile_dispatch_tests` | `test_build_parity.py`, `test_profiles.py`, `test_layout.py`, `tools/check_profiles.py`, `tools/host_offsets.py`, `profile_dispatch_tests` | - |
 | `lift-mechanism` | global | PASS | PASS | `tools/lifts.py verify --content`, `tools/gva_convert.py --check`, `tools/gen_guest_va.py --check`, `tools/gen_guest_layout.py`, `tools/lift_hooks.py`, `tools/stable_entries.py src/recomp/gen`, `test_lifts.py`, `test_lift_hooks.py`, `test_lift_staging.py`, `test_stable_entries.py`, `test_override_installs.py`, `test_single_host.py`, `test_no_original_executable.py`, `override_tests_incremental`, `override_tests_non_incremental` | `tools/lifts.py verify --content`, `tools/gva_convert.py --check`, `tools/gen_guest_va.py --check`, `tools/gen_guest_layout.py`, `tools/lift_hooks.py`, `tools/stable_entries.py src/recomp/gen`, `test_lifts.py`, `test_lift_hooks.py`, `test_lift_staging.py`, `test_stable_entries.py`, `test_override_installs.py`, `test_single_host.py`, `test_no_original_executable.py` | - |

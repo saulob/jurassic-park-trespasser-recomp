@@ -5,7 +5,9 @@
 
 #include "frame_metrics.h"
 #include "host_policy.h"
+#include "jpt_geometry_bridge.h"
 #include "linux_card.h"
+#include "linux_d3d.h"
 #include "linux_panel.h"
 #include "linux_text.h"
 #include "window_title.h"
@@ -54,6 +56,7 @@ void lx_overlay_frame_presented(uint64_t now_ms) {
 
 int lx_overlay_frame_counter_text(char* out, unsigned capacity) {
     char fps[32];
+    if (lx_d3d_hardware() && jpt_geometry_status(out, capacity, "Vulkan")) return 1;
     if (!O.fps_ready) return 0;
     title_fps_text(O.fps.fps, fps, sizeof fps);
     return fm_overlay_text(O.frame_counter, fps, out, capacity);
@@ -119,7 +122,7 @@ int lx_overlay_compose(const lx_frame_t* in, lx_frame_t* out, uint64_t now_ms) {
     canvas_t canvas;
     float scale;
     lx_text_metrics_t m;
-    int panel_on = lx_panel_wanted(O.frame_counter);
+    int panel_on = lx_panel_wanted(counter_on);
     const int card_on = lx_card_shown() || lx_card_hint_shown();
     if ((!counter_on && !notice_on && !panel_on && !card_on) || !in->pixels || in->width <= 0 || in->height <= 0) return 0;
     pixels = (size_t)in->width * (size_t)in->height;

@@ -23,6 +23,7 @@
 #include "jpt_level_session.h"
 #include "jpt_present_policy.h"
 #include "jpt_lit.h"
+#include "jpt_geometry_bridge.h"
 #include "jpt_texhw.h"
 #include "loading_hd.h"
 #include "page_arena.h"
@@ -222,6 +223,10 @@ static struct {
     ID3D11VertexShader* vs_tl;
     ID3D11VertexShader* vs_quad;
     ID3D11VertexShader* vs_poly;
+    ID3D11VertexShader* vs_geometry;
+    ID3D11InputLayout* geometry_layout;
+    ID3D11Buffer *geometry_vb, *geometry_ib, *geometry_cb;
+    jpt_geometry_packet_t geometry_mesh;
     ID3D11PixelShader* ps[D3D11_SHADER_COUNT];
     ID3D11InputLayout* layout;
     ID3D11Buffer *vb, *ib, *cb_frame, *cb_draw, *cb_pass;
@@ -828,7 +833,8 @@ static int create_static_objects(void) {
         hr = ID3D11Device_CreateVertexShader(R.dev, ID3D10Blob_GetBufferPointer(R.code[D3D11_SHADER_VS_POLY]),
                                              ID3D10Blob_GetBufferSize(R.code[D3D11_SHADER_VS_POLY]), NULL, &R.vs_poly);
     for (int i = D3D11_SHADER_PS_FIXED; i < D3D11_SHADER_COUNT && SUCCEEDED(hr); i++)
-        if (i != D3D11_SHADER_VS_QUAD && i != D3D11_SHADER_VS_POLY && i != D3D11_SHADER_VS_LIT)
+        if (i != D3D11_SHADER_VS_QUAD && i != D3D11_SHADER_VS_POLY && i != D3D11_SHADER_VS_LIT &&
+            i != D3D11_SHADER_VS_GEOMETRY)
             hr = ID3D11Device_CreatePixelShader(R.dev, ID3D10Blob_GetBufferPointer(R.code[i]),
                                                 ID3D10Blob_GetBufferSize(R.code[i]), NULL, &R.ps[i]);
     if (SUCCEEDED(hr))
@@ -927,6 +933,11 @@ static void release_static_objects(void) {
     SAFE_RELEASE(R.vs_tl);
     SAFE_RELEASE(R.vs_quad);
     SAFE_RELEASE(R.vs_poly);
+    SAFE_RELEASE(R.vs_geometry);
+    SAFE_RELEASE(R.geometry_layout);
+    SAFE_RELEASE(R.geometry_vb);
+    SAFE_RELEASE(R.geometry_ib);
+    SAFE_RELEASE(R.geometry_cb);
     release_poly_resources();
     for (int i = 0; i < D3D11_SHADER_COUNT; i++) SAFE_RELEASE(R.ps[i]);
     SAFE_RELEASE(R.layout);
@@ -1014,6 +1025,7 @@ static int ensure_device(void) {
     ID3D11DeviceContext_AddRef(R.ctx);
     R.generation = present_device_generation();
     if (previous && previous != R.generation) {
+        jpt_geometry_invalidate();
         const unsigned removed = flush_stale_parked();
         host_log("d3d11", "device generation %u: %u cached textures from the previous device rejected", R.generation,
                  removed);
@@ -4989,6 +5001,77 @@ static int ao_frame_for(d3dr_target_t* t) {
     return ao_frame_wanted(&f);
 }
 
+static ID3D11Buffer* geometry_buffer(UINT bind, const void* bytes, UINT size) {
+    D3D11_BUFFER_DESC desc = { 0 };
+    D3D11_SUBRESOURCE_DATA data = { 0 };
+    ID3D11Buffer* buffer = NULL;
+    desc.ByteWidth = size;
+    desc.BindFlags = bind;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    data.pSysMem = bytes;
+    if (FAILED(ID3D11Device_CreateBuffer(R.dev, &desc, &data, &buffer))) return NULL;
+    return buffer;
+}
+
+static int geometry_resources(const jpt_geometry_packet_t* packet) {
+    if (!R.geometry_cb) R.geometry_cb = make_buffer(64, D3D11_BIND_CONSTANT_BUFFER);
+    if (!R.vs_geometry || !R.geometry_layout) {
+        const D3D11_INPUT_ELEMENT_DESC element = { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 };
+        ID3DBlob* code = R.code[D3D11_SHADER_VS_GEOMETRY];
+        const void* bytes = ID3D10Blob_GetBufferPointer(code);
+        const SIZE_T size = ID3D10Blob_GetBufferSize(code);
+        if (!R.vs_geometry && FAILED(ID3D11Device_CreateVertexShader(R.dev, bytes, size, NULL, &R.vs_geometry))) return 0;
+        if (!R.geometry_layout && FAILED(ID3D11Device_CreateInputLayout(R.dev, &element, 1, bytes, size, &R.geometry_layout)))
+            return 0;
+    }
+    if (R.geometry_vb && R.geometry_ib && jpt_geometry_same_mesh(packet, &R.geometry_mesh)) return 1;
+    SAFE_RELEASE(R.geometry_vb);
+    SAFE_RELEASE(R.geometry_ib);
+    uint16_t edges[JPT_GEOMETRY_EDGE_INDICES];
+    jpt_geometry_edges(packet, edges);
+    R.geometry_vb = geometry_buffer(D3D11_BIND_VERTEX_BUFFER, packet->points, packet->point_count * (UINT)sizeof packet->points[0]);
+    R.geometry_ib = geometry_buffer(D3D11_BIND_INDEX_BUFFER, edges, packet->triangle_count * 6u * (UINT)sizeof edges[0]);
+    if (!R.geometry_vb || !R.geometry_ib) return 0;
+    R.geometry_mesh = *packet;
+    return 2;
+}
+
+static int draw_geometry(ID3D11RenderTargetView* target, UINT width, UINT height, const jpt_geometry_packet_t* packet) {
+    float matrix[4][4];
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    const UINT stride = 3u * sizeof(float), offset = 0;
+    const D3D11_VIEWPORT viewport = { 0, 0, (float)width, (float)height, 0, 1 };
+    if (!packet || !jpt_geometry_clip_matrix(packet, (float)width, (float)height, matrix)) return 0;
+    const int state = geometry_resources(packet);
+    if (!state || !R.geometry_cb ||
+        FAILED(ID3D11DeviceContext_Map(RCTX, (ID3D11Resource*)R.geometry_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return 0;
+    memcpy(mapped.pData, matrix, sizeof matrix);
+    ID3D11DeviceContext_Unmap(RCTX, (ID3D11Resource*)R.geometry_cb, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(RCTX, 1, &target, NULL);
+    ID3D11DeviceContext_OMSetBlendState(RCTX, R.blend_none, NULL, UINT_MAX);
+    ID3D11DeviceContext_RSSetState(RCTX, R.raster_pass);
+    ID3D11DeviceContext_RSSetViewports(RCTX, 1, &viewport);
+    ID3D11DeviceContext_IASetInputLayout(RCTX, R.geometry_layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(RCTX, D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+    ID3D11DeviceContext_IASetVertexBuffers(RCTX, 0, 1, &R.geometry_vb, &stride, &offset);
+    ID3D11DeviceContext_IASetIndexBuffer(RCTX, R.geometry_ib, DXGI_FORMAT_R16_UINT, 0);
+    ID3D11DeviceContext_VSSetShader(RCTX, R.vs_geometry, NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(RCTX, 4, 1, &R.geometry_cb);
+    ID3D11DeviceContext_PSSetShader(RCTX, R.ps[D3D11_SHADER_PS_GEOMETRY], NULL, 0);
+    for (unsigned stroke = 0; stroke < 4; ++stroke) {
+        D3D11_VIEWPORT shifted = viewport;
+        shifted.TopLeftX += (float)(stroke & 1u);
+        shifted.TopLeftY += (float)(stroke >> 1);
+        ID3D11DeviceContext_RSSetViewports(RCTX, 1, &shifted);
+        ID3D11DeviceContext_DrawIndexed(RCTX, packet->triangle_count * 6u, 0, 0);
+    }
+    if (jpt_geometry_submitted())
+        host_log("DEBUG_SAULO", "geometry selected object %08X, D3D11 DrawIndexed submitted for mesh %08X, world %u",
+                 packet->name, packet->mesh, packet->world);
+    R.bound.valid = 0;
+    return state;
+}
+
 static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT width, UINT height,
                               ID3D11SamplerState* sampler, const DDGAMMARAMP* gamma, int vsync, unsigned generation) {
     static int s_held_logged;
@@ -5025,6 +5108,18 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     set_pass(k_full_rect, k_full_uv, NULL, 0.0f);
     draw_pass(R.ps[D3D11_SHADER_PS_PRESENT], srv, sampler, R.blend_none, NULL, width, height, NULL);
     if (R.ao.frame) apply_ambient_occlusion(R.ao.frame, rtv, srv);
+    if (jpt_geometry_enabled() && R.hardware && gameplay_now()) {
+        const jpt_geometry_packet_t* geometry = jpt_geometry_consume(jpt_session_world_generation(), R.generation);
+        if (draw_geometry(rtv, width, height, geometry) == 2 && jpt_geometry_uploaded()) {
+            host_log("DEBUG_SAULO", "geometry D3D11 uploaded mesh %08X, world %u (cached across frames)", geometry->mesh, geometry->world);
+        }
+    }
+    if (R.geometry_vb && (!jpt_geometry_enabled() || R.geometry_mesh.world != jpt_session_world_generation() ||
+                          R.geometry_mesh.revision != jpt_geometry_revision())) {
+        SAFE_RELEASE(R.geometry_vb);
+        SAFE_RELEASE(R.geometry_ib);
+        host_log("DEBUG_SAULO", "geometry D3D11 cache invalidated");
+    }
     if (plan.draw_frontend_hd) {
         if (!draw_frontend(width, height) && pin.has_ui_layer) draw_ui_layer(width, height);
     } else if (plan.draw_ui_layer) {

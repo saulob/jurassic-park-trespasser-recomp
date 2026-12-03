@@ -1,0 +1,199 @@
+#include "guest_abi.h"
+#include "jpt_geometry_bridge.h"
+#include "jpt_level_session.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static const struct {
+    uint32_t mesh, instance, partition;
+} k_profiles[JPT_LIFT_COUNT] = {
+    { 0x0064C540u, 0x0064B22Cu, 0x00519B20u },
+    { 0x0064D7A8u, 0x0064C490u, 0x004FFAB0u },
+    { 0x0064F7A8u, 0x0064E490u, 0x00500FA0u },
+};
+
+static recomp_func_t s_render_lifted;
+static unsigned s_keys, s_rejections, s_hits, s_progress, s_pass_seen;
+static int s_invoked;
+static jpt_geometry_packet_t s_candidate;
+
+static int read_guest(void* ctx, uint32_t address, void* dst, uint32_t size) {
+    (void)ctx;
+    if (!guest_readable(address, size)) return 0;
+    memcpy(dst, (const void*)ADDR(address), size);
+    return 1;
+}
+
+static int read_field(uint32_t base, uint32_t offset, void* out, uint32_t size) {
+    return jpt_geometry_read(read_guest, NULL, base, offset, out, size);
+}
+
+static int static_instance(uint32_t instance) {
+    uint32_t info, physics;
+    uint8_t flags;
+    return read_field(instance, 0x28, &info, 4) && read_field(info, 0x0C, &physics, 4) &&
+           (!physics || (read_field(physics, 8, &flags, 1) && !(flags & 2u)));
+}
+
+static unsigned main_scene(uint32_t context, unsigned lift, char* why, size_t size) {
+    uint32_t main_renderer = 0, renderer = 0, settings = 0;
+    uint8_t pass[3] = { 0 }, hardware = 0;
+    unsigned failed = 0;
+    if (g_cur_func != k_profiles[lift].partition) failed = 1u;
+    else if (!guest_read32(GVA(0x006D2224), &main_renderer) || !main_renderer || !read_field(context, 0, &renderer, sizeof renderer) ||
+             renderer != main_renderer) failed = 2u;
+    else if (!guest_read32(renderer, &settings) || !read_field(settings, 0x39, pass, sizeof pass) || pass[0] || pass[2]) failed = 4u;
+    else if (!read_field(context, 0x40, &hardware, 1) || hardware != 1) failed = 8u;
+    if (failed)
+        snprintf(why, size, "caller %08X, renderer %08X of %08X, flags %u/%u/%u, hardware %u", g_cur_func, renderer,
+                 main_renderer, pass[0], pass[1], pass[2], hardware);
+    return failed;
+}
+
+static int read_camera(jpt_geometry_packet_t* packet, uint32_t context, uint32_t shape_presence, uint32_t transform) {
+    uint32_t camera, shape_world;
+    uint8_t perspective;
+    float p[8], projection[8];
+    if (!read_field(shape_presence, 0x44, &shape_world, 4) || !read_field(shape_world, 0, p, sizeof p) ||
+        !jpt_geometry_presence(p, packet->object_to_world) ||
+        !read_field(transform, 0, packet->object_to_camera, sizeof packet->object_to_camera) ||
+        !read_field(context, 0x0C, packet->world_to_camera, sizeof packet->world_to_camera) ||
+        !read_field(context, 8, &camera, 4) || !read_field(camera, 0xA8, &perspective, 1) || perspective != 1 ||
+        !read_field(camera, 0x74, packet->viewport + 2, 8) || !read_field(camera, 0x104, projection, sizeof projection))
+        return 0;
+    packet->viewport[0] = packet->viewport[1] = 0;
+    packet->scale[0] = projection[0];
+    packet->origin[0] = projection[1];
+    packet->scale[1] = projection[2];
+    packet->origin[1] = projection[3];
+    packet->near_clip = projection[4];
+    packet->far_clip = projection[5];
+    packet->inv_z = projection[7];
+    for (unsigned i = 0; i < 12; ++i) if (!isfinite(packet->world_to_camera[i])) return 0;
+    float clip[4][4];
+    return packet->inv_z > 0.0f && isfinite(packet->inv_z) &&
+           jpt_geometry_clip_matrix(packet, packet->viewport[2], packet->viewport[3], clip);
+}
+
+static void reject_capture(jpt_geometry_reject_t reason, uint32_t mesh, const char* text) {
+    if (!(s_rejections & (1u << reason))) {
+        s_rejections |= 1u << reason;
+        host_log("DEBUG_SAULO", "geometry rejected mesh %08X: %s", mesh, text);
+    }
+    jpt_geometry_count_reject(reason);
+    jpt_geometry_publish(-1);
+}
+
+static void capture_static_mesh(void) {
+    uint32_t args[4], instance_type, mesh_type;
+    char why[120];
+    const jpt_lift_t lift = jpt_active_lift();
+    const uint32_t mesh = g_ecx, world = jpt_session_world_generation();
+    if (lift == JPT_LIFT_NONE || g_alias_entry) return;
+    if (!world || jpt_session_level_loading()) {
+        reject_capture(JPT_GEOMETRY_REJECT_PASS, mesh, "no level is running");
+        return;
+    }
+    if (!read_field(g_esp, 4, args, sizeof args)) {
+        reject_capture(JPT_GEOMETRY_REJECT_PASS, mesh, "unreadable render arguments");
+        return;
+    }
+    const unsigned failed = main_scene(args[1], lift, why, sizeof why);
+    if (failed) {
+        if (!(s_pass_seen & failed)) {
+            s_pass_seen |= failed;
+            host_log("DEBUG_SAULO", "geometry skipped mesh %08X (render pass check %u): %s", mesh, failed, why);
+        }
+        jpt_geometry_count_reject(JPT_GEOMETRY_REJECT_PASS);
+        jpt_geometry_publish(-1);
+        return;
+    }
+    jpt_geometry_count_candidate();
+    const uint32_t target = jpt_geometry_target(world);
+    if (target && target != args[0]) return;
+    if (!guest_read32(mesh, &mesh_type) || mesh_type != k_profiles[lift].mesh ||
+        !guest_read32(args[0], &instance_type) || instance_type != k_profiles[lift].instance) {
+        snprintf(why, sizeof why, "mesh type %08X (wanted %08X), instance type %08X (wanted %08X)", mesh_type,
+                 k_profiles[lift].mesh, instance_type, k_profiles[lift].instance);
+        reject_capture(JPT_GEOMETRY_REJECT_TYPE, mesh, why);
+        return;
+    }
+    if (!static_instance(args[0])) {
+        reject_capture(JPT_GEOMETRY_REJECT_MOVABLE, mesh, "movable or invalid physics instance");
+        return;
+    }
+
+    const jpt_geometry_packet_t* last = jpt_geometry_capture();
+    jpt_geometry_packet_t* packet = &s_candidate;
+    const int same = last->mesh == mesh && last->instance == args[0] && last->world == world && last->point_count;
+    if (same) *packet = *last;
+    packet->mesh = packet->lod = mesh;
+    packet->instance = args[0];
+    packet->world = world;
+    if (!read_field(args[0], 0x2C, &packet->name, 4) || !guest_read32(GVA(0x006648F4), &packet->frame) ||
+        !read_camera(packet, args[1], args[2], args[3])) {
+        reject_capture(JPT_GEOMETRY_REJECT_CAMERA, mesh, "invalid scene camera or object transform");
+        return;
+    }
+    if (!same && !jpt_geometry_decode(packet, jpt_geometry_layout(lift), read_guest, NULL)) {
+        reject_capture(JPT_GEOMETRY_REJECT_DECODE, mesh, "unsupported material, topology or geometry range");
+        return;
+    }
+    if (jpt_geometry_offer(packet) && !target && s_hits < 8u) {
+        ++s_hits;
+        host_log("DEBUG_SAULO", "geometry aimed object %08X, instance %08X, mesh %08X, world %u, %u vertices, %u triangles",
+                 packet->name, packet->instance, packet->mesh, world, packet->point_count, packet->triangle_count);
+    }
+}
+
+static int scene_caller(void) {
+    const jpt_lift_t lift = jpt_active_lift();
+    return lift != JPT_LIFT_NONE && !g_alias_entry && g_cur_func == k_profiles[lift].partition;
+}
+
+static void log_hook_progress(void) {
+    const jpt_geometry_stats_t* t = jpt_geometry_stats();
+    if ((t->hooks == 1u || t->hooks == 1000u || t->hooks == 4000u) && s_progress < 3u) {
+        ++s_progress;
+        host_log("DEBUG_SAULO", "geometry hook calls %u (scene %u), candidates %u, aimed %u, skipped %u/%u/%u/%u/%u", t->hooks,
+                 t->scene_hooks, t->candidates, t->offered, t->rejected[0], t->rejected[1], t->rejected[2], t->rejected[3],
+                 t->rejected[4]);
+    }
+}
+
+static void mesh_render(void) {
+    if (!s_invoked) {
+        s_invoked = 1;
+        host_log("DEBUG_SAULO", "geometry CMesh::Render invoked from %08X, mesh %08X", g_cur_func, g_ecx);
+    }
+    if (jpt_geometry_enabled()) {
+        jpt_geometry_count_hook(scene_caller());
+        capture_static_mesh();
+        log_hook_progress();
+    }
+    s_render_lifted();
+}
+
+void geometry_guest_hotkey(const char* source, int gameplay, int hardware, uint32_t now_ms) {
+    const int allowed = gameplay && hardware;
+    if (allowed && jpt_geometry_debounce(now_ms)) return;
+    if (allowed) {
+        jpt_geometry_toggle();
+        s_rejections = s_hits = s_progress = s_pass_seen = 0;
+    }
+    if (s_keys < 24u) {
+        ++s_keys;
+        host_log("DEBUG_SAULO", "geometry %s %s", source, !gameplay ? "ignored outside gameplay" :
+                 !hardware ? "requires a hardware renderer" : jpt_geometry_enabled() ? "enabled" : "disabled");
+    }
+}
+
+void geometry_guest_install(void) {
+    const uint32_t entry = GVA(0x005194F0);
+    s_invoked = 0;
+    s_keys = s_rejections = s_hits = s_progress = s_pass_seen = 0;
+    if (guest_override_install(entry, mesh_render, &s_render_lifted))
+        host_log("DEBUG_SAULO", "geometry profile %s, CMesh::Render %08X", jpt_active_profile()->id, entry);
+}

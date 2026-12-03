@@ -7,6 +7,7 @@
 #include <SDL3/SDL_video.h>
 
 #include "jpt_display.h"
+#include "jpt_level_session.h"
 #include "jpt_present_policy.h"
 #include "linux_d3d.h"
 #include "linux_log.h"
@@ -336,11 +337,17 @@ static void latency_wait(void) {
     if (g_vk.renderer) jpt_vk_renderer_latency_wait(g_vk.renderer);
 }
 
-static void close_frame(void) {
+static void close_frame(int scene) {
     int64_t start = perf_section_begin();
     int queued = jpt_vk_renderer_threaded(g_vk.renderer), ok;
     if (!queued) fm_frame_rendered();
     jpt_vk_renderer_set_timings(g_vk.renderer, fm_detail());
+    const unsigned world = jpt_session_world_generation();
+    const int geometry = jpt_geometry_enabled();
+    const jpt_geometry_packet_t* packet = geometry ? jpt_geometry_consume(world, g_vk.generation) : NULL;
+    if (jpt_vk_renderer_geometry(g_vk.renderer, scene ? packet : NULL, world, geometry) == 2 && jpt_geometry_uploaded()) {
+        lx_log("DEBUG_SAULO", "geometry Vulkan uploaded mesh %08X, world %u (cached across frames)", packet->mesh, world);
+    }
     ok = jpt_vk_renderer_end_and_present(g_vk.renderer);
     if (ok && !queued) fm_note_present((double)(perf_section_begin() - start) / 1e6);
     if (queued) {
@@ -377,7 +384,7 @@ void lx_vk_present_frame(const lx_frame_t* frame) {
         jpt_vk_renderer_submit_layer_ex(g_vk.renderer, JPT_LAYER_FRONTEND_HD, g_vk.frame_rgba, (uint32_t)frame->width,
                                         (uint32_t)frame->height, &opts);
     }
-    close_frame();
+    close_frame(0);
 }
 
 void lx_vk_present_scene(const lx_scene_frame_t* frame) {
@@ -391,11 +398,12 @@ void lx_vk_present_scene(const lx_scene_frame_t* frame) {
                                         (uint32_t)frame->overlay_h, &opts);
     else
         jpt_vk_renderer_clear_layer(g_vk.renderer, JPT_LAYER_HOST_OVERLAYS);
-    close_frame();
+    close_frame(1);
 }
 
 void lx_vk_shutdown(void) {
     if (g_vk.renderer) {
+        jpt_geometry_invalidate();
         jpt_vk_renderer_stats_t st;
         jpt_vk_renderer_get_stats(g_vk.renderer, &st);
         lx_log("vulkan", "pipelines: %llu created, %llu taken from the list of earlier sessions, %llu created at their "

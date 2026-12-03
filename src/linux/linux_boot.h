@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "jpt_custom_level.h"
+#include "linux_d3d.h"
 #include "linux_window.h"
 
 typedef enum {
@@ -38,6 +39,7 @@ typedef struct {
     void (*frame_hook)(unsigned frame, void* user); /* after each presented frame */
     void* hook_user;
     unsigned idle_limit;   /* stop after this many empty PeekMessage calls; default 200000, 0xFFFFFFFF never */
+    const lx_gpu_ops_t* gpu; /* suites: draws go to this recorder instead of the renderer the settings chose */
 } lx_boot_options_t;
 
 typedef struct {

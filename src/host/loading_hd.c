@@ -18,6 +18,7 @@
 #include "jpt_custom_level.h"
 #include "jpt_display.h"
 #include "jpt_fs.h"
+#include "jpt_geometry_bridge.h"
 #include "jpt_l10n.h"
 #include "jpt_level_gate.h"
 #include "jpt_level_scripts.h"
@@ -543,6 +544,7 @@ static void begin_level(void) {
     if (!named || !guest_read_string(named, scene, sizeof scene)) scene[0] = 0;
     name = scene[0] ? scene : path;
     reason = jpt_session_reason(path[0] && jpt_save_is_name(path), from_main_menu());
+    jpt_geometry_invalidate();
     jpt_session_level_begin(reason, name, level_session_source(name));
     begin_scripts(reason, path, name);
 }

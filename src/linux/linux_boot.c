@@ -306,6 +306,7 @@ lx_boot_status_t lx_boot_headless(const lx_boot_options_t* o, lx_boot_result_t* 
     lx_vsub_init(o->settings_file, o->version ? o->version : "en-116");
     hle_init(vp, img.base, "C:\\trespass.exe");
     lx_settings_load(o->settings_file, &settings);
+    if (o->gpu) lx_d3d_set_gpu(o->gpu);
     if (jpt_custom_level_active()) settings.skip_intro = 1;
     hle_set_exit_handler(on_exit_request);
     prepare_saves(vp, o, version);

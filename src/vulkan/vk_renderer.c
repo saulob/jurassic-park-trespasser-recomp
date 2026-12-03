@@ -68,6 +68,12 @@ typedef struct {
 } vk_quad_push_t;
 
 typedef struct {
+    VkBuffer buffer;
+    jpt_vk_allocation_t allocation;
+    uint64_t last_use;
+} vk_geometry_buffer_t;
+
+typedef struct {
     VkImage image;
     jpt_vk_allocation_t alloc;
     VkImageView view;
@@ -256,6 +262,12 @@ struct jpt_vk_renderer_s {
     uint32_t bindless_retired_count, bindless_retired_cap;
     VkDescriptorSetLayout quad_dsl;
     VkPipelineLayout quad_pl;
+    VkPipeline geometry_pipe;
+    vk_geometry_buffer_t geometry_buffers[JPT_VK_FRAMES_IN_FLIGHT + 1u];
+    jpt_geometry_packet_t geometry_mesh;
+    float geometry_matrix[4][4];
+    VkDeviceSize geometry_indices;
+    unsigned geometry_active, geometry_pending;
     VkDescriptorPool desc_pool;
     VkDescriptorSet last_world_ds;
     VkImageView last_world_views[16];
@@ -1678,11 +1690,14 @@ static int create_quad_pipeline_ex(jpt_vk_renderer_t* r, VkRenderPass rp, jpt_vk
     VkDynamicState dyns[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     VkPipelineDynamicStateCreateInfo ds;
     VkGraphicsPipelineCreateInfo pci;
+    const int geometry = frag_id == JPT_VK_SH_GEOMETRY_FRAG;
+    const VkVertexInputBindingDescription bind = { 0, 3u * sizeof(float), VK_VERTEX_INPUT_RATE_VERTEX };
+    const VkVertexInputAttributeDescription attr = { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 };
 
     memset(stages, 0, sizeof stages);
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = r->shaders[JPT_VK_SH_QUAD_VERT];
+    stages[0].module = r->shaders[geometry ? JPT_VK_SH_GEOMETRY_VERT : JPT_VK_SH_QUAD_VERT];
     stages[0].pName = "main";
     stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -1691,10 +1706,15 @@ static int create_quad_pipeline_ex(jpt_vk_renderer_t* r, VkRenderPass rp, jpt_vk
 
     memset(&vi, 0, sizeof vi);
     vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    if (geometry) {
+        vi.vertexBindingDescriptionCount = vi.vertexAttributeDescriptionCount = 1;
+        vi.pVertexBindingDescriptions = &bind;
+        vi.pVertexAttributeDescriptions = &attr;
+    }
 
     memset(&ia, 0, sizeof ia);
     ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+    ia.topology = geometry ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
 
     memset(&vp, 0, sizeof vp);
     vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
@@ -2903,6 +2923,11 @@ void jpt_vk_renderer_destroy(jpt_vk_renderer_t* r) {
         if (r->world_pipes[i].used) destroy_pipe(r, &r->world_pipes[i].pipeline);
     }
     destroy_pipe(r, &r->present_pipe);
+    destroy_pipe(r, &r->geometry_pipe);
+    for (unsigned i = 0; i < JPT_VK_FRAMES_IN_FLIGHT + 1u; ++i) {
+        vk_geometry_buffer_t* buffer = &r->geometry_buffers[i];
+        jpt_vk_destroy_buffer(&r->ctx.alloc, &buffer->buffer, &buffer->allocation);
+    }
     destroy_pipe(r, &r->present_blend_pipe);
     destroy_pipe(r, &r->present_premul_pipe);
     destroy_pipe(r, &r->copy_blend_pipe);
@@ -3689,6 +3714,7 @@ int jpt_vk_renderer_begin_frame(jpt_vk_renderer_t* r) {
     r->poly_ubo_used = 0;
     reset_frame_world_pools(r, ring);
     drain_retired_images(r, 0);
+    r->geometry_pending = 0;
 
     reclaim_empty_pools(r);
 
@@ -5343,6 +5369,80 @@ static void draw_quad(jpt_vk_renderer_t* r, VkPipeline pipe, VkDescriptorSet ds,
     vk->vkCmdDraw(r->cmd, 4, 1, 0, 0);
 }
 
+int jpt_vk_renderer_geometry(jpt_vk_renderer_t* r, const jpt_geometry_packet_t* p, uint32_t world, int enabled) {
+    if (!r || !r->in_frame) return 0;
+    r->geometry_pending = 0;
+    if (!enabled || r->geometry_mesh.world != world || r->geometry_mesh.revision != jpt_geometry_revision())
+        r->geometry_active = 0;
+    unsigned free_slot = 0;
+    for (unsigned i = 1; i <= JPT_VK_FRAMES_IN_FLIGHT + 1u; ++i) {
+        vk_geometry_buffer_t* b = &r->geometry_buffers[i - 1u];
+        if (i != r->geometry_active && b->buffer && b->last_use + JPT_VK_FRAMES_IN_FLIGHT <= r->frame_seq + 1u)
+            jpt_vk_destroy_buffer(&r->ctx.alloc, &b->buffer, &b->allocation);
+        if (!b->buffer && !free_slot) free_slot = i;
+    }
+    if (!enabled || !p || p->world != world || p->point_count < 3u || p->point_count > JPT_GEOMETRY_POINTS ||
+        !p->triangle_count || p->triangle_count > JPT_GEOMETRY_TRIANGLES ||
+        !jpt_geometry_clip_matrix(p, (float)r->rt_w, (float)r->rt_h, r->geometry_matrix))
+        return 0;
+    if (!r->geometry_pipe &&
+        !create_quad_pipeline(r, r->resolved_rp_load, JPT_VK_SH_GEOMETRY_FRAG, 0, &r->geometry_pipe)) return 0;
+    if (r->geometry_active && jpt_geometry_same_mesh(p, &r->geometry_mesh)) {
+        r->geometry_pending = 1;
+        return 1;
+    }
+    if (!free_slot) return 0;
+    vk_geometry_buffer_t* b = &r->geometry_buffers[free_slot - 1u];
+    const size_t vertex_bytes = p->point_count * sizeof p->points[0];
+    const size_t index_bytes = p->triangle_count * 6u * sizeof(uint16_t);
+    if (jpt_vk_create_buffer(&r->ctx.alloc, vertex_bytes + index_bytes,
+                             VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                             0, 1, &b->buffer, &b->allocation) != VK_SUCCESS)
+        return 0;
+    memcpy(b->allocation.mapped, p->points, vertex_bytes);
+    jpt_geometry_edges(p, (uint16_t*)((uint8_t*)b->allocation.mapped + vertex_bytes));
+    r->geometry_indices = vertex_bytes;
+    r->geometry_mesh = *p;
+    r->geometry_active = free_slot;
+    r->geometry_pending = 1;
+    return 2;
+}
+
+static void draw_geometry(jpt_vk_renderer_t* r, VkFramebuffer fb) {
+    if (!r->geometry_pending) return;
+    vk_geometry_buffer_t* b = &r->geometry_buffers[r->geometry_active - 1u];
+    const jpt_vk_loader_t* vk = &r->ctx.vk;
+    VkRenderPassBeginInfo pass = { 0 };
+    VkViewport vp = { 0.0f, 0.0f, (float)r->rt_w, (float)r->rt_h, 0.0f, 1.0f };
+    VkRect2D scissor = { { 0, 0 }, { r->rt_w, r->rt_h } };
+    const VkDeviceSize offset = 0;
+    pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    pass.renderPass = r->resolved_rp_load;
+    pass.framebuffer = fb;
+    pass.renderArea = scissor;
+    vk->vkCmdBeginRenderPass(r->cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    vk->vkCmdBindPipeline(r->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, r->geometry_pipe);
+    vk->vkCmdSetViewport(r->cmd, 0, 1, &vp);
+    vk->vkCmdSetScissor(r->cmd, 0, 1, &scissor);
+    vk->vkCmdBindVertexBuffers(r->cmd, 0, 1, &b->buffer, &offset);
+    vk->vkCmdBindIndexBuffer(r->cmd, b->buffer, r->geometry_indices, VK_INDEX_TYPE_UINT16);
+    vk->vkCmdPushConstants(r->cmd, r->quad_pl, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof r->geometry_matrix, r->geometry_matrix);
+    for (unsigned stroke = 0; stroke < 4; ++stroke) {
+        VkViewport shifted = vp;
+        shifted.x += (float)(stroke & 1u);
+        shifted.y += (float)(stroke >> 1);
+        vk->vkCmdSetViewport(r->cmd, 0, 1, &shifted);
+        vk->vkCmdDrawIndexed(r->cmd, 6u * r->geometry_mesh.triangle_count, 1, 0, 0, 0);
+    }
+    if (jpt_geometry_submitted())
+        jpt_vk_log(&r->ctx, "DEBUG_SAULO geometry selected object %08X, Vulkan vkCmdDrawIndexed recorded for mesh %08X, world %u",
+                   r->geometry_mesh.name, r->geometry_mesh.mesh, r->geometry_mesh.world);
+    vk->vkCmdEndRenderPass(r->cmd);
+    b->last_use = r->frame_seq + 1u;
+}
+
 static void run_ao_pass(jpt_vk_renderer_t* r, VkFramebuffer target_fb) {
     const jpt_vk_loader_t* vk = &r->ctx.vk;
     ao_preset_t preset;
@@ -6604,6 +6704,7 @@ int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r) {
         }
     }
 
+    draw_geometry(r, post_fb);
     if (r->gamma_dirty) {
         VkImageLayout gl = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         upload_rgba_to_image(r, r->gamma_lut_img, &gl, 0, 0, 256, 1, 0, r->gamma_rgba, sizeof r->gamma_rgba);

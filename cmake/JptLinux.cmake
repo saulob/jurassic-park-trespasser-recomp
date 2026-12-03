@@ -92,6 +92,7 @@ add_library(jpt_common_linux STATIC
   src/common/jpt_reg_store.c src/common/jpt_sync.c src/common/jpt_renderer.c src/common/jpt_present_policy.c
   src/common/jpt_render_queue.c src/common/jpt_worker_pool.c src/common/jpt_blob_cache.c src/common/jpt_frame_pacer.c src/common/jpt_perf_policy.c)
 target_include_directories(jpt_common_linux PUBLIC src/common)
+target_sources(jpt_common_linux PRIVATE src/common/jpt_geometry_bridge.c)
 target_compile_options(jpt_common_linux PRIVATE ${JPT_LINUX_WARNINGS} ${JPT_LINUX_COMPAT})
 target_link_libraries(jpt_common_linux PUBLIC SDL3::SDL3-static m)
 
@@ -136,7 +137,7 @@ set(JPT_STREAM_SOURCES src/host/stream_pack.c src/host/stream_vfile.c src/host/t
                        ${JPT_LINUX_TRANSLATIONS_C} ${JPT_LINUX_RESTORED_C})
 # The host features written against guest_abi.h (src/host/guest_abi.h): the same sources the Windows host builds, over the Linux
 # implementation of that interface (src/linux/linux_host.c, linux_overrides.c).
-set(JPT_GUEST_FEATURE_SOURCES
+set(JPT_GUEST_FEATURE_SOURCES src/host/geometry_guest.c
   src/host/guest_features.c src/host/endgame.c src/host/ai_activities.c src/host/guest_regs.c src/host/host_code.c src/host/scene_options.c src/host/terrain_shadows.c src/host/ce_gameplay.c src/host/active_ai.c src/host/active_ai_policy.c src/host/ai_vocals.c src/host/scene_scripts.c src/host/sky_layers.c src/host/texhw_guest.c src/host/level_actions.c src/host/level_actions_world.c src/host/level_actions_policy.c src/host/level_session.c src/host/script_engine.c
   src/host/patch117.c src/host/patch117_objects.c src/host/patch117_physics.c src/host/patch117_player.c
   src/host/patch117_rules.c src/host/patch117_policy.c src/host/physics_fixes.c src/host/physics_watch.c
@@ -210,6 +211,8 @@ endfunction()
 jpt_linux_test(x64_tests SOURCES tests/x64_tests.c LIBS jpt_host64 INCLUDES tests)
 jpt_linux_test(vpath_tests SOURCES tests/vpath_tests.c LIBS jpt_common_linux)
 jpt_linux_test(level_session_tests SOURCES tests/level_session_tests.c LIBS jpt_common_linux)
+jpt_linux_test(geometry_bridge_tests SOURCES tests/geometry_bridge_tests.c src/host/geometry_guest.c src/host/host_policy.c src/host/override_registry.c
+               LIBS jpt_common_linux jpt_profile_linux INCLUDES src/host ${PCRECOMP}/runtime/recomp32)
 jpt_linux_test(launch_handoff_tests SOURCES tests/launch_handoff_tests.c LIBS jpt_common_linux)
 add_subdirectory(cmake/squirrel ${CMAKE_BINARY_DIR}/squirrel)
 jpt_linux_test(script_vm_tests SOURCES tests/script_vm_tests.cpp LIBS jpt_script)

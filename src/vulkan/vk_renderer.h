@@ -11,6 +11,7 @@
 
 #include "jpt_render_queue.h"
 #include "jpt_render_seam.h"
+#include "jpt_geometry_bridge.h"
 #include "jpt_video_pass.h"
 #include "vk_context.h"
 #include "vk_policy.h"
@@ -309,6 +310,7 @@ int jpt_vk_renderer_draw_overlay(jpt_vk_renderer_t* r, const uint32_t* bgra, siz
 /* Ends scene, runs MSAA resolve, AO, overlays, and presents to swapchain (or headless target). With threaded rendering
  * the submission and Present are queued for the render thread; 1 then means queued. */
 int jpt_vk_renderer_end_and_present(jpt_vk_renderer_t* r);
+int jpt_vk_renderer_geometry(jpt_vk_renderer_t* r, const jpt_geometry_packet_t* packet, uint32_t world, int enabled);
 
 typedef struct {
     int presented;     /* vkQueuePresentKHR succeeded (suboptimal included) */

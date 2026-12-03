@@ -2389,17 +2389,98 @@ static void run_pipeline_cache_fixture(void) {
     CHECK(jpt_fs_remove_dir(dir), "the pipeline cache fixture leaves its folder empty");
 }
 
-int main(void) {
+static void geometry_fixture(uint32_t w, uint32_t h, unsigned msaa) {
+    jpt_vk_renderer_t* r = open_renderer(w, h, msaa);
+    CHECK(r != NULL, "geometry Vulkan target");
+    if (!r) return;
+    if (msaa > 1) CHECK(jpt_vk_renderer_set_threading(r, 1, NULL, NULL), "geometry uses the existing render queue");
+    static const float points[6][3] = {
+        { -.28f, .5f, .28f }, { .08f, .5f, .27f }, { .02f, .5f, -.09f },
+        { .08f, .5f, .2f }, { .29f, .5f, .09f }, { .16f, .5f, -.24f },
+    };
+    jpt_geometry_packet_t p = { 0 };
+    uint8_t rgba[96 * 72 * 4] = { 0 }, reference[96 * 72 * 4];
+    uint32_t rw, rh;
+    p.mesh = p.lod = 42;
+    p.instance = 17;
+    p.world = 1;
+    p.point_count = 6;
+    p.triangle_count = 2;
+    p.object_to_camera[0] = p.object_to_camera[4] = p.object_to_camera[8] = 1;
+    p.viewport[2] = (float)w;
+    p.viewport[3] = (float)h;
+    p.scale[0] = (float)w / 2;
+    p.scale[1] = -(float)h / 2;
+    p.origin[0] = (float)w / 2;
+    p.origin[1] = (float)h / 2;
+    p.near_clip = .15f;
+    p.far_clip = 1;
+    memcpy(p.points, points, sizeof points);
+    for (unsigned i = 0; i < 6; i++) p.triangles[i / 3][i % 3] = (uint16_t)i;
+    jpt_geometry_toggle();
+    p.revision = jpt_geometry_revision();
+    for (unsigned step = 0; step < 6; ++step) {
+        CHECK(jpt_vk_renderer_begin_frame(r), "geometry begins %u", step);
+        jpt_vk_renderer_clear(r, 1, 0xFF000000u, 1, 0, 0, 0);
+        const unsigned world = step == 4 ? 2u : 1u;
+        if (step == 5) p.object_to_camera[10] = -.4f;
+        const jpt_geometry_packet_t* packet = &p;
+        if (step == 1 || step == 2) {
+            CHECK(jpt_geometry_offer(&p), "camera center selects Vulkan geometry");
+            packet = jpt_geometry_consume(world, 1);
+        }
+        int status = jpt_vk_renderer_geometry(r, packet, world, step == 1 || step == 2 || step == 4 || step == 5);
+        CHECK(status == (step == 1 || step == 5 ? 2 : step == 2 ? 1 : 0), "geometry upload, reuse, or rejection step %u: %d", step, status);
+        CHECK(jpt_vk_renderer_end_and_present(r), "geometry presents");
+        CHECK(jpt_vk_renderer_readback_rgba(r, rgba, &rw, &rh, sizeof rgba) && rw == w && rh == h, "geometry readback");
+        if (step == 0) memcpy(reference, rgba, sizeof reference);
+        else if (step >= 3) {
+            CHECK(!memcmp(reference, rgba, w * h * 4u), "disabled, another world or behind near plane is pixel identical");
+        } else {
+            char text[250];
+            CHECK(jpt_geometry_status(text, sizeof text, "Vulkan") && strstr(text, "drawing"), "Vulkan recorded the selected object's draw");
+            for (unsigned i = 0; i < 6; ++i) {
+                float x = p.origin[0] + p.scale[0] * points[i][0] / points[i][1];
+                float y = p.origin[1] + p.scale[1] * points[i][2] / points[i][1];
+                int found = 0;
+                for (int row = (int)y - 2; row <= (int)y + 2; ++row)
+                    for (int col = (int)x - 2; col <= (int)x + 2; ++col) {
+                        const float dx = (float)col - x, dy = (float)row - y;
+                        const uint8_t* px = px_at(rgba, w, (uint32_t)col, (uint32_t)row);
+                        found |= dx * dx + dy * dy <= 4 && px[0] > 220 && px[2] > 140 && px[1] < 50;
+                    }
+                CHECK(found, "geometry Vulkan landmark %u at %.2f,%.2f for %ux%u", i, x, y, w, h);
+            }
+        }
+    }
+    CHECK(jpt_vk_renderer_validation_errors(r) == 0 && jpt_vk_renderer_validation_warnings(r) == 0,
+          "geometry Vulkan validation clean");
+    if (getenv("JPT_VK_VALIDATION")) CHECK(jpt_vk_renderer_validation_enabled(r), "requested geometry validation layer active");
+    printf("geometry Vulkan %ux%u: validation %s, %ld errors, %ld warnings\n", w, h,
+           jpt_vk_renderer_validation_enabled(r) ? "on" : "unavailable", jpt_vk_renderer_validation_errors(r),
+           jpt_vk_renderer_validation_warnings(r));
+    jpt_geometry_toggle();
+    jpt_vk_renderer_destroy(r);
+}
+
+int main(int argc, char** argv) {
+    const int geometry_only = (argc == 2 && !strcmp(argv[1], "--geometry")) || getenv("JPT_VK_TEST_GEOMETRY_ONLY") != NULL;
     jpt_vk_probe_result_t probe;
     int avail = jpt_vk_probe_headless("", &probe);
     test_ui_math();
     if (!avail) {
         CHECK(probe.summary[0] != 0, "unavailable probe reports readable reason");
         printf("vulkan_render_tests: %d checks, 0 failures (GPU fixtures skipped: %s)\n", g_checks, probe.summary);
-        return g_failures ? 1 : 0;
+        return geometry_only || g_failures ? 1 : 0;
     }
     printf("vulkan_render_tests: running offscreen fixtures on '%s' (%s)\n", probe.gpus[probe.selected_index].label,
            probe.summary);
+    geometry_fixture(96, 72, 1);
+    geometry_fixture(96, 54, 4);
+    if (geometry_only) {
+        printf("geometry Vulkan: %d checks, %d failures\n", g_checks, g_failures);
+        return g_failures != 0;
+    }
     run_offscreen_parity_fixtures();
     run_runtime_path_fixtures(1);
     run_runtime_path_fixtures(4);

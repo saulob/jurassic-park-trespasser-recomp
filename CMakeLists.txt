@@ -171,6 +171,7 @@ set(HOST_SOURCES
   src/host/debug_menu_win.c
   src/host/guest_ui_actions.c
   src/host/guest_features.c
+  src/host/geometry_guest.c
   src/host/endgame.c
   src/host/ai_activities.c
   src/host/host_code.c
@@ -273,6 +274,7 @@ add_library(jpt_common STATIC src/common/jpt_hash.c src/common/jpt_game_version.
   src/common/jpt_render_queue.c src/common/jpt_worker_pool.c src/common/jpt_blob_cache.c src/common/jpt_frame_pacer.c src/common/jpt_perf_policy.c src/common/jpt_prompt_text.c src/common/jpt_monitors.c src/common/jpt_user_data.c src/common/jpt_port.c src/common/jpt_l10n.c src/common/jpt_tr.c src/common/jpt_fs_win.c
   src/common/jpt_custom_level.c src/common/jpt_endgame.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_video_subtitles.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c)
 target_include_directories(jpt_common PUBLIC src/common)
+target_sources(jpt_common PRIVATE src/common/jpt_geometry_bridge.c)
 target_link_libraries(jpt_common PUBLIC d3d11 dxgi dxguid)
 target_compile_options(jpt_common PRIVATE /W4)
 target_compile_definitions(jpt_common PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -906,6 +908,12 @@ target_compile_definitions(menu_nav_tests PRIVATE _CRT_SECURE_NO_WARNINGS RECOMP
   ${TRESPASSER_X87_MODEL})
 # The [session], [level] and [restart] lines and the restart mode (headless): ninja -C <build dir> level_session_tests
 add_executable(level_session_tests EXCLUDE_FROM_ALL tests/level_session_tests.c)
+add_executable(geometry_bridge_tests EXCLUDE_FROM_ALL tests/geometry_bridge_tests.c)
+target_sources(geometry_bridge_tests PRIVATE src/host/geometry_guest.c src/host/host_policy.c src/host/override_registry.c)
+target_include_directories(geometry_bridge_tests PRIVATE src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
+target_compile_definitions(geometry_bridge_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_compile_options(geometry_bridge_tests PRIVATE /W4)
+target_link_libraries(geometry_bridge_tests PRIVATE jpt_profile jpt_common)
 target_link_libraries(level_session_tests PRIVATE jpt_common)
 target_compile_options(level_session_tests PRIVATE /W3)
 target_compile_definitions(level_session_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -1012,7 +1020,7 @@ add_executable(ce_gpu_tests EXCLUDE_FROM_ALL tests/ce_gpu_tests.c src/host/ddraw
 target_include_directories(ce_gpu_tests PRIVATE src/host src/host/ddraw)
 target_compile_options(ce_gpu_tests PRIVATE /W3)
 target_compile_definitions(ce_gpu_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
-target_link_libraries(ce_gpu_tests PRIVATE d3d11 dxguid)
+target_link_libraries(ce_gpu_tests PRIVATE jpt_common d3d11 dxguid)
 # Field of view and mouse sensitivity: settings, the camera's arithmetic per aspect ratio, the mouse's counts and where
 # each value is written (headless):
 #   ninja -C <build dir> fov_mouse_tests && fov_mouse_tests.exe

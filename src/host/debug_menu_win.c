@@ -4,6 +4,7 @@
  */
 #include "debug_menu.h"
 #include "host.h"
+#include "jpt_geometry_bridge.h"
 #include "text_layer.h"
 
 #include <stdlib.h>
@@ -25,7 +26,9 @@ int debug_menu_mouse(UINT msg, int x, int y) {
 
 void debug_menu_windows_init(void) { debug_menu_set_hooks(window_host_input_changed, dmp_hits); }
 
-int debug_menu_overlay_is_wanted(void) { return debug_menu_overlay_wanted(window_host_frame_counter_on()); }
+int debug_menu_overlay_is_wanted(void) {
+    return debug_menu_overlay_wanted(window_host_frame_counter_on() || (d3dr_hardware() && jpt_geometry_enabled()));
+}
 
 static float dpi_scale(void) {
     static float scale;

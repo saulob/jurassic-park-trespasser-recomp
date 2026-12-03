@@ -6,6 +6,8 @@
 
 #include "debug_menu.h"
 #include "guest_features.h"
+#include "jpt_sync.h"
+#include "linux_d3d.h"
 #include "host_input.h"
 #include "linux_features.h"
 #include "linux_guest_ui.h"
@@ -40,8 +42,10 @@ static int menu_keys_apply(key_action_t action) {
 int lx_hostkeys_filter(unsigned msg, unsigned vk, int repeat, int shift, int ctrl, int alt) {
     key_action_t action = key_policy(msg, vk, repeat, ctrl, alt);
     const int down = msg == 0x100u || msg == 0x104u, host = lx_features_running();
-    if (host && overlay_key_event(vk, down, repeat)) return 1;
-    if (host && menu_keys_apply(action) && debug_menu_key_event(vk, down, repeat, shift, ctrl)) return 1;
+    if (host && action != KEY_HOST_GEOMETRY) {
+        if (overlay_key_event(vk, down, repeat)) return 1;
+        if (menu_keys_apply(action) && debug_menu_key_event(vk, down, repeat, shift, ctrl)) return 1;
+    }
     switch (action) {
     case KEY_TO_GAME: return 0;
     case KEY_DROP: return 1;
@@ -54,6 +58,12 @@ int lx_hostkeys_filter(unsigned msg, unsigned vk, int repeat, int shift, int ctr
         lx_overlay_toggle_frame_counter();
         lx_log("fps", "F6: frame counter %s", lx_overlay_frame_counter_mode());
         return 1;
+    case KEY_HOST_GEOMETRY: {
+        guest_ui_view_t v;
+        if (host) geometry_guest_hotkey(vk == 0x7Au ? "Ctrl+F11" : "Ctrl+F12",
+            lx_guest_ui_probe(&v) && v.ui == GUEST_UI_GAMEPLAY && !overlay_blocks_gameplay(), lx_d3d_hardware(), jpt_time_ms());
+        return 1;
+    }
     case KEY_HOST_QUICK_SAVE:
         s_counts.quick_save++;
         lx_quick_request(1);

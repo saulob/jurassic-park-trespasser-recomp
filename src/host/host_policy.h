@@ -113,7 +113,8 @@ typedef enum {
     KEY_HOST_SHOW_OBJECTIVE,
     KEY_HOST_QUICK_SAVE,
     KEY_HOST_QUICK_LOAD,
-    KEY_HOST_FRAME_COUNTER
+    KEY_HOST_FRAME_COUNTER,
+    KEY_HOST_GEOMETRY
 } key_action_t;
 
 /* msg is WM_KEYDOWN/WM_KEYUP/WM_SYSKEYDOWN/WM_SYSKEYUP; repeat is lParam bit 30. F2 is the controls card (unused by

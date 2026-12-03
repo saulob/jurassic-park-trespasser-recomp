@@ -19,6 +19,8 @@
 #include "host_policy.h"
 #include "jpt_fs.h"
 #include "jpt_game_version.h"
+#include "jpt_geometry_bridge.h"
+#include "jpt_sync.h"
 #include "jpt_user_data.h"
 #include "jpt_vpath.h"
 #include "linux_advapi32.h"
@@ -140,7 +142,7 @@ static void run_on_guest(body_fn fn) {
 
 static void test_tables(void) {
     CHECK(override_registry_valid(&lift116_registry), "the override list is sorted, unique and every stable entry points at its lifted body");
-    CHECK(lx_lift116_override_count() == 82, "82 overrides are listed (%u)", lx_lift116_override_count());
+    CHECK(lx_lift116_override_count() == 83, "83 overrides are listed (%u)", lx_lift116_override_count());
     CHECK(lx_lift116_hook_count() == 31, "31 lift hooks are listed (%u)", lx_lift116_hook_count());
     CHECK(lift116_registry.count == lx_lift116_override_count(), "the registry holds the whole list");
 }
@@ -150,9 +152,11 @@ static void test_tables(void) {
 static const uint32_t k_shared[] = {
     0x0040DA00, 0x00410540, 0x00411EA0, 0x00413040, 0x004142C0, 0x00414480, 0x00415AD0, 0x004610D0, 0x00419330, 0x004195A0, 0x00419800, 0x004199D0, 0x00419C60, 0x00419CE0, 0x00419DB0, 0x00419E30,
     0x0041A200, 0x0041ADF0, 0x0041AE50, 0x0041AF00, 0x004213F0, 0x004218C0, 0x00418AE0, 0x00475F60, 0x0049E530, 0x004EDFA0, 0x004F0960, 0x004F3FB0,
-    0x0051FD90, 0x0060FC10, 0x005F80B0, 0x005F8A20, 0x005F8B10, 0x00614F50,
+    0x005194F0, 0x0051FD90, 0x0060FC10, 0x005F80B0, 0x005F8A20, 0x005F8B10, 0x00614F50,
 };
 
+static int gpu_yes(void) { return 1; }
+static unsigned gpu_generation(void) { return 0; }
 
 /* F2 over gameplay: the hotkey reaches the host's overlay owner, the game's UI loop opens the controls card, a second F2 closes it,
  * and the card is the host's own (nothing is added to the game's text overlay). */
@@ -177,6 +181,18 @@ static void test_f2_card(void) {
     CHECK(lx_hostkeys_filter(WM_KEYDOWN, VK_F2, 0, 0, 0, 0) == 1, "a second F2");
     lx_host_ui_loop();
     CHECK(!lx_card_shown(), "closes the card");
+    lx_hostkeys_filter(WM_KEYDOWN + 1, VK_F2, 0, 0, 0, 0);
+    lx_host_ui_loop();
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 0) && !jpt_geometry_enabled(), "Software consumes geometry chord");
+    static const lx_gpu_ops_t gpu = { .name = "test", .available = gpu_yes, .generation = gpu_generation };
+    lx_d3d_set_gpu(&gpu);
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 0) && jpt_geometry_enabled(), "gameplay Ctrl+F11 enables geometry");
+    char status[400];
+    CHECK(jpt_geometry_status(status, sizeof status, "Vulkan") && strstr(status, "Aim the center"), "overlay is ready before the mesh hook");
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 1, 0, 1, 0) && jpt_geometry_enabled(), "auto-repeat does not toggle geometry");
+    jpt_sleep_ms(300);
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 0) && !jpt_geometry_enabled(), "a second Ctrl+F11 disables geometry");
+    lx_d3d_set_gpu(NULL);
     gm_release(region);
 }
 
@@ -206,9 +222,6 @@ static void test_install(void) {
     test_f2_card();
     lx_features_stop();
 }
-
-static int gpu_yes(void) { return 1; }
-static unsigned gpu_generation(void) { return 0; }
 
 /* With a GPU renderer the Direct3D path's hooks are part of the features; without one the lifted game keeps its functions. */
 static void test_direct3d_hooks(void) {

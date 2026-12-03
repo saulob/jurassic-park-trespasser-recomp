@@ -3,6 +3,31 @@
  "comment": "Every feature of the port, per platform. A feature is global (it must behave the same on Windows and Linux), windows or linux (it exists on one platform only, and the other says PLATFORM_ONLY with the reason). shared evidence is a suite that runs on both platforms and must pass on both; windows and linux evidence are suites of one platform. A platform status is PASS (every evidence suite exists, names the feature, and passed in this run), FAIL, BLOCKED (with the reason: nothing proves it on that platform yet) or PLATFORM_ONLY. A global feature whose two platforms differ fails the gate: tools\\test.ps1 prints FEATURE and FEATURE_PARITY lines for each one.",
  "features": [
   {
+   "id": "geometry-bridge",
+   "name": "Native world-space geometry bridge",
+   "owner": "graphics",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "geometry_bridge_tests",
+     "file": "tests/geometry_bridge_tests.c",
+     "pattern": "jpt_geometry_clip_matrix"
+    }
+   ],
+   "windows": { "status": "PASS", "evidence": [] },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "linux_features_tests",
+      "file": "tests/linux_features_tests.c",
+      "pattern": "F12 over the running level enabled geometry"
+     }
+    ]
+   }
+  },
+  {
    "id": "boot-guest",
    "name": "The lifted guest boots: entry point, dispatch tables, imports bound, SelfMod entries, start-up through its window and display into its loop",
    "owner": "platform",

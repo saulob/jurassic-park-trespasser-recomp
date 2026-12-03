@@ -2,7 +2,8 @@
  * window with its features on (the overrides and lift hooks of src/host over lift116's stable entries), plays New Game into the
  * first level, and reads what the features did to the game's own memory: the overrides installed, the camera's field of view,
  * the official Patch 1.1 level fixes served through the LZ calls, the physics hooks that ran, Maximum object detail, the saved
- * cheats applied to the player and the Skip Intro answer to the opening. Needs the installed game; otherwise DATA UNAVAILABLE. */
+ * cheats applied to the player, the Ctrl+F12 geometry diagnostic (key table, mesh override and capture of a static object, with a
+ * recorder as the hardware renderer) and the Skip Intro answer to the opening. Needs the installed game; otherwise DATA UNAVAILABLE. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +12,10 @@
 #include "debug_menu_panel.h"
 #include "guest_abi.h"
 #include "guest_features.h"
+#include "jpt_geometry_bridge.h"
+#include "linux_d3d.h"
+#include "jpt_level_session.h"
+#include "linux_hostkeys.h"
 #include "guest_memory.h"
 #include "linux_boot.h"
 #include "linux_hle.h"
@@ -22,6 +27,41 @@
 #include "recomp_types.h"
 
 static int g_checks, g_failures;
+
+#define RECORDER_TEXTURES 4096u
+static uint64_t g_recorder_textures;
+static unsigned g_recorder_draws;
+static int rec_yes(void) { return 1; }
+static int rec_begin(uint32_t w, uint32_t h) { (void)w, (void)h; return 1; }
+static void rec_size(uint32_t* w, uint32_t* h) { *w = 1280u, *h = 960u; }
+static uint64_t rec_create(const jpt_render_tex_desc_t* d, const void* p) { (void)d, (void)p; return ++g_recorder_textures; }
+static int rec_update(uint64_t id, const jpt_render_tex_desc_t* d, const void* p, const jpt_render_rect_t* r) { (void)id, (void)d, (void)p, (void)r; return 1; }
+static int rec_alive(uint64_t id) { return id != 0 && id <= g_recorder_textures; }
+static void rec_destroy(uint64_t id) { (void)id; }
+static void rec_scissor(int on, int32_t x, int32_t y, uint32_t w, uint32_t h) { (void)on, (void)x, (void)y, (void)w, (void)h; }
+static int rec_draw(const jpt_render_state_t* s, int prim, const jpt_render_vertex_t* v, uint32_t n, const uint16_t* ix, uint32_t ixn) {
+    (void)s, (void)prim, (void)v, (void)n, (void)ix, (void)ixn;
+    ++g_recorder_draws;
+    return 1;
+}
+static void rec_clear(int c, uint32_t a, int d, float z) { (void)c, (void)a, (void)d, (void)z; }
+static void rec_select(uint32_t slot) { (void)slot; }
+static void rec_water(float a, float b, const float c[4], const float* w, uint32_t x, uint32_t y) { (void)a, (void)b, (void)c, (void)w, (void)x, (void)y; }
+static void rec_sky(const float s[5]) { (void)s; }
+static void rec_ao(int l, float t, int g) { (void)l, (void)t, (void)g; }
+static int rec_read(const jpt_render_rect_t* b, uint32_t w, uint32_t h, uint16_t* out, size_t pitch) {
+    (void)w, (void)h;
+    for (uint32_t y = 0; y < b->h; y++) memset(out + y * pitch, 0, (size_t)b->w * 2u);
+    return 1;
+}
+static int rec_read_last(uint16_t* out, uint32_t w, uint32_t h, size_t pitch) {
+    for (uint32_t y = 0; y < h; y++) memset(out + y * pitch, 0, (size_t)w * 2u);
+    return 1;
+}
+static int rec_overlay(const uint32_t* b, size_t pitch, const jpt_render_rect_t* box, uint32_t w, uint32_t h, int opaque) { (void)b, (void)pitch, (void)box, (void)w, (void)h, (void)opaque; return 1; }
+static unsigned rec_generation(void) { return 1; }
+static const lx_gpu_ops_t k_recorder = { "Recorder", rec_yes, rec_begin, rec_size, rec_yes, rec_create, rec_update, rec_alive, rec_destroy, rec_scissor, rec_draw,
+                                         rec_clear, rec_select, rec_water, rec_sky, rec_ao, rec_read, rec_read_last, rec_overlay, rec_generation };
 
 #define CHECK(cond, ...)                                                                                                \
     do {                                                                                                                \
@@ -43,7 +83,7 @@ static int g_checks, g_failures;
 
 static const uint32_t k_shared[] = {
     0x0040DA00, 0x00410540, 0x004610D0, 0x00419330, 0x004195A0, 0x00419800, 0x004199D0, 0x00419C60, 0x00419CE0, 0x00419DB0, 0x00419E30,
-    0x0041A200, 0x0041ADF0, 0x0041AE50, 0x0041AF00, 0x004213F0, 0x004218C0, 0x00475F60, 0x0049E530, 0x004EDFA0, 0x004F0960, 0x004F3FB0, 0x0051FD90,
+    0x0041A200, 0x0041ADF0, 0x0041AE50, 0x0041AF00, 0x004213F0, 0x004218C0, 0x00475F60, 0x0049E530, 0x004EDFA0, 0x004F0960, 0x004F3FB0, 0x005194F0, 0x0051FD90,
     0x0060FC10, 0x005F80B0, 0x005F8A20, 0x005F8B10, 0x00614F50,
 };
 
@@ -81,6 +121,10 @@ typedef struct {
     unsigned pairs;
     unsigned long long terrain_calls, human_idof;
     int evaluated;
+    jpt_geometry_stats_t geometry;
+    int geometry_enabled, geometry_packet, geometry_projected, geometry_disabled;
+    unsigned geometry_triangles;
+    char geometry_status[400];
 } state_t;
 
 #define WORLD_VA 0x0073F444u
@@ -113,6 +157,26 @@ static void look_at_menu(state_t* s, int cheats) {
     }
 }
 
+static void look_at_geometry(state_t* s) {
+    float clip[4][4];
+    const jpt_geometry_packet_t* p;
+    s->geometry = *jpt_geometry_stats();
+    jpt_geometry_status(s->geometry_status, sizeof s->geometry_status, "test");
+    p = jpt_geometry_consume(jpt_session_world_generation(), 1);
+    s->geometry_packet = p != NULL;
+    if (!p) return;
+    s->geometry_triangles = p->triangle_count;
+    if (jpt_geometry_clip_matrix(p, 1280.0f, 960.0f, clip))
+        for (unsigned i = 0; i < p->point_count; i++) {
+            const float* v = p->points[i];
+            float w = clip[3][0] * v[0] + clip[3][1] * v[1] + clip[3][2] * v[2] + clip[3][3];
+            float x = clip[0][0] * v[0] + clip[0][1] * v[1] + clip[0][2] * v[2] + clip[0][3];
+            s->geometry_projected |= w > 0.0f && x / w > -4.0f && x / w < 4.0f;
+        }
+    lx_hostkeys_filter(0x100, 0x7B, 0, 0, 1, 0);
+    s->geometry_disabled = !jpt_geometry_enabled();
+}
+
 static void hook(unsigned frame, void* user) {
     state_t* s = (state_t*)user;
     if (frame == s->frames - 60) queue_key(0x79);
@@ -122,6 +186,11 @@ static void hook(unsigned frame, void* user) {
         queue_key(0x72);
     }
     if (frame == s->frames) look_at_menu(s, 0);
+    if (frame == s->frames - 200) {
+        lx_hostkeys_filter(0x100, 0x7B, 0, 0, 1, 0);
+        s->geometry_enabled = jpt_geometry_enabled();
+    }
+    if (frame == s->frames - 100) look_at_geometry(s);
     if (frame == MENU_FRAMES) queue_mouse(LX_EV_MOUSE_MOVE, 0);
     if (frame == MENU_FRAMES + 2) queue_mouse(LX_EV_MOUSE_BUTTON, 1);
     if (frame == MENU_FRAMES + 4) queue_mouse(LX_EV_MOUSE_BUTTON, 0);
@@ -179,6 +248,7 @@ int main(int argc, char** argv) {
     remove(LOG_FILE);
     lx_log_open(NULL, LOG_FILE);
     write_settings("");
+    o.gpu = &k_recorder;
 
     lx_boot_headless(&o, &r);
     if (r.status == LX_BOOT_DATA_UNAVAILABLE) {
@@ -188,9 +258,12 @@ int main(int argc, char** argv) {
     }
     printf("  New Game with the features on: %s: %s, %u of %u overrides installed, %u lift hooks\n", lx_boot_status_name(r.status), r.detail,
            r.overrides_installed, r.overrides_listed, r.lift_hooks);
+    printf("  geometry: %u mesh calls (%u from the scene traversal), %u candidates, %u aimed, skipped %u/%u/%u/%u/%u, %u triangles selected\n",
+           s.geometry.hooks, s.geometry.scene_hooks, s.geometry.candidates, s.geometry.offered, s.geometry.rejected[0],
+           s.geometry.rejected[1], s.geometry.rejected[2], s.geometry.rejected[3], s.geometry.rejected[4], s.geometry_triangles);
     CHECK(r.status == LX_BOOT_FRAME_PRESENTED && s.evaluated, "the guest plays New Game into the first level with the features on: %s (%s)",
           lx_boot_status_name(r.status), r.detail);
-    CHECK(r.overrides_listed == 82 && r.lift_hooks == 31, "lift116 carries 82 override sites and 31 lift hook sites (%u, %u)", r.overrides_listed, r.lift_hooks);
+    CHECK(r.overrides_listed == 83 && r.lift_hooks == 31, "lift116 carries 83 override sites and 31 lift hook sites (%u, %u)", r.overrides_listed, r.lift_hooks);
     CHECK(s.shared_installed == s.shared_total && s.shared_total == sizeof k_shared / sizeof k_shared[0],
           "every shared override is installed on the lifted game (%u of %u)", s.shared_installed, s.shared_total);
     CHECK(r.overrides_installed >= s.shared_installed, "the boot reports the installed count (%u)", r.overrides_installed);
@@ -205,6 +278,16 @@ int main(int argc, char** argv) {
           s.cheats_open, s.cheats_hits, s.cheats_rows, s.cheats_has_invulnerable);
     CHECK(s.objectives_open == 2 && s.objectives_goals >= 2,
           "F3 opened Objectives with the level's own objectives, Escape having closed the Cheats panel first (%d, %d goals)", s.objectives_open, s.objectives_goals);
+    CHECK(s.geometry_enabled, "Ctrl+F12 over the running level enabled geometry through the host key table, with a hardware renderer");
+    CHECK(s.geometry.hooks > 0 && s.geometry.scene_hooks > 0,
+          "the CMesh::Render override ran inside the lifted game once geometry was on (%u calls, %u from the scene traversal)", s.geometry.hooks,
+          s.geometry.scene_hooks);
+    CHECK(s.geometry.candidates > 0, "the level's meshes passed the main scene checks (%u)", s.geometry.candidates);
+    CHECK(s.geometry.offered > 0 && s.geometry_packet && s.geometry_triangles > 0,
+          "a static object of the level was selected and its geometry decoded (%u offered, %u triangles)", s.geometry.offered, s.geometry_triangles);
+    CHECK(s.geometry_projected, "the selected object projects in front of the scene camera");
+    CHECK(strstr(s.geometry_status, "Geometry ON") && strstr(s.geometry_status, "mesh calls"), "the visible status names the capture counters: %s", s.geometry_status);
+    CHECK(s.geometry_disabled, "a second Ctrl+F12 switched geometry off");
     CHECK(s.pairs > 0, "the broad-phase lift hook of the official Patch 1.1 ran inside the lifted physics (%u pairs)", s.pairs);
     log = read_log();
     CHECK(log != NULL, "the host log was written");

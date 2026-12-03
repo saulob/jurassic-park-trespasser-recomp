@@ -23,6 +23,8 @@
 #include "frame_metrics.h"
 #include "perf_sections.h"
 #include "gamepad.h"
+#include "guest_features.h"
+#include "host_input.h"
 #include "host_policy.h"
 #include "launch_handoff.h"
 #include "level_actions.h"
@@ -41,6 +43,7 @@
 
 #include "jpt_config.h"
 #include "jpt_display.h"
+#include "jpt_geometry_bridge.h"
 #include "jpt_monitors.h"
 #include "jpt_tr.h"
 #include "recomp_trace.h"
@@ -781,6 +784,7 @@ void window_host_toggle_frame_counter(void) {
 int window_host_frame_counter_on(void) { return s.frame_counter != FM_OVERLAY_OFF; }
 
 int window_host_frame_counter_text(char* out, size_t cap) {
+    if (d3dr_hardware() && jpt_geometry_status(out, cap, renderer_backend_key())) return 1;
     char fps[32];
     if (!s.fps_ready) return 0;
     title_fps_text(s.fps.fps, fps, sizeof fps);
@@ -1138,6 +1142,24 @@ static void start_shutdown_watchdog(void) {
     if (t) CloseHandle(t);
 }
 
+static void geometry_hotkey(unsigned vk, const char* route) {
+    guest_ui_view_t v;
+    char source[32];
+    const int gameplay = guest_ui_probe(&v) && v.ui == GUEST_UI_GAMEPLAY && !overlay_blocks_gameplay();
+    snprintf(source, sizeof source, "Ctrl+%s (%s)", vk == VK_F11 ? "F11" : "F12", route);
+    geometry_guest_hotkey(source, gameplay, d3dr_hardware(), GetTickCount());
+}
+
+/* The game's pump can drop a key before the window sees it, so the chord is also read from the keyboard state. */
+static void poll_geometry_chord(void) {
+    static int held;
+    const int pressed = s.game && GetForegroundWindow() == s.game && (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
+                        !(GetAsyncKeyState(VK_MENU) & 0x8000) &&
+                        ((GetAsyncKeyState(VK_F12) & 0x8000) || (GetAsyncKeyState(VK_F11) & 0x8000));
+    if (pressed && !held) geometry_hotkey((GetAsyncKeyState(VK_F12) & 0x8000) ? VK_F12 : VK_F11, "keyboard state");
+    held = pressed;
+}
+
 static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, int* handled) {
     int repeat = (lparam & 0x40000000) != 0;
     int alt = (lparam & 0x20000000) != 0;
@@ -1145,6 +1167,10 @@ static LRESULT handle_key(HWND window, UINT msg, WPARAM wparam, LPARAM lparam, i
     key_action_t action = key_policy(msg, (unsigned)wparam, repeat, ctrl, alt);
     guest_ui_view_t g;
     *handled = 1;
+    if (action == KEY_HOST_GEOMETRY) {
+        geometry_hotkey((unsigned)wparam, "window message");
+        return 0;
+    }
     if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !repeat &&
         (action == KEY_TO_GAME || action == KEY_HOST_CONTROLS || action == KEY_HOST_SHOW_OBJECTIVE) &&
         ((lparam >> 16) & 0xFF) != PAD_SCAN_CODE)
@@ -1852,10 +1878,20 @@ void shim_PeekMessageA(void) {
     UINT remove = GUEST_ARG(4);
     BOOL got;
     if (g_cur_func == VIDEO_PLAYER && !shutdown_active(&s.shutdown)) gamepad_video_loop();
+    if (!shutdown_active(&s.shutdown)) poll_geometry_chord();
     if (drive_quit(msg, g_cur_func)) {
         got = TRUE;
     } else {
         got = PeekMessageA(msg, (HWND)GUEST_PTR(1), GUEST_ARG(2), GUEST_ARG(3), remove);
+        if (got && (remove & PM_REMOVE) && s.game && msg->hwnd == s.game && !shutdown_active(&s.shutdown) &&
+            (msg->wParam == VK_F11 || msg->wParam == VK_F12) &&
+            key_policy(msg->message, (unsigned)msg->wParam, (msg->lParam & 0x40000000) != 0,
+                       GetKeyState(VK_CONTROL) < 0, (msg->lParam & 0x20000000) != 0) == KEY_HOST_GEOMETRY) {
+            geometry_hotkey((unsigned)msg->wParam, "message pump");
+            msg->message = WM_NULL;
+            msg->wParam = 0;
+            msg->lParam = 0;
+        }
         if (got && (remove & PM_REMOVE)) endgame_key(msg->message, msg->wParam);
         if (got && (remove & PM_REMOVE) && s.game && msg->hwnd == s.game && msg->message == WM_SYSKEYDOWN &&
             msg->wParam == VK_F4 && (msg->lParam & 0x20000000) && !(msg->lParam & 0x40000000))

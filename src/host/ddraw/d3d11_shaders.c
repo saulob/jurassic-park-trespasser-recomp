@@ -352,6 +352,13 @@ const char d3d11_shader_source[] =
     "float4 ps_mask_cpu(QuadOut i) : SV_Target { if (ps_copy_cpu(i).a < 0.5) discard; return 0; }\n"
     "float4 ps_mask_raw(QuadOut i) : SV_Target { if (ps_copy_raw(i).a < 0.5) discard; return 0; }\n"
     "float4 ps_mask_clear() : SV_Target { return 0; }\n"
+    "cbuffer Geometry : register(b4) { float4 geometry_clip[4]; };\n"
+    "float4 vs_geometry(float3 local_position : POSITION) : SV_Position {\n"
+    "  float4 p = float4(local_position, 1);\n"
+    "  return float4(dot(geometry_clip[0], p), dot(geometry_clip[1], p),\n"
+    "                dot(geometry_clip[2], p), dot(geometry_clip[3], p));\n"
+    "}\n"
+    "float4 ps_geometry() : SV_Target { return float4(1.0, 0.1, 0.8, 1.0); }\n"
     "float4 ps_present(QuadOut i) : SV_Target {\n"
     "  float4 c = saturate(tex0.Sample(samp0, i.uv));\n"
     "  int3 k = int3(round(c.rgb * 255.0));\n"
@@ -375,6 +382,7 @@ const d3d11_shader_entry_t d3d11_shader_entries[D3D11_SHADER_COUNT] = {
     { "ps_mask_cpu", "ps_4_0" },
     { "ps_mask_raw", "ps_4_0" },
     { "ps_mask_clear", "ps_4_0" },
+    { "vs_geometry", "vs_4_0" }, { "ps_geometry", "ps_4_0" },
 };
 
 /* Bump-mapped spans of the software renderer (bump_spans.c), one instance per span record: the texel index by the
