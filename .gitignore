@@ -49,3 +49,13 @@ server/*/.wrangler/
 
 # Local release inputs (the reviewed AppImage runtime, tools/release-inputs.ps1)
 /cache/
+
+# Local AI agent instructions
+/AGENTS.md
+/AGENTS.override.md
+/CLAUDE.md
+/CLAUDE.local.md
+/GEMINI.md
+/.github/copilot-instructions.md
+/.agents/rules/general.md
+/.ai-instructions/
