@@ -80,7 +80,7 @@ The launcher's **Custom Levels** page plays community levels and fan missions, o
 - **Script keys**: a level whose Trespasser CE scripts read the USER commands gets keys for them (`script_user1_key` to `script_user8_key` in `trespasser.ini`; the keys 1 to 8 by default).
 - On Linux and the Steam Deck, the launcher's own file browser chooses the package when `zenity` or `kdialog` is not available.
 
-See the [Custom Levels guide](docs/CUSTOM_LEVELS.md), [CE scripting reference](docs/CE_SCRIPTS.md) and [CE and ATX ActionTypes 99–121](docs/CE_ATX_ACTIONS.md).
+See the [Custom Levels guide](docs/CUSTOM_LEVELS.md), [CE scripting reference](docs/CE_SCRIPTS.md) and [CE and ATX ActionTypes 99–121](docs/CE_ATX_ACTIONS.md). Some packages are marked Not Supported: see [Content Author Requests](docs/CUSTOM_LEVELS.md#content-author-requests).
 
 **Custom level limitations**
 

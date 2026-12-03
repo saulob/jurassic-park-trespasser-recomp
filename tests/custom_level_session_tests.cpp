@@ -223,7 +223,7 @@ static bool Said(const std::string& part) {
 }
 
 // A scene whose file name has a character the engine's plain names lack is loaded as LEVELn.SCN; its scripts are listed by the file
-// name (Cloning Facility's TI~ClnFcty.scn), so the VM must be found for the name the game uses.
+// name (a tilde, as in TI~alpha.scn), so the VM must be found for the name the game uses.
 static void TestScriptsForRenamedScene() {
     const fs::path user = Fresh("renamed scripts user");
     const Files files = Level("Tl/data/", "TI~alpha") +

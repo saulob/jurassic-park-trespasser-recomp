@@ -1071,6 +1071,7 @@ void RunLevelCheckTests(const fs::path& scratch, int& checks, int& failures);
 void RunListingTests(const fs::path& scratch, int& checks, int& failures);
 void RunLinkTests(const fs::path& scratch, int& checks, int& failures);
 void RunCompatTests(const fs::path& scratch, int& checks, int& failures);
+void RunExclusionTests(const fs::path& scratch, int& checks, int& failures);
 
 static int ReportPackages(const fs::path& dir) {
     const fs::path user = Fresh("packages");
@@ -1126,6 +1127,7 @@ int main(int argc, char** argv) {
     RunListingTests(Scratch(), g_checks, g_failures);
     RunLinkTests(Scratch(), g_checks, g_failures);
     RunCompatTests(Scratch(), g_checks, g_failures);
+    RunExclusionTests(Scratch(), g_checks, g_failures);
 #ifdef _WIN32
     TestWindowsHost();
 #endif

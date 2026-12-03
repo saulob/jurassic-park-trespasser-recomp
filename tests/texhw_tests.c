@@ -670,34 +670,21 @@ static void test_lit_scene(void) {
 }
 #endif
 
-/* The opening fade of a real package (Cloning Facility), read only from the folder named: black 8x8 BC3 frames whose alpha steps from 255
- * to 0, as an independent decoder reads them. */
-static void test_real_fade_frames(void) {
+/* Black 8x8 BC3 pictures of one constant alpha each, from 255 to 0, as an independent decoder reads them. */
+static void test_constant_alpha_dds(void) {
     static const uint32_t alpha[6] = { 255, 204, 153, 102, 51, 0 };
-    static const char* const k_installed = "build/user_data/custom_levels/Cloning-Facility/TI~levels/data/texhw/map";
-    const char* folder = getenv("TRESPASSER_TEST_CLONING_FACILITY_TEXHW");
-    char path[1024];
     jpt_picture_t p;
-    FILE* probe;
-    if (!folder || !folder[0]) folder = k_installed;
-    snprintf(path, sizeof path, "%s/efader00t2.dds", folder);
-    if ((probe = fopen(path, "rb")) == NULL) {
-        printf("real package textures: skipped (DATA UNAVAILABLE: no Cloning Facility at %s; TRESPASSER_TEST_CLONING_FACILITY_TEXHW names another)\n", folder);
-        return;
-    }
-    fclose(probe);
-    printf("real package textures: %s\n", folder);
     for (int i = 0; i < 6; i++) {
-        snprintf(path, sizeof path, "%s/efader%02dt2.dds", folder, i);
-        CHECK(jpt_picture_load(path, &p) && p.width == 8 && p.height == 8);
+        size_t at = fx_dds_head(g_file, 8, 8, 0, "DXT5");
+        for (int block = 0; block < 4; block++, at += 16) {
+            memset(g_file + at, 0, 16);
+            g_file[at] = g_file[at + 1] = (uint8_t)alpha[i];
+        }
+        CHECK(jpt_picture_decode(g_file, at, &p) && p.width == 8 && p.height == 8);
         for (uint32_t y = 0; p.width == 8 && y < 8; y++)
             for (uint32_t x = 0; x < 8; x++) CHECK(pixel(&p, 0, x, y) >> 24 == alpha[i] && (pixel(&p, 0, x, y) & 0xFFFFFFu) == 0);
         jpt_picture_free(&p);
     }
-    snprintf(path, sizeof path, "%s/emistrolling00t2.dds", folder);
-    CHECK(jpt_picture_load(path, &p) && p.width == 512 && p.height == 256 && p.has_alpha && p.levels > 1);
-    CHECK(pixel(&p, 0, 0, 0) >> 24 == 0 && (pixel(&p, 0, 0, 0) & 0xFFFFFFu) == 0);
-    jpt_picture_free(&p);
 }
 
 int main(void) {
@@ -714,7 +701,7 @@ int main(void) {
     test_lit_frame();
     test_lit_cosine();
     test_lit_pixel();
-    test_real_fade_frames();
+    test_constant_alpha_dds();
 #ifdef _WIN32
     test_profile_activate();
     test_tags();

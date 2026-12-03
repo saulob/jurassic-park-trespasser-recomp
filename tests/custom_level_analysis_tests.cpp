@@ -1475,7 +1475,10 @@ static void TestCampaignPaths() {
     CheckCampaign(b.user);
 
     const std::string scripts = SourceFile("src/host/scene_scripts.c"), menu = SourceFile("src/host/debug_menu.c"), loading = SourceFile("src/host/loading_hd.c"), boot = SourceFile("src/linux/linux_boot.c");
-    CHECK(scripts.find("if (g_alias_entry || !jpt_custom_level_requires(JPT_LEVEL_CAP_SCRIPT_STATE)) return;") < scripts.find("MEM32(SAVE_VERSION)"));
+    const size_t skip_guard = scripts.find("if (g_alias_entry || !jpt_custom_level_requires(JPT_LEVEL_CAP_SCRIPT_STATE)) return;");
+    CHECK(skip_guard != std::string::npos);
+    CHECK(skip_guard < scripts.find("MEM32(SAVE_VERSION) < JPT_SCENE_VERSION_SCRIPTS"));
+    CHECK(scripts.find("if (!g_alias_entry && jpt_custom_level_active())") < scripts.find("s_lifted();"));
     CHECK(menu.find("jpt_custom_level_on_end(forget_start);") != std::string::npos);
     CHECK(loading.find("if (refused()) return;") < loading.find("if (jpt_custom_level_active()) tell_custom_level();"));
     CHECK(boot.find("if (status == LX_BOOT_SETUP_FAILED || status == LX_BOOT_DATA_UNAVAILABLE) jpt_custom_level_deactivate();") != std::string::npos);
@@ -1485,7 +1488,8 @@ static void TestCampaignPaths() {
         for (const auto& entry : fs::recursive_directory_iterator(fs::path(JPT_SOURCE_DIR) / folder)) {
             const std::string name = Utf8(entry.path().filename());
             if (entry.path().extension() != ".c" || name == "jpt_scene.c") continue;
-            if (Read(entry.path()).find("jpt_scene_adapt(") == std::string::npos) continue;
+            const std::string text = Read(entry.path());
+            if (text.find("jpt_scene_adapt(") == std::string::npos && text.find("jpt_scene_adapt_objects(") == std::string::npos) continue;
             ++doors;
             CHECK(name == "jpt_custom_level.c");
         }

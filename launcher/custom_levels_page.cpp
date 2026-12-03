@@ -11,6 +11,7 @@
 #include <iterator>
 #include <utility>
 
+#include "jpt_content_exclusion.h"
 #include "launcher_log.h"
 #include "loading_view.h"
 #include "localization/ui_text.h"
@@ -237,7 +238,8 @@ void CustomLevelsPage::DrawImport(trg::Ui& ui) {
 void CustomLevelsPage::DrawNotice(trg::Ui& ui) {
     if (notice_.title.empty()) return;
     ui.Spacer(4);
-    Colored(notice_.failed ? ui.theme().warn_dot : ui.theme().accent, Tr(notice_.title));
+    const bool excluded = notice_.title == ImportStatusTitle(ImportStatus::kExcluded);
+    Colored(excluded ? ImVec4(0.92f, 0.28f, 0.28f, 1.0f) : notice_.failed ? ui.theme().warn_dot : ui.theme().accent, Tr(notice_.title));
     if (!notice_.reason.empty()) Colored(ui.theme().text, Tr(notice_.reason));
     if (notice_.failed) {
         if (ImGui::Button(Tr("Bug Report"))) hooks_.open_bug_report("", "");
@@ -291,7 +293,8 @@ void CustomLevelsPage::Play(const PendingPlay& play) {
         return;
     }
     if (!check.ok) {
-        notice_ = {"This custom level cannot be played", ImportStatusTitle(ImportStatus::kNotSupported), true};
+        if (check.reason == ImportStatus::kExcluded) notice_ = ImportNotice(ImportStatus::kExcluded);
+        else notice_ = {"This custom level cannot be played", ImportStatusTitle(ImportStatus::kNotSupported), true};
         listing_.Invalidate(false);
         return;
     }
@@ -307,14 +310,15 @@ void CustomLevelsPage::ReportLevel(const LevelPackage& package, const LevelScene
 
 void CustomLevelsPage::DrawRow(trg::Ui& ui, const LevelPackage& package, const LevelScene* scene) {
     const float scale = ui.scale(), spacing = ImGui::GetStyle().ItemSpacing.x;
-    const RowActions actions = package.available ? ActionsOf(scene, !package.readme.empty()) : RowActions{};
+    RowActions actions = package.available ? ActionsOf(scene, !package.readme.empty()) : RowActions{};
+    if (package.excluded) actions = RowActions{};
     ImGui::BeginGroup();
     ImGui::PushFont(ui.fonts().semibold, 0.0f);
     ImGui::TextUnformatted(package.id.c_str());
     ImGui::PopFont();
     DrawOrigin(ui, package);
     if (scene) Colored(ui.theme().dim, scene->file);
-    const char* status = !package.available ? "Folder unavailable" : scene ? LevelStatusText(*scene) : "Invalid / Unsafe";
+    const char* status = package.excluded ? JPT_CONTENT_NOT_SUPPORTED : !package.available ? "Folder unavailable" : scene ? LevelStatusText(*scene) : "Invalid / Unsafe";
     Colored(CompatColor(ui.theme(), package.available && scene ? scene->compatibility() : JPT_COMPAT_INVALID), Tr(status));
     const bool continues_limited = package.available && actions.play && LeadsToLimited(package, *scene);
     const bool anyway = actions.play_anyway || continues_limited;

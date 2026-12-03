@@ -223,7 +223,7 @@ of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: th
   state) and deactivate call. An object without physics is a script error.
 * `iInventorySlots` is CE's two (belt and back). `pinsInventoryObject(slot)` returns the player's object in that slot, null when the
   slot is empty; a slot other than 0 or 1 is null. The objects are looked up when the script uses them, as every object is.
-* `GetCurrentLevel` is the scene file name being played, the package's own (`TI~ClnFcty.scn`) also for a scene the game loads as `LEVELn.SCN`, which a file name outside the engine's plain names is; the scripts and files each scene uses are listed under that file name, so the session looks the game's name up first (`jpt_custom_level_scene_file_name`). `SetNextLevel(scene)` queues a transition for the end of the frame, or in
+* `GetCurrentLevel` is the scene file name being played, the package's own (`MyLevel.scn`) also for a scene the game loads as `LEVELn.SCN`, which a file name outside the engine's plain names is; the scripts and files each scene uses are listed under that file name, so the session looks the game's name up first (`jpt_custom_level_scene_file_name`). `SetNextLevel(scene)` queues a transition for the end of the frame, or in
   `OnLevelTransitionRequested` changes the requested scene; `null` there cancels it. `GetNextLevel` is the requested or queued scene.
   A scene must be a simple `.scn` file name: no folder, drive or `..`.
 * `SignalGameCompleted()` wins the campaign: the world's completed flag, then `OnGameCompleted` and `OnLevelEnd(false)` on the next
@@ -245,7 +245,7 @@ of an animate, the aliases sharing theirs), `TP_Engine` (`GetElapsedSimTime`: th
 For each object of the world whose `Script` names a class (the runtime map's `script` lines), when the level's load returned: the
 object found by its name, its engine class (by vtable: `CInstance`, `CBoundaryBox`, `CEntity`, `CAnimate`, `CAnimal`, `CPlayer`, `CGun`)
 compared with the engine class the script class derives from (a mismatch or a missing object is logged, the others go on), an
-instance of the class bound to it, its constructor. The level's `Player`-class object (Cloning Facility's `Anne`) is no object of its
+instance of the class bound to it, its constructor. The level's `Player`-class object (for example one named `Hero`) is no object of its
 own: the game merges it into the one player it keeps across levels, whose instance name stays `Player`. Its script is bound to that
 player (`object=player` in the log) with the level object's own properties; any other name the world lacks is still `missing`.
 Script code runs inside game functions (the input read, a bite, the player's movement): the host keeps the game's registers and

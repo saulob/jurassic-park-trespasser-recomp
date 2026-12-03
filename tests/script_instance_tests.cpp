@@ -445,38 +445,6 @@ static void test_action_scripts() {
     Close(s);
 }
 
-// The scripts of a real package (Cloning Facility), read only from the folder named; the scene is listed under its file name as the
-// runtime map lists it, and the world is the model's.
-static char* ReadDisk(void*, const char* path, size_t* size) {
-    std::ifstream in(path, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (!in && text.empty()) return nullptr;
-    char* bytes = static_cast<char*>(malloc(text.size() + 1));
-    memcpy(bytes, text.data(), text.size());
-    *size = text.size();
-    return bytes;
-}
-
-// An object's values in its world file, as src/host/level_actions_world.c gives them to the session.
-static void WorldProps(const jpt_groff_t* world, const void* group, int parent, std::vector<jpt_script_prop>& out) {
-    jpt_groff_value_t v;
-    for (unsigned i = 0; jpt_groff_value_at(world, group, i, &v); i++) {
-        const int at = static_cast<int>(out.size());
-        out.push_back({v.key ? v.key : "", v.type, v.number, v.real, v.text, parent});
-        if (v.type == JPT_GROFF_VALUE_GROUP) WorldProps(world, v.group, at, out);
-    }
-}
-
-static std::vector<jpt_script_prop> ObjectProps(const jpt_groff_t* world, const char* name) {
-    std::vector<jpt_script_prop> props;
-    for (unsigned i = 0; i < jpt_groff_object_count(world); i++) {
-        jpt_groff_object_t o;
-        jpt_groff_object(world, i, &o);
-        if (o.name && !strcmp(o.name, name) && o.has_values) WorldProps(world, o.values, -1, props);
-    }
-    return props;
-}
-
 // The game's registers as the host keeps them across script code (src/host/script_engine.c): bDead's native calls into the game,
 // which leaves its answer (0, alive) in eax, inside the input read whose eax the game then copies its SInput from (sub_005F7EA0).
 static uint32_t g_guest_eax, g_kept_eax;
@@ -517,29 +485,13 @@ static void CheckInputReadKeepsRegisters(jpt_script_session* s) {
     g_engine.leave = KeepLeave;
 }
 
-static void test_real_cloning_facility_scripts() {
-    const char* folder = getenv("TRESPASSER_TEST_CLONING_FACILITY_SCRIPTS");
-    if (!folder || !folder[0]) folder = "build/user_data/custom_levels/Cloning-Facility/TI~levels/scripts";
-    if (!fs::exists(fs::path(folder) / "gamescript_hud.nut")) {
-        printf("real package scripts: skipped (DATA UNAVAILABLE: no Cloning Facility at %s; TRESPASSER_TEST_CLONING_FACILITY_SCRIPTS names another)\n", folder);
-        return;
-    }
-    printf("real package scripts: %s\n", folder);
-    static const char* const kFiles[] = {"gamescript_hud.nut", "gamescript_inv.nut", "gamescript_map.nut", "instancescript_items.nut",
-                                         "instancescript_player.nut", "levelscript_spitter.nut"};
-    static const char* const kUsed[] = {"gamescript_hud.nut", "gamescript_inv.nut", "instancescript_player.nut", "levelscript_spitter.nut"};
-    std::vector<std::string> paths;
-    for (const char* file : kFiles) paths.push_back((fs::path(folder) / file).string());
-    std::ifstream grf_file(fs::path(folder).parent_path() / "data" / "TI~ClnFcty.grf", std::ios::binary);
-    const std::vector<uint8_t> grf((std::istreambuf_iterator<char>(grf_file)), std::istreambuf_iterator<char>());
-    char problem_text[256];
-    jpt_groff_t* world = grf.empty() ? nullptr : jpt_groff_open("TI~ClnFcty.grf", grf.data(), grf.size(), problem_text, sizeof problem_text);
-    CHECK(world != nullptr);
-    if (!world) return;
-    const std::vector<jpt_script_prop> anne = ObjectProps(world, "Anne");
-    CHECK(std::any_of(anne.begin(), anne.end(), [](const jpt_script_prop& p) { return !strcmp(p.key, "Class") && p.text && !strcmp(p.text, "Player"); }));
-    CHECK(std::any_of(anne.begin(), anne.end(), [](const jpt_script_prop& p) { return !strcmp(p.key, "Script") && p.text && !strcmp(p.text, "CPlayerTI"); }));
-    // As the retail world holds it: the level's Player-class object "Anne" merged into the one pre-made player, named "Player".
+static void test_input_read_keeps_registers() {
+    static const char* const kScript =
+        "class Watcher extends GameScript {\n"
+        "  function OnHandleInput() { TP_Engine.GetPlayer().bDead(); }\n"
+        "}\n";
+    jpt_script_session* s = Session({{"scripts/watcher.nut", kScript}});
+    jpt_script_session_destroy(s);
     g_world = World{};
     g_player = g_world.Add("Player", "CPlayer");
     g_world.player = g_player;
@@ -547,67 +499,18 @@ static void test_real_cloning_facility_scripts() {
     jpt_script_session_config config;
     memset(&config, 0, sizeof config);
     config.log = Capture;
-    config.read = ReadDisk;
-    config.instructions = 2000000;
-    config.per_level_files = 1;
+    config.read = Read;
+    config.instructions = 200000;
     config.allocator = &kFake;
     config.engine = &g_engine;
-    jpt_script_session* s = jpt_script_session_create(&config);
-    for (const std::string& path : paths) jpt_script_session_add_file(s, path.c_str());
-    for (const char* file : kUsed) jpt_script_session_add_level_file(s, "TI~ClnFcty.scn", (fs::path(folder) / file).string().c_str());
-    jpt_script_session_add_reference(s, "TI~ClnFcty.scn", "CPlayerTI", "Anne", 0);
-    // CPlayerTI's fGetSpeedFactor: 1.1 times the request at full stamina; a save starts with OnScriptInit(true), not OnLevelStart.
-    const auto started = [&](const char* how) {
-        int stepping = 0;
-        CHECK(jpt_script_session_has_vm(s));
-        CHECK(Contains("[script] level=TI~ClnFcty.scn script=CPlayerTI:Anne object=player"));
-        CHECK(Contains("callback level_start level=TI~ClnFcty.scn scripts=3") || Contains("callback script_init level=TI~ClnFcty.scn save=1 scripts=3"));
-        CHECK(!Contains("result=disabled") && !Contains("result=missing") && !Contains("result=vm_disabled") && !Contains("error") && !Contains("skipped"));
-        CHECK(jpt_script_session_scripts(s, &stepping) == 3 && stepping >= 1);
-        CHECK(jpt_script_level_drives_player(s));
-        CHECK(fabsf(jpt_script_level_speed_factor(s, g_player, 1.0f) - 1.1f) < 1e-4f);
-        CHECK(jpt_script_level_jump_factor(s, g_player) > 0.0f);
-        jpt_script_level_jump(s, g_player);
-        jpt_script_level_step(s, 0.05f);
-        jpt_script_level_step(s, 0.05f);
-        CHECK(!Contains("error"));
-        CheckInputReadKeepsRegisters(s);
-        printf("real package scripts: CPlayerTI on the player after %s\n", how);
-    };
+    s = jpt_script_session_create(&config);
+    jpt_script_session_add_file(s, "scripts/watcher.nut");
     g_lines.clear();
-    Begin(s, "TI~ClnFcty.scn", JPT_SCRIPT_BEGIN_NEW_GAME);
-    jpt_script_level_add_instance_props(s, "Anne", anne.data(), static_cast<int>(anne.size()));
+    Begin(s, "watch.scn", JPT_SCRIPT_BEGIN_NEW_GAME);
     jpt_script_level_ready(s, 1);
-    started("a new game");
-
-    const std::vector<uint8_t> saved = SaveOf(s);
-    std::vector<jpt::script::Entry> entries;
-    std::string problem;
-    CHECK(jpt::script::DecodeState(saved.data(), saved.size(), entries, problem));
-    CHECK(std::any_of(entries.begin(), entries.end(), [](const jpt::script::Entry& e) {
-        return e.kind == static_cast<uint8_t>(jpt::script::Kind::kInstance) && e.class_name == "CPlayerTI" && e.object == "Anne";
-    }));
-
-    g_lines.clear();
-    Begin(s, "TI~ClnFcty.scn", JPT_SCRIPT_BEGIN_SAVE, &saved);
-    jpt_script_level_add_instance_props(s, "Anne", anne.data(), static_cast<int>(anne.size()));
-    jpt_script_level_ready(s, 1);
-    started("a loaded save");
-    g_lines.clear();
-    Begin(s, "TI~ClnFcty.scn", JPT_SCRIPT_BEGIN_RESTART);
-    jpt_script_level_add_instance_props(s, "Anne", anne.data(), static_cast<int>(anne.size()));
-    jpt_script_level_ready(s, 1);
-    started("a restart");
-    Begin(s, "TI~MegaJungle.scn", JPT_SCRIPT_BEGIN_TRANSITION);
-    jpt_script_level_ready(s, 1);
-    CHECK(!jpt_script_session_has_vm(s));
-    g_lines.clear();
-    Begin(s, "TI~ClnFcty.scn", JPT_SCRIPT_BEGIN_TRANSITION);
-    jpt_script_level_add_instance_props(s, "Anne", anne.data(), static_cast<int>(anne.size()));
-    jpt_script_level_ready(s, 1);
-    started("a level transition");
+    CHECK(jpt_script_session_has_vm(s));
+    CheckInputReadKeepsRegisters(s);
     Close(s);
-    jpt_groff_close(world);
 }
 
 // A CPlayer script for the level's player object finds the game's player and reads that object's own properties.
@@ -651,7 +554,7 @@ static void test_player_identity() {
 }
 
 int main() {
-    test_real_cloning_facility_scripts();
+    test_input_read_keeps_registers();
     test_player_identity();
     test_spitter();
     test_action_scripts();

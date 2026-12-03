@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "jpt_compat.h"
+#include "jpt_content_exclusion.h"
 #include "jpt_fs.h"
 #include "jpt_level_compat.h"
 #include "jpt_scene.h"
@@ -700,6 +701,8 @@ int jpt_custom_level_activate(const char* user_root, const jpt_custom_level_requ
     jpt_custom_level_deactivate();
     if (!jpt_custom_level_id_valid(request->package))
         return refuse(error, cap, "invalid custom level package", request->package);
+    if (jpt_content_excluded_id(request->package) || jpt_content_excluded_path(request->scene))
+        return refuse(error, cap, JPT_CONTENT_NOT_SUPPORTED, request->package);
     n = snprintf(C.records, sizeof C.records, "%s" SEP JPT_CUSTOM_LEVELS_DIR SEP "%s", user_root, request->package);
     if (n < 0 || n >= (int)sizeof C.records || !jpt_fs_is_dir(C.records) || jpt_fs_is_link(C.records))
         return refuse(error, cap, "the custom level package is not installed", request->package);
@@ -711,6 +714,8 @@ int jpt_custom_level_activate(const char* user_root, const jpt_custom_level_requ
     qsort(C.files, (size_t)C.count, sizeof *C.files, by_path);
     drop_repeats();
     name_scenes();
+    for (int i = 0; i < C.scene_count; i++)
+        if (jpt_content_excluded_path(C.scenes[i].file)) return refuse(error, cap, JPT_CONTENT_NOT_SUPPORTED, request->package);
     for (C.scene = 0; C.scene < C.scene_count; C.scene++)
         if (!_stricmp(C.scenes[C.scene].file, request->scene)) break;
     if (C.scene == C.scene_count) return refuse(error, cap, "the custom level package has no such scene", request->scene);

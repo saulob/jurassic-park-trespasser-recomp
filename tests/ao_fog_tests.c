@@ -31,8 +31,7 @@
 #include "jpt_texhw.h"
 #include "resource_workers.h"
 #include "texhw_fixture.h"
-#include "cloning_facility_assets.h"
-#include "fade_cube_geometry.h"
+#include "overlay_fixture.h"
 
 #define W 320
 #define H 240
@@ -567,17 +566,17 @@ static void check_fade_crease(const char* label) {
 
 static void test_fade_crease(void) { check_fade_crease("1x"); }
 
-/* Cloning Facility's sea seen from the beach: OcnShallow-00 (eshore00t2, opaque) and 1 cm above it Full_ShoreLine-00, the
- * foam of eshorewave00t2 (ARGB4444, alpha 0 over half of it) blended with depth writes, as the 1998 renderer draws them. */
+/* A sea seen from a beach: an opaque sea plane and 1 cm above it a foam plane, the
+ * foam (ARGB4444, alpha 0 over half of it) blended with depth writes, as the 1998 renderer draws them. */
 #define SEA_HORIZON 60
 #define SEA_EYE 2.60f
 #define SEA_FOAM 2.59f
 enum { SEA_FOAM_FIRST = 1 };
 
-static cf_texture_t s_sea_pictures[2];
+static overlay_texture_t s_sea_pictures[2];
 static dd_surface_t s_sea[2];
 
-static void sea_surface(dd_surface_t* s, const cf_texture_t* t) {
+static void sea_surface(dd_surface_t* s, const overlay_texture_t* t) {
     memset(s, 0, sizeof *s);
     s->width = t->width;
     s->height = t->height;
@@ -646,7 +645,7 @@ static int reopen(unsigned msaa, int threaded) {
 
 /* As the 1998 hardware path orders them (the opaque batch, then the depth-sorted alpha polygons), the sea with occlusion on
  * is the sea without it. Drawn the other way round, the foam's fully transparent texels no longer hide the sea under them. */
-static void check_real_sea(const char* label) {
+static void check_sea_order(const char* label) {
     pair(JPT_AO_MEDIUM, scene_sea, 0);
     CHECK(mean_red(0, SEA_HORIZON + 4, H) < 120.0, "%s: the sea's own texture shows under the foam (%.0f)", label, mean_red(0, SEA_HORIZON + 4, H));
     CHECK(fabs(mean_red(1, SEA_HORIZON + 4, H) - mean_red(0, SEA_HORIZON + 4, H)) < 1.0, "%s: occlusion leaves the flat sea as it is (%.1f, %.1f)", label,
@@ -656,16 +655,16 @@ static void check_real_sea(const char* label) {
           label, mean_red(1, SEA_HORIZON + 4, H), mean_red(0, SEA_HORIZON + 4, H));
 }
 
-/* Cloning Facility's opening fade: its own frames (efader00t2 to efader05t2, alpha 15 to 0) on the crease in front of the room,
+/* A screen fade: six frames (alpha 15 to 0) on the crease in front of a room,
  * three frames each while the view moves a pixel a frame, read back from the very first frame with occlusion on. */
 #define FADE_STEPS 18
-static cf_texture_t s_fade_pictures[6];
+static overlay_texture_t s_fade_pictures[6];
 static dd_surface_t s_fade_frames[6];
 static uint32_t* s_fade_off[FADE_STEPS];
 static uint32_t* s_faded[3];
 static int s_fade_shift;
 
-static void scene_real_fade(unsigned frame) {
+static void scene_fade_frames(unsigned frame) {
     G.dev.stage[0][D3DTSS_ADDRESSU] = G.dev.stage[0][D3DTSS_ADDRESSV] = 1;
     quad((float)s_fade_shift, 0, W + (float)s_fade_shift, WALL_BOTTOM, WALL_Z, WALL_Z, DARK, 255, 255);
     quad((float)s_fade_shift, WALL_BOTTOM, W + (float)s_fade_shift, H, WALL_Z, FLOOR_Z, DARK, 255, 255);
@@ -680,7 +679,7 @@ static void fade_sequence(const char* label) {
     ops->configure_ao(JPT_AO_OFF);
     for (int f = 0; f < FADE_STEPS; f++) {
         s_fade_shift = f;
-        frame(scene_real_fade, (unsigned)(f / 3));
+        frame(scene_fade_frames, (unsigned)(f / 3));
         CHECK(read_back(0), "%s frame %d: presented", label, f);
         s_fade_off[f] = (uint32_t*)realloc(s_fade_off[f], g_picture_pixels * 4);
         memcpy(s_fade_off[f], g_picture[0], g_picture_pixels * 4);
@@ -689,7 +688,7 @@ static void fade_sequence(const char* label) {
     for (int f = 0; f < FADE_STEPS; f++) {
         const unsigned alpha = 15u - 3u * (unsigned)(f / 3);
         s_fade_shift = f;
-        frame(scene_real_fade, (unsigned)(f / 3));
+        frame(scene_fade_frames, (unsigned)(f / 3));
         CHECK(read_back(1), "%s frame %d: presented", label, f);
         memcpy(g_picture[0], s_fade_off[f], g_picture_pixels * 4);
         CHECK(mean_red(1, 0, H) >= mean_red(0, 0, H) * 0.9, "%s frame %d: the picture is the fade over the room, not darker (%.1f, %.1f)", label, f,
@@ -704,7 +703,7 @@ static void fade_sequence(const char* label) {
     /* Faded out, the picture is the room's own with occlusion on (frame 6: the room alone). */
     for (int f = 15; f < FADE_STEPS; f++) {
         s_fade_shift = f;
-        frame(scene_real_fade, 6);
+        frame(scene_fade_frames, 6);
         CHECK(read_back(1), "%s frame %d: the room alone", label, f);
         memcpy(g_picture[0], s_faded[f - 15], g_picture_pixels * 4);
         CHECK(fade_crease_darkening() == 0, "%s frame %d: the faded-out crease leaves no line (%d)", label, f, fade_crease_darkening());
@@ -738,8 +737,8 @@ static void scene_beach(unsigned unused) {
 #define FADE_ROLL 0.2f
 #define FADE_STATES 6
 
-/* The fade's frames with the RGB of the override picture (black), and as the level's own texture has them (stray texels). */
-static cf_texture_t s_black_pictures[6];
+/* The fade's frames with the RGB of the override picture (black), and as the fade texture has them (a stray texel). */
+static overlay_texture_t s_black_pictures[6];
 static dd_surface_t s_black_frames[6];
 static dd_surface_t* s_cube_frames = s_black_frames;
 
@@ -842,7 +841,7 @@ static void check_fade_cube(const char* label) {
     render_fade_states(JPT_AO_MEDIUM, 1);
 }
 
-/* The level's own fade texture has a green texel the black override hides: at alpha 255 the cube shows polygons of it. */
+/* The fade texture has a green texel that a black override hides: at alpha 255 the cube shows polygons of it. */
 static void check_fade_texture_texels(const char* label) {
     int green_real = 0, green_override = 0;
     s_cube_frames = s_fade_frames;
@@ -855,7 +854,7 @@ static void check_fade_texture_texels(const char* label) {
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++)
             if (!in_near_box(x, y) && channel(g_picture[1][y * P.w + x], 8) > 0x20) green_override++;
-    CHECK(green_real > 0 && green_override == 0, "%s: the level's own fade texture shows its green texel at alpha 255 (%d px), its override picture does not (%d)",
+    CHECK(green_real > 0 && green_override == 0, "%s: the fade texture shows its green texel at alpha 255 (%d px), its override picture does not (%d)",
           label, green_real, green_override);
 }
 
@@ -874,25 +873,26 @@ static void check_foam_rims(const char* label) {
     printf("%s: foam rim darkening %d with the policy, %d without\n", label, with_policy, without_policy);
 }
 
-static void test_real_fade_and_sea(void) {
+static void test_overlay_fade_and_sea(void) {
     static const unsigned k_msaa[3] = { 1, 4, 8 };
-    char name[32];
-    if (!cf_texture("eshore00t2.bmp", &s_sea_pictures[0]) || !cf_texture("eshorewave00t2.bmp", &s_sea_pictures[1])) {
-        printf("real fade and sea: skipped (DATA UNAVAILABLE: no Cloning Facility texture set at %s)\n", cf_data_folder());
+    overlay_texture_t foam, sea;
+    if (!overlay_sea_picture(&sea) || !overlay_foam_picture(&foam)) {
+        printf("overlay fade and sea: FAIL (no memory for the synthetic pictures)\n");
+        g_failures++;
         return;
     }
-    for (int i = 0; i < 6; i++) {
-        snprintf(name, sizeof name, "ti~clnfcty\\efader%02dt2.bmp", i);
-        CHECK(cf_texture(name, &s_fade_pictures[i]) && s_fade_pictures[i].alpha && s_fade_pictures[i].texels[0] >> 12 == 15u - 3u * (unsigned)i,
-              "fade frame %d of the level's texture set", i);
-        if (!s_fade_pictures[i].texels) return;
+    s_sea_pictures[0] = sea;
+    s_sea_pictures[1] = foam;
+    for (int i = 0; i < OVERLAY_FADE_FRAMES; i++) {
+        CHECK(overlay_fade_picture(i, &s_fade_pictures[i]) && s_fade_pictures[i].alpha && s_fade_pictures[i].texels[0] >> 12 == 15u - 3u * (unsigned)i,
+              "fade frame %d of the synthetic set", i);
         sea_surface(&s_fade_frames[i], &s_fade_pictures[i]);
         s_black_pictures[i] = s_fade_pictures[i];
         s_black_pictures[i].texels = (uint16_t*)malloc((size_t)s_fade_pictures[i].width * s_fade_pictures[i].height * 2u);
+        if (!s_black_pictures[i].texels) return;
         for (unsigned k = 0; k < s_fade_pictures[i].width * s_fade_pictures[i].height; k++) s_black_pictures[i].texels[k] = s_fade_pictures[i].texels[k] & 0xF000u;
         sea_surface(&s_black_frames[i], &s_black_pictures[i]);
     }
-    printf("real fade and sea: %s\n", cf_data_folder());
     sea_surface(&s_sea[0], &s_sea_pictures[0]);
     sea_surface(&s_sea[1], &s_sea_pictures[1]);
     for (unsigned run = 0; run < 6; run++) {
@@ -903,7 +903,7 @@ static void test_real_fade_and_sea(void) {
             printf("WARP has no %ux MSAA: skipped\n", k_msaa[run % 3]);
             continue;
         }
-        check_real_sea(label);
+        check_sea_order(label);
         check_foam_rims(label);
         check_fade_texture_texels(label);
         check_fade_cube(label);
@@ -920,6 +920,13 @@ static void test_real_fade_and_sea(void) {
         free(s_faded[i]);
         s_faded[i] = NULL;
     }
+    for (int i = 0; i < OVERLAY_FADE_FRAMES; i++) {
+        overlay_texture_free(&s_fade_pictures[i]);
+        free(s_black_pictures[i].texels);
+        s_black_pictures[i].texels = NULL;
+    }
+    overlay_texture_free(&s_sea_pictures[0]);
+    overlay_texture_free(&s_sea_pictures[1]);
     use_threading(0, 0);
 }
 
@@ -1790,7 +1797,7 @@ int main(void) {
     test_vegetation();
     test_translucent();
     test_fade_crease();
-    test_real_fade_and_sea();
+    test_overlay_fade_and_sea();
     test_never_darkened();
     test_off_and_toggles();
     test_gamma();

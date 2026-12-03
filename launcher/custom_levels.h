@@ -39,6 +39,7 @@ enum class ImportStatus {
     kAlreadyLinked,
     kFolderUnavailable,
     kPathNotUsable, // the game cannot open the folder's files by their paths
+    kExcluded,      // a package the project does not support (jpt_content_exclusion)
 };
 
 const char* ImportStatusTitle(ImportStatus status);
@@ -166,6 +167,7 @@ struct LevelScene {
     std::vector<LevelIssue> issues;
     std::vector<std::string> led_to_by; // the other scenes of the package that load it
     std::vector<std::pair<std::string, WorldFacts>> worlds; // the package's own, read
+    bool excluded = false; // by name: never played, whatever was recorded of it
     bool scripted = false;                    // its Trespasser CE scripts act in it: it has a VM
     std::vector<std::string> script_files;    // that VM loads, in order
     std::vector<std::string> script_required; // what they ask of the port that it does not have yet
@@ -208,7 +210,7 @@ std::vector<std::string> RequiredFeatures(const PackageAnalysis& analysis, const
 std::string ArchiveSha256(const std::filesystem::path& archive);
 AnalysisResult AnalyzeLevelSource(const std::filesystem::path& source, const std::filesystem::path& data_dir = {}, const ArchiveLimits& limits = {});
 
-const char* LevelStatusText(const LevelScene& scene); // "Ready", "Limited Compatibility", "Invalid / Unsafe"
+const char* LevelStatusText(const LevelScene& scene); // "Ready", "Limited Compatibility", "Invalid / Unsafe", "Not Supported"
 // The levels a ready level leads to that its package does not include: the game stays in it when one is asked for.
 std::vector<std::string> LevelNotes(const LevelScene& scene);
 
@@ -222,6 +224,7 @@ struct LevelPackage {
     std::filesystem::path records; // what the launcher writes about it, always user_data/custom_levels/<id>
     bool linked = false;
     bool available = true;         // a linked package's folder is where its link says
+    bool excluded = false;         // by name: shown as Not Supported
     PackageLink link;
     std::string origin;            // the manifest's source_type: "zip", "7z", "rar", "folder", "external"
     std::vector<LevelScene> scenes; // the start level first

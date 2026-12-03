@@ -16,6 +16,7 @@
 #include <system_error>
 #include <thread>
 
+#include "jpt_content_exclusion.h"
 #include "jpt_custom_level.h"
 #include "jpt_endgame.h"
 #include "jpt_fs.h"
@@ -859,6 +860,29 @@ ImportStatus RejectionOf(const LevelScene& scene) {
     return scene.level_class() == LevelClass::kRejectedMissing ? ImportStatus::kMissingFiles : ImportStatus::kNotSupported;
 }
 
+// Names only: the id, the source's own name and every entry's path. No file of the package is read.
+bool ExcludedSource(const ArchiveReader& reader, const std::string& id, const std::string& name) {
+    if (jpt_content_excluded_id(id.c_str()) || jpt_content_excluded_name(name.c_str())) return true;
+    return std::any_of(reader.entries().begin(), reader.entries().end(), [](const ArchiveEntry& e) { return jpt_content_excluded_path(e.name.c_str()); });
+}
+
+bool ExcludedPackage(const LevelPackage& package) {
+    if (jpt_content_excluded_id(package.id.c_str()) || (package.linked && jpt_content_excluded_name(package.link.name.c_str()))) return true;
+    return std::any_of(package.scenes.begin(), package.scenes.end(), [](const LevelScene& s) {
+        return jpt_content_excluded_path(s.path.c_str()) || jpt_content_excluded_path(s.file.c_str());
+    });
+}
+
+// Whatever was recorded of the package, an excluded one is INVALID / UNSAFE with no way to play it.
+void ApplyExclusion(LevelPackage& package) {
+    if (!ExcludedPackage(package)) return;
+    package.excluded = true;
+    for (LevelScene& scene : package.scenes) {
+        scene.excluded = true;
+        scene.state = LevelState::kNotSupported;
+    }
+}
+
 // A package with a level that is READY or LIMITED COMPATIBILITY is installed; each of its levels keeps its own state. One with
 // only INVALID / UNSAFE levels is refused.
 ImportStatus Judge(const PackageAnalysis& a, const std::vector<LevelScene>& scenes, ImportResult& result) {
@@ -1048,9 +1072,14 @@ ImportResult Import(const ImportSource& source, const fs::path& user_dir, const 
     ImportRecord record;
     record.type = source.type;
     record.name = source.name;
-    DescribeArchive(source.path, source.folder(), record);
-    Describe(source.reader, record);
-    ImportResult result = Install(source, user_dir, hooks, limits, data_dir, record);
+    ImportResult result;
+    if (ExcludedSource(source.reader, source.wanted_id, source.name)) {
+        result.status = ImportStatus::kExcluded;
+    } else {
+        DescribeArchive(source.path, source.folder(), record);
+        Describe(source.reader, record);
+        result = Install(source, user_dir, hooks, limits, data_dir, record);
+    }
     if (!result.package.empty()) record.package = result.package;
     record.refused = result.refused;
     record.status = result.status;
@@ -1186,6 +1215,7 @@ ImportStatus LinkOne(PackageLink link, const fs::path& levels, const fs::path& d
     LinkedReader reader;
     const ArchiveError opened = reader.Open(link, limits);
     if (opened != ArchiveError::kNone) return finish(FromArchive(opened), "");
+    if (ExcludedSource(reader, PackageId(link.name), link.name)) return finish(ImportStatus::kExcluded, "");
     Describe(reader, record);
     ImportResult import;
     std::vector<PlannedFile> plan;
@@ -1272,6 +1302,7 @@ const char* ImportStatusTitle(ImportStatus status) {
     case ImportStatus::kAlreadyLinked: return "This folder is already linked";
     case ImportStatus::kFolderUnavailable: return "Folder unavailable";
     case ImportStatus::kPathNotUsable: return "The game cannot open this folder's path. Move it to a shorter, plainer path, or use Import Folder";
+    case ImportStatus::kExcluded: return JPT_CONTENT_NOT_SUPPORTED;
     }
     return "";
 }
@@ -1320,7 +1351,8 @@ LevelNotice ImportNotice(ImportStatus status) {
     case ImportStatus::kInstalled:
     case ImportStatus::kLinked:
     case ImportStatus::kAlreadyLinked:
-    case ImportStatus::kCancelled: return {ImportStatusTitle(status), "", false};
+    case ImportStatus::kCancelled:
+    case ImportStatus::kExcluded: return {ImportStatusTitle(status), "", false};
     case ImportStatus::kMissingFiles:
     case ImportStatus::kNotSupported:
     case ImportStatus::kUnsupportedFormat:
@@ -1542,6 +1574,7 @@ jpt_compat_t LevelScene::compatibility() const {
 }
 
 const char* LevelStatusText(const LevelScene& scene) {
+    if (scene.excluded) return JPT_CONTENT_NOT_SUPPORTED;
     if (scene.playable()) return "Ready";
     return scene.limited() ? "Limited Compatibility" : "Invalid / Unsafe";
 }
@@ -1582,7 +1615,7 @@ RowActions ActionsOf(const LevelScene* scene, bool has_readme) {
     actions.play = scene && scene->playable();
     actions.play_anyway = scene && scene->limited();
     actions.readme = scene && scene->launchable() && has_readme;
-    actions.report = !actions.play;
+    actions.report = !actions.play && !(scene && scene->excluded);
     return actions;
 }
 
@@ -1725,7 +1758,7 @@ LevelPackage AnalysePackage(const fs::path& user_dir, const fs::path& data_dir, 
     return package;
 }
 
-LevelPackage ReadPackage(const fs::path& user_dir, const fs::path& data_dir, const std::string& id, const std::string& game_key) {
+LevelPackage ReadPackageRecord(const fs::path& user_dir, const fs::path& data_dir, const std::string& id, const std::string& game_key) {
     const fs::path dir = CustomLevelsDir(user_dir) / id;
     LevelPackage package;
     PackageLink link;
@@ -1752,6 +1785,25 @@ LevelPackage ReadPackage(const fs::path& user_dir, const fs::path& data_dir, con
     }
     package = AnalysePackage(user_dir, data_dir, id);
     if (package.recorded) WriteListingRecord(dir, PackageListingKey(dir, game_key, package.linked ? &package.link : nullptr), package);
+    return package;
+}
+
+LevelPackage ReadPackage(const fs::path& user_dir, const fs::path& data_dir, const std::string& id, const std::string& game_key) {
+    const fs::path dir = CustomLevelsDir(user_dir) / id;
+    PackageLink link;
+    const bool linked = ReadPackageLink(dir, link);
+    if (jpt_content_excluded_id(id.c_str()) || (linked && jpt_content_excluded_name(link.name.c_str()))) {
+        LevelPackage listed;
+        listed.id = id;
+        listed.records = dir;
+        listed.dir = linked ? link.root : dir;
+        listed.linked = linked;
+        listed.link = link;
+        listed.excluded = listed.cached = true;
+        return listed;
+    }
+    LevelPackage package = ReadPackageRecord(user_dir, data_dir, id, game_key);
+    ApplyExclusion(package);
     return package;
 }
 
@@ -1921,6 +1973,12 @@ PlayCheck CheckBeforePlay(const fs::path& user_dir, const fs::path& data_dir, co
         check.log.push_back(std::string("  result: BLOCKED_PRECHECK, not started, ") + ImportStatusTitle(check.reason));
         return check;
     }
+    if (package.excluded) {
+        check.reason = ImportStatus::kExcluded;
+        check.log.push_back("package " + id + ": " + JPT_CONTENT_NOT_SUPPORTED);
+        check.log.push_back(std::string("  result: BLOCKED_PRECHECK, not started, ") + ImportStatusTitle(check.reason));
+        return check;
+    }
     const LevelScene* level = SceneAt(package, scene);
     if (!level) {
         check.log.push_back("package " + id + " has no level " + scene);
@@ -2035,8 +2093,13 @@ AnalysisResult AnalyzeLevelSource(const fs::path& path, const fs::path& data_dir
     ImportRecord record;
     record.type = folder ? "folder" : ArchiveType(path);
     record.name = Utf8(path.filename());
-    DescribeArchive(path, folder, record);
     result.type = record.type;
+    if (ExcludedSource(*reader, PackageId(folder ? FolderName(path) : Utf8(path.stem())), record.name)) {
+        record.status = result.import.status = ImportStatus::kExcluded;
+        result.import.log = ImportLog(record);
+        return result;
+    }
+    DescribeArchive(path, folder, record);
     result.sha256 = record.sha256;
     result.bytes = record.bytes;
     Describe(*reader, record);

@@ -385,7 +385,7 @@ place of a texture of the set where the hardware renderers draw it (`src/common/
 and uncompressed pictures with their mips, the texture's own format deciding its alpha. A `.norm.dds`, `.norm.tga` or `.norm.bmp` beside
 that picture is its normal map, its alpha the share of the highlight: the polygon is lit per pixel with Trespasser CE's own formula by the
 composite of the level's lights (`src/common/jpt_lit.c`), in Direct3D 11 and Vulkan. Meshes with a bump map of the original game are drawn
-by the engine itself, so overrides of those are not supported. An override is applied to the textures of the polygons the engine hands to its upload pass (`texhw_tag_polygons`, after `UPLOAD_POLYGONS_VA`), and the game's own writes into a texture's pixels take it away again; a texture drawn by another route keeps the level's own picture. The Cloning Facility's fade cube (`efader`) is one: in the runs of 2026-12-02 its polygons never reached that pass, so its black `.dds` override is not used and the level's own texels show. The cause on the engine side was not established, so it is a documented limit of the legacy texture path, not a fix. For a texture that is nowhere the game reads Trespasser CE's own stand-in, 4 x 4 and grey, made in memory
+by the engine itself, so overrides of those are not supported. An override is applied to the textures of the polygons the engine hands to its upload pass (`texhw_tag_polygons`, after `UPLOAD_POLYGONS_VA`), and the game's own writes into a texture's pixels take it away again; a texture drawn by another route keeps the level's own picture. That route is a documented limit of the legacy texture path: an override of such a texture is not used and the level's own texels show. For a texture that is nowhere the game reads Trespasser CE's own stand-in, 4 x 4 and grey, made in memory
 (`src/host/missing_textures.c`); no file is written and nothing that exists is hidden by it. The log names each one once, with the
 level, the package and every place. Textures of one name are never mixed with the original game's. While a package is active nothing under `data` is written: the
 game's own `.asb`, `.gop` and `Map` files are refused.
@@ -520,3 +520,11 @@ and objects where they were; that is why some readmes say Restart Level does not
 `DisableSimpleLevelRestart` also purges the world before a save of the same level loads. The campaign keeps the game's own Restart Level.
 
 The Readme button opens the original file in the system's own application.
+
+## Content Author Requests
+
+The project respects requests from community content authors not to have their work used in development.
+
+At the author's request, this project does not use their work as development or testing material. The project has therefore chosen to exclude the affected custom-level packages from official support. These packages are marked as Not Supported in the launcher.
+
+Reference: <https://www.trescomforum.org/viewtopic.php?p=150012#p150012>

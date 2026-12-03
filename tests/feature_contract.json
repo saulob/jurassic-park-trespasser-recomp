@@ -2287,7 +2287,7 @@
      {
       "suite": "vulkan_render_tests",
       "file": "tests/vulkan_render_tests.c",
-      "pattern": "run_real_cloning_facility_fixture"
+      "pattern": "run_overlay_fixture"
      },
      {
       "suite": "vulkan_render_tests",
@@ -2706,7 +2706,7 @@
      {
       "suite": "ao_fog_tests",
       "file": "tests/ao_fog_tests.c",
-      "pattern": "test_real_fade_and_sea"
+      "pattern": "test_overlay_fade_and_sea"
      },
      {
       "suite": "ao_fog_tests",
