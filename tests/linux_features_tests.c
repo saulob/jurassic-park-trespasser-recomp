@@ -132,6 +132,7 @@ typedef struct {
         console_white_empty, console_white_typed, console_white_closed, console_dark_empty, console_dark_closed;
     char console_text[4][16];
     int pixels; /* this run presents the CPU picture (the software renderer): the edit box's pixels can be read from it */
+    int bones_off_red, bones_on_red, bones_flag;
 } state_t;
 
 #define WORLD_VA 0x0073F444u
@@ -296,6 +297,154 @@ static void console_steps(unsigned frame, state_t* s) {
     }
 }
 
+/* The game's console commands on the running Beach, each typed into the open console and run with Enter; the game's own state is
+ * read after each one. 1.0's ExecuteCheat runs every command; the host's entries restored INVUL and TELE and guard the others. */
+#define CMD_FRAMES 80u
+#define CMD_FIRST (MENU_FRAMES + 400u)
+#define VT_KEYS 16
+#define LONG_WORD "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+static const char* const k_commands[] = {
+    "INVUL", "INVUL", "TNEXT", "TNEXT", "TELE -1700, -700, 60", "TELE", "TELE 1, 2", "GORE 0", "GORE", "GORE 7",
+    "IMOUSE 1", "IMOUSE", "IMOUSE 0", "SORT BTF", "SORT", "SORT " LONG_WORD, "SORT FTB", "BIONICWOMAN", "BIONICWOMAN",
+    "DINOS", "DINOS", "LOC", "LOC", "BONES", "BONES", "WOO", "FOO", "WIN",
+};
+#define COMMANDS (sizeof k_commands / sizeof k_commands[0])
+
+typedef struct {
+    int invulnerable, gore, imouse, sort, boring, loc, bones, ammo, won, playing;
+    float x, y, speed;
+    char typed[80];
+} game_state_t;
+
+typedef struct {
+    unsigned frames;
+    int shown;
+    game_state_t before, after[COMMANDS];
+} commands_state_t;
+
+#define GORE_VA 0x0066BB3Cu
+#define INVERT_MOUSE_VA 0x006603D8u
+#define STEP_MULTIPLIER_VA 0x0066B6FCu
+#define AI_SYSTEM_VA 0x0066E77Cu
+#define LOCATION_VA 0x0066DE50u
+#define PHYSICS_SYSTEM_VA 0x0067A000u
+#define SHOW_BONES 0x52u
+#define SORT_METHOD 0x48u
+#define GAME_OVER 0x50u
+#define PRESENCE_POS 0x30u
+
+static float read_float(uint32_t va) {
+    const float* p = (const float*)gm_ptr_checked(va, 4, 0);
+    return p ? *p : -1.0f;
+}
+
+static void read_game(game_state_t* g) {
+    const uint32_t player = read32(PLAYER_VA), renderer = read32(RENDER_SETTINGS_VA), settings = renderer ? read32(renderer) : 0;
+    const uint32_t ai = read32(AI_SYSTEM_VA), physics = read32(PHYSICS_SYSTEM_VA), world = read32(WORLD_VA);
+    const uint32_t control = console_control(), text = control ? read32(control + EDIT_TEXT) : 0;
+    const char* typed = text ? (const char*)gm_ptr_checked(text, 1, 0) : NULL;
+    g->invulnerable = player ? (int)((read32(player + PLAYER_FLAGS) >> 8) & 0xFFu) : -1;
+    g->x = player ? read_float(player + PRESENCE_POS) : 0.0f;
+    g->y = player ? read_float(player + PRESENCE_POS + 4u) : 0.0f;
+    g->gore = (int)read32(GORE_VA);
+    g->imouse = read_byte(INVERT_MOUSE_VA);
+    g->sort = settings ? (int)read32(settings + SORT_METHOD) : -1;
+    g->speed = read_float(STEP_MULTIPLIER_VA);
+    g->boring = ai ? (int)((read32(ai + 0x50u) >> 16) & 0xFFu) : -1;
+    g->loc = read_byte(LOCATION_VA);
+    g->bones = physics ? read_byte(physics + SHOW_BONES) : -1;
+    g->ammo = read_byte(AMMO_FLAGS_VA);
+    g->won = world ? read_byte(world + GAME_OVER) : -1;
+    {
+        guest_ui_view_t v;
+        g->playing = lx_guest_ui_probe(&v) && v.kind == GUEST_WND_GAME && read_byte(v.top + 8u) == 0;
+    }
+    snprintf(g->typed, sizeof g->typed, "%s", typed ? typed : "");
+}
+
+static uint32_t key_of(char c) {
+    if (c >= 'a' && c <= 'z') return (uint32_t)(c - 'a' + 'A');
+    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ') return (uint32_t)c;
+    return c == ',' ? 0xBCu : c == '-' ? 0xBDu : 0xBEu;
+}
+
+static void type_char(char c) {
+    queue_key_state(key_of(c), 1);
+    queue_char((uint32_t)(unsigned char)c);
+    queue_key_state(key_of(c), 0);
+}
+
+static void click_new_game(unsigned frame, unsigned first);
+
+static void commands_hook(unsigned frame, void* user) {
+    commands_state_t* s = (commands_state_t*)user;
+    click_new_game(frame, MENU_FRAMES);
+    if (frame >= CMD_FIRST - 40u && frame <= CMD_FIRST - 25u) ctrl_f11_step(frame - (CMD_FIRST - 40u));
+    if (frame == CMD_FIRST - 2u) {
+        s->shown = console_control() != 0 && (read32(console_control() + 8u) & 4u) != 0;
+        read_game(&s->before);
+    }
+    if (frame < CMD_FIRST || frame >= CMD_FIRST + CMD_FRAMES * COMMANDS) return;
+    {
+        const unsigned i = (frame - CMD_FIRST) / CMD_FRAMES, at = (frame - CMD_FIRST) % CMD_FRAMES;
+        const size_t n = strlen(k_commands[i]);
+        if (at < 4u)
+            for (int k = 0; k < VT_KEYS; k++) queue_key_state(0x08, 1), queue_key_state(0x08, 0);
+        if (at >= 6u && at - 6u < n) type_char(k_commands[i][at - 6u]);
+        if (at == 71u) read_game(&s->after[i]);
+        if (at == 72u) queue_typed(0x0D);
+        if (at == 78u) {
+            char typed[80];
+            memcpy(typed, s->after[i].typed, sizeof typed);
+            read_game(&s->after[i]);
+            memcpy(s->after[i].typed, typed, sizeof typed);
+        }
+    }
+}
+
+static int close_to(float a, float b, float tolerance) { return a - b < tolerance && b - a < tolerance; }
+
+/* Every field but the position and what the command changes is the same as before it. */
+static int others_kept(const game_state_t* a, const game_state_t* b) {
+    return a->invulnerable == b->invulnerable && a->gore == b->gore && a->imouse == b->imouse && a->sort == b->sort && a->speed == b->speed &&
+           a->boring == b->boring && a->loc == b->loc && a->bones == b->bones && a->ammo == b->ammo && a->won == b->won;
+}
+
+static void check_commands(const commands_state_t* s) {
+    const game_state_t* a = s->after;
+    const game_state_t* b = &s->before;
+    CHECK(s->shown && b->invulnerable == 1 && b->ammo == 1, "the console is open over the Beach, with the saved Invulnerability and Infinite Ammo (%d, %d, %d)",
+          s->shown, b->invulnerable, b->ammo);
+    for (unsigned i = 0; i < COMMANDS; i++)
+        CHECK(!strcmp(a[i].typed, k_commands[i]) || (i == 15 && !strncmp(a[i].typed, "SORT AAAA", 9)), "\"%s\" was typed whole (\"%s\")",
+              k_commands[i], a[i].typed);
+    CHECK(a[0].invulnerable == 0 && a[1].invulnerable == 1, "INVUL, compiled out of retail, flips CPlayer::bInvulnerable and back (%d, %d)",
+          a[0].invulnerable, a[1].invulnerable);
+    CHECK(close_to(a[2].x, -1937.59f, 2.0f) && close_to(a[2].y, -880.62f, 2.0f), "the first TNEXT goes to the Beach's last teleport object, Teleport00 (%.2f, %.2f)",
+          a[2].x, a[2].y);
+    CHECK(close_to(a[3].x, -1666.45f, 2.0f) && close_to(a[3].y, -720.41f, 2.0f), "the next TNEXT to Teleport01, in the game's list order (%.2f, %.2f)", a[3].x, a[3].y);
+    CHECK(close_to(a[4].x, -1700.0f, 1.0f) && close_to(a[4].y, -700.0f, 1.0f), "TELE x, y, z, compiled out of retail, moves Anne there (%.2f, %.2f)", a[4].x, a[4].y);
+    CHECK(close_to(a[5].x, a[4].x, 0.5f) && close_to(a[5].y, a[4].y, 0.5f) && close_to(a[6].x, a[4].x, 0.5f) && close_to(a[6].y, a[4].y, 0.5f) &&
+              others_kept(&a[5], &a[4]) && others_kept(&a[6], &a[4]),
+          "TELE without a position or with two values moves nothing and does not crash");
+    CHECK(a[7].gore == 0 && a[8].gore == 2 && a[9].gore == 2, "GORE 0, GORE alone (1.1's rule, a crash in 1.0) and GORE 7 clamped (%d, %d, %d)",
+          a[7].gore, a[8].gore, a[9].gore);
+    CHECK(a[10].imouse == 1 && a[11].imouse == 1 && a[12].imouse == 0, "IMOUSE 1, IMOUSE alone ignored (a crash in 1.0), IMOUSE 0 (%d, %d, %d)",
+          a[10].imouse, a[11].imouse, a[12].imouse);
+    CHECK(a[13].sort == 2 && a[14].sort == 2 && a[15].sort == 2 && a[16].sort == 1,
+          "SORT BTF and FTB set the renderer's presort; SORT alone and an overlong word change nothing (%d, %d, %d, %d)", a[13].sort, a[14].sort,
+          a[15].sort, a[16].sort);
+    CHECK(close_to(a[17].speed, 0.3f, 0.0001f) && a[18].speed == 1.0f, "BIONICWOMAN slows the game step to 0.3 and back (%.3f, %.3f)", a[17].speed, a[18].speed);
+    CHECK(a[19].boring == !b->boring && a[20].boring == b->boring, "DINOS flips the AI system's bBoring and back (%d, %d)", a[19].boring, a[20].boring);
+    CHECK(a[21].loc == !b->loc && a[22].loc == b->loc, "LOC flips the location display and back (%d, %d)", a[21].loc, a[22].loc);
+    CHECK(a[23].bones == !b->bones && a[24].bones == b->bones, "BONES flips the physics system's bShowBones and back (%d, %d)", a[23].bones, a[24].bones);
+    CHECK(a[25].ammo == 0, "WOO flips g_bUnlimitedAmmo off (%d)", a[25].ammo);
+    CHECK(others_kept(&a[26], &a[25]), "an unknown command changes nothing");
+    CHECK(a[26].playing == 1 && a[26].won == 0 && a[27].playing == 0 && a[27].won == 0,
+          "WIN ends the game: CGameWnd takes CWorld's game-over flag on its next frame and ends (playing %d, then %d)", a[26].playing, a[27].playing);
+}
+
 static void look_at_menu(state_t* s, int cheats) {
     dmp_frame_t f;
     memset(&f, 0, sizeof f);
@@ -412,11 +561,46 @@ static void direct_load_hook(unsigned frame, void* user) {
     }
 }
 
+/* Red pixels of the last presented frame: BONES draws the physics boxes in red. */
+static int red_pixels(const char* path) {
+    FILE* f;
+    int w = 0, h = 0, max = 0, count = 0;
+    unsigned char* rgb;
+    if (!lx_virtual_dump_ppm(path) || !(f = fopen(path, "rb"))) return -1;
+    if (fscanf(f, "P6 %d %d %d", &w, &h, &max) != 3 || fgetc(f) == EOF || w < 64 || h < 64 || (rgb = (unsigned char*)malloc((size_t)w * (size_t)h * 3u)) == NULL) {
+        fclose(f);
+        return -1;
+    }
+    if (fread(rgb, 3, (size_t)w * (size_t)h, f) == (size_t)w * (size_t)h)
+        for (size_t i = 0; i < (size_t)w * (size_t)h; i++) count += rgb[i * 3] > 200 && rgb[i * 3 + 1] < 60 && rgb[i * 3 + 2] < 60;
+    else
+        count = -1;
+    free(rgb);
+    fclose(f);
+    return count;
+}
+
+/* After the WOO run: BONES typed into the console, then the frame is read with the console closed. */
+static void bones_steps(unsigned frame, state_t* s) {
+    const unsigned e = s->frames;
+    if (frame == e - 410) s->bones_off_red = red_pixels("build/linux_features_bones_off.ppm");
+    if (frame >= e - 400 && frame <= e - 385) ctrl_f11_step(frame - (e - 400));
+    if (frame >= e - 380 && frame < e - 375) type_char("BONES"[frame - (e - 380)]);
+    if (frame == e - 370) queue_typed(0x0D);
+    if (frame >= e - 360 && frame <= e - 345) ctrl_f11_step(frame - (e - 360));
+    if (frame == e - 300) {
+        const uint32_t physics = read32(PHYSICS_SYSTEM_VA);
+        s->bones_flag = physics ? read_byte(physics + SHOW_BONES) : -1;
+        s->bones_on_red = red_pixels("build/linux_features_bones_on.ppm");
+    }
+}
+
 static void software_hook(unsigned frame, void* user) {
     if (frame == MENU_FRAMES) queue_mouse(LX_EV_MOUSE_MOVE, 0);
     if (frame == MENU_FRAMES + 2) queue_mouse(LX_EV_MOUSE_BUTTON, 1);
     if (frame == MENU_FRAMES + 4) queue_mouse(LX_EV_MOUSE_BUTTON, 0);
     console_steps(frame, (state_t*)user);
+    bones_steps(frame, (state_t*)user);
 }
 
 #define SYNTH_USER "build/linux_features_tests_user"
@@ -450,12 +634,8 @@ static int make_synthetic_package(const char* package, const char* newgame) {
     mkdir(dir, 0777);
     snprintf(file, sizeof file, "%s/" SYNTH_SCENE, dir);
     if (!write_text(file, "synthetic scene")) return 0;
-    snprintf(map, sizeof map, "trespasser-runtime 1
-scene " SYNTH_SCENE "
-file data/" SYNTH_SCENE "|" SYNTH_SCENE "
-");
-    if (newgame) snprintf(map + strlen(map), sizeof map - strlen(map), "newgame %s
-", newgame);
+    snprintf(map, sizeof map, "trespasser-runtime 1\nscene " SYNTH_SCENE "\nfile data/" SYNTH_SCENE "|" SYNTH_SCENE "\n");
+    if (newgame) snprintf(map + strlen(map), sizeof map - strlen(map), "newgame %s\n", newgame);
     snprintf(file, sizeof file, "%s/runtime.map", dir);
     return write_text(file, map);
 }
@@ -617,7 +797,33 @@ int main(int argc, char** argv) {
         CHECK(sw.console_dark_empty > sw.console_dark_closed + 1000,
               "an open empty console carries its translucent backing over the scene (%d dark pixels empty, %d closed)", sw.console_dark_empty,
               sw.console_dark_closed);
+        CHECK(sw.bones_flag == 1 && sw.bones_off_red >= 0 && sw.bones_on_red > sw.bones_off_red + 50,
+              "BONES draws the physics boxes over the software picture in red, through GDI lines (%d red pixels on, %d off)", sw.bones_on_red,
+              sw.bones_off_red);
         o.gpu = &k_recorder;
+        o.frame_hook = hook;
+        o.hook_user = &s;
+    }
+
+    /* The console commands, each on the running Beach. */
+    {
+        commands_state_t c;
+        memset(&c, 0, sizeof c);
+        c.frames = CMD_FIRST + CMD_FRAMES * (unsigned)COMMANDS + 10u;
+        o.frame_limit = c.frames;
+        o.frame_hook = commands_hook;
+        o.hook_user = &c;
+        write_settings("");
+        log_end = log_size();
+        lx_boot_headless(&o, &r);
+        CHECK(r.status == LX_BOOT_FRAME_PRESENTED, "the guest runs the console commands: %s (%s)", lx_boot_status_name(r.status), r.detail);
+        check_commands(&c);
+        log = read_log();
+        CHECK(log && strlen(log) >= log_end && strstr(log + log_end, "[console] ExecuteCheat 0x0040B6A0 (switch to 11, 1.0): 7 host entries") != NULL,
+              "the host's entries are installed in 1.0's switch");
+        CHECK(log && strstr(log + log_end, "TELE ignored: it takes x, y, z") && strstr(log + log_end, "Invulnerability Off (the game's console)"),
+              "the refused TELE and the console's INVUL are logged");
+        free(log);
         o.frame_hook = hook;
         o.hook_user = &s;
     }

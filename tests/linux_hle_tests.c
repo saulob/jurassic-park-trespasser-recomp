@@ -1,4 +1,4 @@
-/* The Linux HLE's kernel32, called the way the guest calls it: through thunks, with arguments on a guest stack and
+/* The Linux HLE's kernel32 (and msvcrt's sscanf), called the way the guest calls it: through thunks, with arguments on a guest stack and
  * structures in guest memory at their Win32 layouts. Covers time, synchronisation, critical sections, virtual memory,
  * the system structures, files over a case-sensitive host, directory listing, module lookup, and the refusal to answer
  * an import that has no implementation. Headless; the guest window is a 4 GB reservation of this process. */
@@ -242,6 +242,41 @@ static void test_modules_and_missing(void) {
     CHECK(hle_find("kernel32.dll", "CreateFileA") != NULL && hle_find("USER32.DLL", "DialogBoxParamA") == NULL, "the table lists only what is implemented");
 }
 
+#define CRT(name, argc, ...) api("msvcrt.dll", #name, argc, ##__VA_ARGS__)
+
+static uint32_t read_u32(uint32_t va) {
+    uint32_t v = 0;
+    memcpy(&v, gm_ptr(va, 4), 4);
+    return v;
+}
+
+static float read_float(uint32_t va) {
+    float v;
+    memcpy(&v, gm_ptr(va, 4), 4);
+    return v;
+}
+
+/* msvcrt's sscanf as the console's GORE, IMOUSE, TELE and SORT call it: guest text, guest format, guest pointers. */
+static void test_crt_scan(void) {
+    const uint32_t text = s_scratch + 4096, fmt = s_scratch + 4352, out = s_scratch + 4608;
+    gp_write_u32(out, 0x55555555u);
+    CHECK(CRT(sscanf, 3, put_string(text, "2"), put_string(fmt, "%i"), out) == 1 && read_u32(out) == 2, "%%i reads GORE's value");
+    CHECK(CRT(sscanf, 3, put_string(text, "0x1F"), fmt, out) == 1 && read_u32(out) == 31, "%%i takes hexadecimal as msvcrt does");
+    gp_write_u32(out, 0x55555555u);
+    CHECK(CRT(sscanf, 3, put_string(text, "abc"), fmt, out) == 0 && read_u32(out) == 0x55555555u, "no number: nothing is stored");
+    CHECK(CRT(sscanf, 3, 0u, fmt, out) == 0xFFFFFFFFu, "a NULL text is EOF, not a crash");
+    CHECK(CRT(sscanf, 5, put_string(text, "10, -20.5,30"), put_string(fmt, "%f, %f, %f"), out, out + 4, out + 8) == 3 &&
+              read_float(out) == 10.0f && read_float(out + 4) == -20.5f && read_float(out + 8) == 30.0f,
+          "TELE's \"%%f, %%f, %%f\" fills three guest floats");
+    CHECK(CRT(sscanf, 3, put_string(text, "  FTB rest"), put_string(fmt, "%s"), out) == 1 && !strcmp((const char*)gm_ptr(out, 4), "FTB"),
+          "SORT's %%s reads one word");
+    gp_write_u32(out + 4, 0x55555555u);
+    CHECK(CRT(sscanf, 3, put_string(text, "-7"), put_string(fmt, "%ld"), out) == 1 && read_u32(out) == 0xFFFFFFF9u && read_u32(out + 4) == 0x55555555u,
+          "a long is 32 bits in the guest: nothing past it is written");
+    CHECK(CRT(sscanf, 4, put_string(text, "5 6"), put_string(fmt, "%*d %d"), out, 0u) == 1 && read_u32(out) == 6, "%%* skips without a pointer");
+    CHECK(CRT(sscanf, 3, put_string(text, "1"), put_string(fmt, "%i"), 0u) == 0, "an unwritable pointer is refused before the host writes");
+}
+
 static void test_media_check_and_spaces(void) {
     char base[400], spaced[512], data_dir[540], menu_dir[560], smk[580], log_path[440];
     uint32_t path = s_scratch + 1024;
@@ -338,6 +373,7 @@ int main(void) {
     test_memory();
     test_files();
     test_modules_and_missing();
+    test_crt_scan();
 
     hle_shutdown();
     jpt_vpath_free(vp);

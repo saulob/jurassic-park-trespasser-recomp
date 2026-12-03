@@ -493,6 +493,67 @@ static uint64_t io_sprintf(const uint32_t* a, void* u) {
     return (uint32_t)n;
 }
 
+/* ---- sscanf: the host's over guest pointers (pcrecomp's gscan); MSVC's long is 32 bits, long double is double ---- */
+
+#define SCAN_TARGETS 14
+
+static uint64_t io_sscanf(const uint32_t* a, void* u) {
+    const char* src = cstr(a[0]);
+    const char* fmt = cstr(a[1]);
+    void* q[SCAN_TARGETS] = { 0 };
+    char host[512];
+    size_t k = 0;
+    int n = 0;
+    (void)u;
+    if (!src || !fmt) return EOF_GUEST;
+    for (const char* f = fmt; *f; f++) {
+        int suppress, width = 0, wide = 0, half = 0;
+        uint32_t bytes = 4;
+        if (k + 16 >= sizeof host) return 0;
+        host[k++] = *f;
+        if (*f != '%') continue;
+        if (f[1] == '%') {
+            host[k++] = *++f;
+            continue;
+        }
+        suppress = f[1] == '*';
+        if (suppress) host[k++] = *++f;
+        while (f[1] >= '0' && f[1] <= '9' && width < 100000) width = width * 10 + (host[k++] = *++f) - '0';
+        if (k + 16 >= sizeof host) return 0;
+        for (;; f++) {
+            if (f[1] == 'h') half = 1;
+            else if (f[1] == 'l' || f[1] == 'L') wide++;
+            else if (f[1] == 'I' && f[2] == '6' && f[3] == '4') wide = 2, f += 2;
+            else break;
+        }
+        if (!f[1]) return 0;
+        switch (*++f) {
+        case 'e': case 'E': case 'f': case 'g': case 'G':
+            if (wide) host[k++] = 'l', bytes = 8;
+            break;
+        case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'n':
+            if (wide >= 2) host[k++] = 'l', host[k++] = 'l', bytes = 8;
+            else if (half) host[k++] = 'h', bytes = 2;
+            break;
+        case 'c': bytes = (uint32_t)(width ? width : 1); break;
+        case 's': bytes = 1; break;
+        case '[':
+            bytes = 1;
+            do host[k++] = *f++;
+            while (*f && *f != ']' && k + 2 < sizeof host);
+            if (!*f) return 0;
+            break;
+        default: return 0;
+        }
+        host[k++] = *f;
+        if (suppress) continue;
+        if (n == SCAN_TARGETS || !(q[n] = gm_ptr_checked(a[2 + n], bytes, 1))) return 0;
+        n++;
+    }
+    host[k] = 0;
+    return (uint32_t)sscanf(src, host, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9], q[10], q[11], q[12], q[13]);
+}
+
 static uint64_t io_printf(const uint32_t* a, void* u) {
     const char* fmt = cstr(a[0]);
     arg_cursor_t c = { a + 1, 0, 15 };
@@ -522,6 +583,7 @@ static const hle_entry_t k_io_table[] = {
     IO(_splitpath, 5), IO(_getcwd, 2), IO(_chdir, 1), IO(_mkdir, 1), IO(_sopen, 4), IO(_open, 3), IO(remove, 1), IO(rename, 2), IO(_read, 3), IO(_write, 3), IO(_close, 1), IO(_lseek, 3), IO(_setmode, 2),
     IO(fputc, 2), IO(fgetc, 1), IO(fwrite, 4), IO(fread, 4), IO(fseek, 3), IO(ftell, 1), IO(fflush, 1),
     IO(strtol, 3), IO(strtoul, 3), IO(strtod, 2), IO(sprintf, 16), IO(printf, 16), IO(fprintf, 16),
+    IO(sscanf, 16),
 };
 
 const hle_entry_t* hle_msvcrt_io_table(size_t* count) {

@@ -59,6 +59,8 @@ int guest_writable(uint32_t va, uint32_t bytes);
 /* A NUL-terminated guest string, cut to cap - 1 bytes; 0 when unreadable. */
 int guest_read_string(uint32_t va, char* out, int cap);
 int guest_write32(uint32_t va, uint32_t value);
+/* A dword of the guest image's own tables (a jump table, a vtable), whatever the protection of its page. */
+int guest_write_image32(uint32_t va, uint32_t value);
 
 /* The game's own window stack: which window is in front (guest_ui_model.h). 1 when the stack was read. */
 int guest_ui_probe(guest_ui_view_t* out);

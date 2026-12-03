@@ -291,6 +291,15 @@ int cheats_freeze_ai(int on) {
     return 1;
 }
 
+int cheats_console_invulnerable(void) {
+    const uint32_t p = player();
+    int on;
+    if (!p || !read_byte(p + PLAYER_FLAGS, INVULNERABLE_SHIFT, &on) || !write_byte(p + PLAYER_FLAGS, INVULNERABLE_SHIFT, !on)) return -1;
+    remember(JPT_CHEAT_INVULNERABLE, !on);
+    note(on ? "Invulnerability Off (the game's console)" : "Invulnerability On (the game's console)");
+    return !on;
+}
+
 /* The game's own flags take the effective values once per level, load or player:
  * never every frame. */
 static void apply_flags(int should) {

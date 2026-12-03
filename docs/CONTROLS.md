@@ -135,10 +135,8 @@ port's F10 Cheats menu, which is unchanged.
   left of the screen (white text with a dark shadow); on a screen taller than 600 lines the port enlarges its font and box, keeps a
   small margin from the screen's edges, leaves room for longer commands and darkens half of the box's pixels (a checkerboard) while
   it is open, so that an empty console can be seen over any scene. Type a command and press Enter; Esc closes it (Ctrl+F11 again does too). While it is open the game
-  takes no other input. The commands are those of the game's table: `BONES`, `INVUL`, `LOC`, `TELE`, `TNEXT`, `GORE`,
-  `IMOUSE`, `WIN`, `SORT`, `WOO`, `BIONICWOMAN` and `DINOS`, parsed by the game itself; what each one does is what the retail
-  build does (`INVUL` and `TELE` do nothing in it). `WOO` (Infinite Ammo) and `DINOS` (Freeze Dinosaurs) flip the flags F10 shows, so
-  F10 follows them and the next level keeps them. F11 alone stays Windowed / Borderless Fullscreen and does not close the console.
+  takes no other input. The game parses the line with its own table: case does not matter and a value follows the command after a
+  space (see [Console commands](#console-commands)). F11 alone stays Windowed / Borderless Fullscreen and does not close the console.
 - **Ctrl+Shift+Q, then W, in the main menu: Direct Load.** Hold Ctrl, Shift and Q and press W: the game's own Direct Load window
   lists the `.scn` files of `data` by file name and loads the one chosen, as New Game does. Only the main menu has this shortcut
   (in a level, use F10's Level Select). It is the original level selection,
@@ -147,6 +145,31 @@ port's F10 Cheats menu, which is unchanged.
 Ctrl+F12 is a diagnostic of the port (geometry, hardware renderers only). Both shortcuts are restored from the game's own code
 and have not been validated in a running game yet; temporary log lines marked `DEBUG_SAULO` follow their keys, the console, Direct
 Load and the scene listing.
+
+#### Console commands
+
+These are all the commands of the game's table, the same in every supported version (1.0 English and Russian, 1.1 Spanish and
+Brazilian Portuguese). The game runs each one
+itself; the port restores the two the retail build compiled out (`INVUL`, and `TELE` in 1.0), gives 1.1's `DINOS` back (its
+switch stops before it) and turns away the arguments that crashed the original instead of passing them on.
+
+| Command | What it does |
+|---|---|
+| `INVUL` | Invulnerability on or off: the flag F10's Invulnerability shows, which follows it for the session. |
+| `WOO` | Infinite Ammo on or off (F10 follows it). |
+| `DINOS` | Freeze Dinosaurs on or off: the animals stop thinking (F10 follows it). |
+| `TNEXT` | Moves Anne to the level's next teleport point, facing its direction; after the last one it starts again, and loading a level or a save starts the list over. The original levels have 2 to 9 points each (the Beach's first is its point `Teleport00`). |
+| `TELE x, y, z` | Moves Anne to those world coordinates and keeps her facing, for example `TELE -1700, -700, 60`. A comma must follow each number; without three numbers nothing moves. |
+| `LOC` | Shows or hides Anne's location and facing in the top left corner. |
+| `BONES` | Shows or hides the physics view: the boxes of nearby physics objects in red lines and the count of active boxes and skeletons in yellow. |
+| `BIONICWOMAN` | Slow motion at 0.3 of the normal speed; again for full speed. It stays on across levels and loads until it is turned off, and multiplies the slow motion of a custom level's actions instead of replacing it. |
+| `GORE n` | The amount of blood: 0 none, 1 or 2 (the game's Gore option, saved with it). Larger values count as 2, negative as 0; `GORE` alone sets 2, as the 1.1 patch does. |
+| `IMOUSE n` | Invert mouse: 0 off, 1 or 2 on (the game's and the launcher's Invert mouse, saved). `IMOUSE` alone does nothing. |
+| `SORT BTF`, `SORT FTB` | The order in which the renderer presorts the scene: back to front or front to back, until the game ends. Another word, no word or a word of 50 letters or more does nothing. |
+| `WIN` | Sets the game's game-over state, which ends the game. |
+
+`FPS`, which the published source lists, is not in any retail build's table. `FLY`, `CACHEDIST`, `SHEARDIST` and `DEBUGZ` are
+additions of Trespasser CE, not original commands, and the console does not have them.
 
 ### Cheats
 

@@ -305,6 +305,14 @@ static int move_player(const dm_placement_t* to, uint32_t scratch) {
     return guest_call(SET_NO_PAGE_FRAMES, 0, &frames, 1, 1, NULL);
 }
 
+int debug_menu_teleport(const float pos[3], uint32_t scratch) {
+    dm_placement_t to;
+    memset(&to, 0, sizeof to);
+    memcpy(to.pos, pos, sizeof to.pos);
+    cheats_suspend();
+    return move_player(&to, scratch);
+}
+
 static uint32_t guest_string(uint32_t scratch, const char* text) {
     size_t n = strlen(text) + 1;
     if (n > SCRATCH_BYTES) n = SCRATCH_BYTES;

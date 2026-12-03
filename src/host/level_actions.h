@@ -17,6 +17,9 @@ int level_actions_teleport(uint32_t handle, const float position[3], const float
 /* CE's MoveWithFixedVelocity: the fixed velocity of action 110, kept in saves; 0 when the object has no physics or already
  * moves at a fixed velocity and fail_if_moving is set. milliseconds < 0: until action 111 ends it. */
 int level_actions_fixed_velocity(uint32_t handle, const float velocity[3], int milliseconds, int fail_if_moving);
+/* The console's BIONICWOMAN factor on the game's step multiplier, times the speed actions' own. */
+float level_actions_bionic(void);
+void level_actions_set_bionic(float factor);
 /* After the game read its controls. */
 void level_actions_input(uint32_t sinput);
 /* The map picture the level set; NULL when it set none. */

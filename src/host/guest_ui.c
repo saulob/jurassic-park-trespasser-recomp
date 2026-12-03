@@ -111,6 +111,14 @@ int guest_write32(uint32_t va, uint32_t value) {
     return 1;
 }
 
+int guest_write_image32(uint32_t va, uint32_t value) {
+    DWORD old;
+    if (!readable(va, 4) || !VirtualProtect((void*)(uintptr_t)va, 4, PAGE_READWRITE, &old)) return 0;
+    *(volatile uint32_t*)(uintptr_t)va = value;
+    VirtualProtect((void*)(uintptr_t)va, 4, old, &old);
+    return 1;
+}
+
 guest_wnd_t guest_ui_window_kind(uint32_t window) {
     uint32_t vtable;
     return window && read32(window, &vtable) ? class_kind(vtable) : GUEST_WND_NONE;

@@ -1,6 +1,7 @@
 #include "guest_features.h"
 
 #include "ce_gameplay.h"
+#include "console_cheats.h"
 #include "endgame.h"
 #include "guest_abi.h"
 #include "host_policy.h"
@@ -32,6 +33,7 @@ void guest_features_install(void) {
     level_guide_install();
     ce_gameplay_install();
     active_ai_install();
+    console_cheats_install();
     patch117_install();
     patch117_player_install();
     patch117_physics_install();

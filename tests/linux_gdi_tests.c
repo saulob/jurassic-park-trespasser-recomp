@@ -360,6 +360,47 @@ static void test_text_codepages(void) {
     CHECK(lx_text_scale(0) > 0 && lx_text_scale(12) > 0 && lx_text_scale(-12) > 0, "GDI heights resolve to a scale");
 }
 
+/* CDraw's lines, as the console's BONES draws the physics boxes: the selected pen, one pixel wide, the last point left out. */
+static void test_lines(void) {
+    canvas_t c = make_canvas(g_scratch + 0x20000);
+    const uint32_t red = G32(CreatePen, 3, 0u, 1u, 0x0000FFu), old = G32(SelectObject, 2, c.dc, red);
+    ink_t k;
+    CHECK(G32(MoveToEx, 4, c.dc, 10u, 20u, 0u) == 1 && G32(LineTo, 3, c.dc, 60u, 20u) == 1, "MoveToEx and LineTo on a DIB section");
+    k = ink_in(c, 0, 0, CW, CH);
+    CHECK(k.ink == 50 && k.x0 == 10 && k.x1 == 59 && k.y0 == 20 && k.y1 == 20 && px(c, 10, 20) == RED16,
+          "a horizontal line of 50 red pixels, its end left out (%d from %d to %d)", k.ink, k.x0, k.x1);
+    clear_canvas(c.bits);
+    G32(LineTo, 3, c.dc, 60u, 70u);
+    k = ink_in(c, 0, 0, CW, CH);
+    CHECK(k.ink == 50 && k.x0 == 60 && k.x1 == 60 && k.y0 == 20 && k.y1 == 69, "the next line starts where the last ended (%d)", k.ink);
+    clear_canvas(c.bits);
+    G32(MoveToEx, 4, c.dc, 0u, 0u, 0u);
+    G32(LineTo, 3, c.dc, 30u, 30u);
+    k = ink_in(c, 0, 0, CW, CH);
+    CHECK(k.ink == 30 && k.x0 == 0 && k.y0 == 0 && k.x1 == 29 && k.y1 == 29, "a diagonal (%d)", k.ink);
+    clear_canvas(c.bits);
+    G32(MoveToEx, 4, c.dc, (uint32_t)-50, (uint32_t)-50, 0u);
+    G32(LineTo, 3, c.dc, 250u, 250u);
+    k = ink_in(c, 0, 0, CW, CH);
+    CHECK(k.ink == 80 && k.x0 == 0 && k.y1 == 79, "a line past the bitmap is clipped to it (%d)", k.ink);
+    clear_canvas(c.bits);
+    G32(MoveToEx, 4, c.dc, (uint32_t)-2000000000, 10u, 0u);
+    G32(LineTo, 3, c.dc, 2000000000u, 10u);
+    k = ink_in(c, 0, 0, CW, CH);
+    CHECK(k.ink == CW && k.y0 == 10 && k.y1 == 10, "a line from far outside is cut to the bitmap before it is walked (%d)", k.ink);
+    clear_canvas(c.bits);
+    {
+        const uint32_t null_pen = G32(GetStockObject, 1, 8u);
+        G32(SelectObject, 2, c.dc, null_pen);
+    }
+    G32(MoveToEx, 4, c.dc, 0u, 0u, 0u);
+    G32(LineTo, 3, c.dc, 100u, 50u);
+    CHECK(ink_in(c, 0, 0, CW, CH).ink == 0, "the null pen draws nothing");
+    G32(SelectObject, 2, c.dc, old);
+    G32(DeleteObject, 1, red);
+    free_canvas(c);
+}
+
 int main(void) {
     if (!harness_start()) return 2;
     make_window();
@@ -369,6 +410,7 @@ int main(void) {
     test_paint();
     test_text();
     test_text_codepages();
+    test_lines();
     harness_stop();
     printf("linux_gdi_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

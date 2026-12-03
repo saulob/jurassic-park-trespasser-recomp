@@ -688,10 +688,23 @@ static void read_action(action_t* a, const source_t* s) {
 
 /* ---- what each type does ---- */
 
+/* The console's BIONICWOMAN factor, layered over the speed actions as CE layers it; kept over levels like the game's own. */
+static float s_bionic = 1.0f;
+
+/* The original game's session never resets the actions' speed: it has none. */
+static float actions_speed(void) { return A.state.speed.base > 0.0f ? la_speed_factor(&A.state.speed) : 1.0f; }
+
 static void set_game_speed(void) {
-    const float factor = la_speed_factor(&A.state.speed);
+    const float factor = actions_speed() * s_bionic;
     memcpy((void*)ADDR(GAME_SPEED), &factor, 4);
     A.speed_changed = 1;
+}
+
+float level_actions_bionic(void) { return s_bionic; }
+
+void level_actions_set_bionic(float factor) {
+    s_bionic = factor;
+    set_game_speed();
 }
 
 static int32_t* runs_of(const action_t* a) { return a->ordinal < LA_RUNS_MAX ? &A.state.runs[a->ordinal] : NULL; }
@@ -1514,7 +1527,7 @@ void level_actions_step(void) {
     jpt_level_scripts_step(passed);
     jpt_level_scripts_transition_step();
     if (A.state.speed.active && passed > 0.0f) {
-        la_speed_step(&A.state.speed, passed);
+        la_speed_step(&A.state.speed, passed / s_bionic);
         set_game_speed();
     }
     if (A.state.fixed_count) step_fixed_speeds(passed);

@@ -142,7 +142,7 @@ set(JPT_GUEST_FEATURE_SOURCES src/host/geometry_guest.c
   src/host/patch117.c src/host/patch117_objects.c src/host/patch117_physics.c src/host/patch117_player.c
   src/host/patch117_rules.c src/host/patch117_policy.c src/host/physics_fixes.c src/host/physics_watch.c
   src/host/physics_watch_policy.c src/host/terrain_quality.c src/host/engine_heaps.c src/host/level_abort.c src/host/missing_textures.c src/host/widescreen.c src/host/fov_policy.c
-  src/host/perf_sections.c src/host/frame_metrics.c src/host/frame_pacing.c src/host/resource_workers.c src/host/override_registry.c src/host/cheats.c src/host/cheats_policy.c src/host/skip_intro.c
+  src/host/perf_sections.c src/host/frame_metrics.c src/host/frame_pacing.c src/host/resource_workers.c src/host/override_registry.c src/host/cheats.c src/host/cheats_policy.c src/host/console_cheats.c src/host/console_cheats_policy.c src/host/skip_intro.c
   src/host/debug_menu.c src/host/debug_menu_policy.c src/host/objectives.c src/host/custom_level_guide.c
   src/host/objective_policy.c src/host/overlay.c src/host/overlay_policy.c
   src/host/overlay_text.c src/host/guest_ui_actions.c src/host/water_kernels.c
@@ -264,7 +264,7 @@ jpt_linux_test(ce_tests SOURCES tests/ce_tests.c src/host/ce_policy.c src/host/c
   LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(input_context_tests SOURCES tests/input_context_tests.c src/host/guest_ui_model.c src/host/host_policy.c LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(hotkey_tests SOURCES tests/hotkey_tests.c src/host/host_policy.c LIBS jpt_profile_linux INCLUDES src/host tests)
-jpt_linux_test(original_cheats_tests SOURCES tests/original_cheats_tests.c src/host/host_policy.c src/host/gamepad_policy.c
+jpt_linux_test(original_cheats_tests SOURCES tests/original_cheats_tests.c src/host/host_policy.c src/host/gamepad_policy.c src/host/console_cheats_policy.c
                LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(frame_metrics_tests SOURCES tests/frame_metrics_tests.c src/host/frame_metrics.c src/host/perf_sections.c INCLUDES src/host)
 jpt_linux_test(render_queue_tests SOURCES tests/render_queue_tests.c src/host/frame_metrics.c src/host/perf_sections.c

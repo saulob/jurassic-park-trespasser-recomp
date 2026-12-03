@@ -18,6 +18,8 @@ void debug_menu_notice(const char* text);
 int debug_menu_open_menu(void);
 void debug_menu_close(void);
 int debug_menu_positions(float player[3], float camera[3]);
+/* PlayerTeleportToXYZ (the console's TELE): the camera's mover to pos, its rotation kept; scratch is 0x100 guest bytes. */
+int debug_menu_teleport(const float pos[3], uint32_t scratch);
 int debug_menu_visible(void);
 /* While open in a level the game's CInput result is emptied: Anne does not move or look. */
 int debug_menu_blocks_gameplay(void);

@@ -196,6 +196,8 @@ set(HOST_SOURCES
   src/host/physics_watch.c
   src/host/cheats.c
   src/host/cheats_policy.c
+  src/host/console_cheats.c
+  src/host/console_cheats_policy.c
   src/host/guest_call.c
   src/host/guest_regs.c
   src/host/save_preview.c
@@ -1011,7 +1013,8 @@ target_compile_options(hotkey_tests PRIVATE /W3)
 target_compile_definitions(hotkey_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The game's own cheat console (Ctrl+F11) and level selection (Ctrl+Shift+Q+W): the retail code in each profile's guest image, the
 # key routing of both hosts and the scene listing (headless, the same source runs on Linux): ninja -C <build dir> original_cheats_tests
-add_executable(original_cheats_tests EXCLUDE_FROM_ALL tests/original_cheats_tests.c src/host/host_policy.c src/host/gamepad_policy.c src/host/loc_text.c)
+add_executable(original_cheats_tests EXCLUDE_FROM_ALL tests/original_cheats_tests.c src/host/host_policy.c src/host/gamepad_policy.c src/host/loc_text.c
+  src/host/console_cheats_policy.c)
 target_include_directories(original_cheats_tests PRIVATE src/host)
 target_link_libraries(original_cheats_tests PRIVATE jpt_common jpt_profile gdi32 user32)
 target_compile_options(original_cheats_tests PRIVATE /W3)

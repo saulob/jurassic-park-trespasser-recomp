@@ -1,5 +1,6 @@
 #include "linux_gdi32.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -926,10 +927,59 @@ static uint64_t g_Ellipse(const uint32_t* a, void* u) {
     return dc_of(a[0]) != NULL;
 }
 
+#define LINE_RANGE 32767
+
+static int far_out(int v) { return v > LINE_RANGE || v < -LINE_RANGE; }
+
+/* A segment with an end beyond 16-bit coordinates, cut to the surface's rectangle (Liang-Barsky); 0 when nothing is left. */
+static int clip_line(const surf_t* s, int* x0, int* y0, int* x1, int* y1) {
+    const double dx = (double)*x1 - *x0, dy = (double)*y1 - *y0;
+    const double p[4] = { -dx, dx, -dy, dy }, q[4] = { *x0 + 1.0, s->w - (double)*x0, *y0 + 1.0, s->h - (double)*y0 };
+    double t0 = 0.0, t1 = 1.0;
+    for (int i = 0; i < 4; i++) {
+        if (p[i] == 0.0) {
+            if (q[i] < 0.0) return 0;
+        } else if (p[i] < 0.0) {
+            if (q[i] / p[i] > t0) t0 = q[i] / p[i];
+        } else if (q[i] / p[i] < t1) {
+            t1 = q[i] / p[i];
+        }
+    }
+    if (t0 > t1) return 0;
+    *x1 = (int)lround(*x0 + t1 * dx), *y1 = (int)lround(*y0 + t1 * dy);
+    *x0 = (int)lround(*x0 + t0 * dx), *y0 = (int)lround(*y0 + t0 * dy);
+    return 1;
+}
+
+/* One pixel wide, the last point left out, as GDI draws a cosmetic pen; PS_NULL draws nothing. */
+static void draw_line(const surf_t* s, int x0, int y0, int x1, int y1, uint32_t xrgb) {
+    int dx, dy, sx, sy, err;
+    const int bpp = bytes_per_pixel(s->fmt);
+    uint8_t ink[4];
+    if ((far_out(x0) || far_out(y0) || far_out(x1) || far_out(y1)) && !clip_line(s, &x0, &y0, &x1, &y1))
+        return;
+    dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
+    from_xrgb(s, ink, xrgb);
+    while (x0 != x1 || y0 != y1) {
+        const int e2 = 2 * err;
+        if (x0 >= 0 && y0 >= 0 && x0 < s->w && y0 < s->h) memcpy(s->base + (ptrdiff_t)y0 * s->pitch + (ptrdiff_t)x0 * bpp, ink, (size_t)bpp);
+        if (e2 >= dy) err += dy, x0 += sx;
+        if (e2 <= dx) err += dx, y0 += sy;
+    }
+}
+
 static uint64_t g_LineTo(const uint32_t* a, void* u) {
     dc_t* dc = dc_of(a[0]);
+    const object_t* pen;
+    surf_t s;
     (void)u;
     if (!dc) return 0;
+    pen = object_of(dc->pen, K_PEN);
+    if (pen && pen->u.brush.style != 5 && dc_surface(dc, &s)) {
+        draw_line(&s, dc->pos_x - dc->org_x, dc->pos_y - dc->org_y, (int32_t)a[1] - dc->org_x, (int32_t)a[2] - dc->org_y,
+                  colorref_to_xrgb(pen->u.brush.color));
+        window_drawn(dc);
+    }
     dc->pos_x = (int32_t)a[1], dc->pos_y = (int32_t)a[2];
     return 1;
 }

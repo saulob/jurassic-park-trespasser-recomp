@@ -14,6 +14,8 @@ void cheats_start(const int saved[JPT_CHEAT_COUNT]);
 /* The AI system's flags: 1 when read; the freeze is the Freeze Dinosaurs cheat, kept for the session. */
 int cheats_read_ai(uint32_t* system, uint32_t* flags);
 int cheats_freeze_ai(int on);
+/* The game's console INVUL: CPlayer::bInvulnerable flips and the session keeps it. The new value, -1 without a player. */
+int cheats_console_invulnerable(void);
 /* Each pass of the game's UI loop: values in or out of the game, the free camera moved. */
 void cheats_frame(const dm_world_t* w, uint32_t scratch);
 int cheats_busy(void);

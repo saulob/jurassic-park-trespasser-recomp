@@ -72,6 +72,8 @@ int guest_write32(uint32_t va, uint32_t value) {
     return 1;
 }
 
+int guest_write_image32(uint32_t va, uint32_t value) { return guest_write32(va, value); }
+
 int guest_read_string(uint32_t va, char* out, int cap) {
     int n = 0;
     if (!out || cap <= 0) return 0;
