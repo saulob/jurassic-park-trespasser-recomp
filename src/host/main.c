@@ -769,7 +769,9 @@ static int host_main(int argc, char** argv) {
     g_recomp_site_hi = lift_text_end;
     diagnostics_install(opt.dry_run ? 0 : opt.watchdog_seconds);
 
-    if (!SetCurrentDirectoryA(game_dir) || !SetDllDirectoryA(game_dir)) {
+    /* The game folder is the working directory but never on the DLL search path: guest_env_load_library loads the
+     * disc DLLs from it by full path. */
+    if (!SetCurrentDirectoryA(game_dir) || !SetDllDirectoryA("")) {
         host_log("host", "cannot enter %s (error %lu)", game_dir, GetLastError());
         return HOST_EXIT_SETUP;
     }
@@ -796,6 +798,7 @@ static int host_main(int argc, char** argv) {
     guest_registry_init(game_dir, store_dir, user.saves_dir);
     io_trace_user_dir(user.saves_dir);
     l10n_set_user_folder(user.saves_dir);
+    if (!guest_env_load_original_imports()) return HOST_EXIT_SETUP;
     if (native32_bind(JPT_GUEST_IMAGE_BASE, s_shims, (int)(sizeof s_shims / sizeof s_shims[0]))) {
         host_log("imports", "unresolved imports (listed above as [bind] lines); refusing to run");
         return HOST_EXIT_SETUP;

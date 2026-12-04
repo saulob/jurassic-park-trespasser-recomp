@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "host_policy.h"
 #include "l10n.h"
 
 #define GUEST_EXE_NAME JPT_GUEST_IMAGE
@@ -17,6 +18,37 @@ void guest_env_init(const char* game_dir, const char* guest_args) {
 }
 
 const char* guest_env_exe_path(void) { return s_guest_exe; }
+
+/* The disc DLLs load from the game folder by full path; their own imports are Windows DLLs and come from the system
+ * folder only. A version folder without one of them (the demo has no MSVCIRT.DLL) keeps the normal search. */
+HMODULE guest_env_load_library(const char* name) {
+    const char* slash = strrchr(s_guest_exe, '\\');
+    char dll_path[MAX_PATH];
+    DWORD attributes;
+    int n;
+    if (!host_original_library(name) || !slash) return LoadLibraryA(name);
+    n = snprintf(dll_path, sizeof dll_path, "%.*s\\%s", (int)(slash - s_guest_exe), s_guest_exe, name);
+    if (n <= 0 || n >= (int)sizeof dll_path) return LoadLibraryA(name);
+    attributes = GetFileAttributesA(dll_path);
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) return LoadLibraryA(name);
+    return LoadLibraryExA(dll_path, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+
+/* native32_bind loads an import by its bare name, which finds the module already loaded here. */
+int guest_env_load_original_imports(void) {
+    uint8_t* base = (uint8_t*)(uintptr_t)JPT_GUEST_IMAGE_BASE;
+    IMAGE_NT_HEADERS32* nt = (IMAGE_NT_HEADERS32*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    IMAGE_IMPORT_DESCRIPTOR* d = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress);
+    for (; dir.VirtualAddress && d->Name; d++) {
+        const char* dll = (const char*)(base + d->Name);
+        if (host_original_library(dll) && !guest_env_load_library(dll)) {
+            host_log("loader", "cannot load %s (error %lu)", dll, GetLastError());
+            return 0;
+        }
+    }
+    return 1;
+}
 
 #define GAME_INSTANCE GVA(0x0066E05C)
 

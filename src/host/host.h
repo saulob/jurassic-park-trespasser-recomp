@@ -22,6 +22,8 @@ void host_perf_logging_enable(void);
 
 void guest_env_init(const char* game_dir, const char* guest_args);
 const char* guest_env_exe_path(void);
+HMODULE guest_env_load_library(const char* name);
+int guest_env_load_original_imports(void);
 int guest_env_apply_command_line(void);
 void shim_GetModuleHandleA(void);
 void shim_GetModuleFileNameA(void);

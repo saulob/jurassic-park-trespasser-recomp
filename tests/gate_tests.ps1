@@ -708,7 +708,12 @@ Write-Output "RESULT code=$code same=$($before -eq (Get-State)) passed=$($output
         $nestedPass = & $invokeNested @('-Filter', 'tools\check_profiles.py', '-NoBuild')
         $afterPass = & $mainState
         Check ($main.Code -eq 1 -and $before.Contains('last-run.json=') -and $before.Contains('main_run_marker.json=') -and $nestedFail.Code -ne 0 -and $nestedFail.Text.Contains('read only: this gate runs inside another gate of this repository') -and $afterFail -eq $before) 'nested gate: a gate of the same repository started by a gate (filter launcher_tests, failing) leaves the main checkpoint, its reports and the timings byte for byte'
-        Check ($nestedPass.Code -eq 0 -and $afterPass -eq $before) 'nested gate: a passing nested gate leaves them byte for byte too'
+        $passDetail = ''
+        if ($nestedPass.Code -ne 0 -or $afterPass -ne $before) {
+            $changed = @(Compare-Object @($before -split ';') @($afterPass -split ';') | ForEach-Object { $_.InputObject })
+            $passDetail = " (exit code $($nestedPass.Code); changed: $($changed -join ', '); last output: $((@($nestedPass.Text -split "`r?`n" | Where-Object { $_ }) | Select-Object -Last 4) -join ' / '))"
+        }
+        Check ($nestedPass.Code -eq 0 -and $afterPass -eq $before) "nested gate: a passing nested gate leaves them byte for byte too$passDetail"
         $resumed = Invoke-Gate $fixtureGate @('-Filter', '.py --check', '-NoBuild', '-Resume') "$passing;$env:PATH"
         $updated = Read-RunCheckpoint $fixtureCheckpoint
         Check ($resumed.Code -eq 0 -and $resumed.Text -match 'Resume: 1 suite\(s\) passed .*; the run goes on at tools\\gen_guest_va\.py --check' -and -not $updated.Problem -and @($updated.Checkpoint.passed).Count -eq 3) 'nested gate: afterwards -Resume still accepts the main checkpoint, goes on at the suite that failed and keeps updating it'

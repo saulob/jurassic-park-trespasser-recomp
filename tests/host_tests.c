@@ -4531,6 +4531,19 @@ static void test_expected_misses(void) {
     CHECK(!host_unavailable_library("xA3d.dll"));
     CHECK(!host_unavailable_library("A3d.dll.bak"));
     CHECK(!host_unavailable_library(NULL));
+    CHECK(host_original_library("smackw32.dll"));
+    CHECK(host_original_library("SMACKW32.DLL"));
+    CHECK(host_original_library("MSVCIRT.dll"));
+    CHECK(host_original_library("processor.dll"));
+    CHECK(!host_original_library("C:\\x\\SMACKW32.DLL"));
+    CHECK(!host_original_library("..\\SMACKW32.DLL"));
+    CHECK(!host_original_library("x/MSVCIRT.DLL"));
+    CHECK(!host_original_library("C:SMACKW32.DLL"));
+    CHECK(!host_original_library("MSVCRT.dll"));
+    CHECK(!host_original_library("WINMM.dll"));
+    CHECK(!host_original_library("DSound.dll"));
+    CHECK(!host_original_library("SMACKW32.DLL.bak"));
+    CHECK(!host_original_library(NULL));
 }
 
 /* The game's WM_ACTIVATEAPP handler as it behaves: deactivated it releases the screen; reactivated with the screen gone it

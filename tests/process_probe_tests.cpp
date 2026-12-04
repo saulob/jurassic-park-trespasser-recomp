@@ -91,6 +91,12 @@ class Child {
     std::ofstream(stop_).put('x');
     WaitForSingleObject(process_, 10000);
   }
+  // Ends the process at once, without letting it clean up.
+  void Kill() {
+    if (!process_) return;
+    TerminateProcess(process_, 1);
+    WaitForSingleObject(process_, 10000);
+  }
 
  private:
   fs::path stop_;
@@ -216,6 +222,54 @@ void RunTests() {
     const jpt::OtherInstances found = jpt::FindOtherInstances(a);
     CHECK(found.launchers == 1 && found.games == 0);
     if (earlier) CloseHandle(earlier);
+  }
+
+  // Every live process is counted, not only the first.
+  {
+    const fs::path other_folder = a.parent_path() / "third";
+    std::error_code ec;
+    fs::create_directories(other_folder, ec);
+    Child first(a, "launcher", a.parent_path());
+    Child second(a, "launcher", other_folder);
+    CHECK(first.started() && second.started());
+    CHECK(jpt::FindOtherInstances(a).launchers == 2);
+  }
+
+  // A killed session is not live, and its marker went with it.
+  {
+    Child game(a, "game", a.parent_path());
+    CHECK(game.started());
+    CHECK(jpt::FindOtherInstances(a).games == 1);
+    game.Kill();
+    CHECK(!jpt::FindOtherInstances(a).any());
+  }
+
+  // The image file identifies an installation, not the file name alone.
+  {
+    Child launcher(a, "launcher", a.parent_path());
+    CHECK(launcher.started());
+    std::wstring upper = a.wstring();
+    CharUpperW(upper.data());
+    CHECK(jpt::FindOtherInstances(fs::path(upper)).launchers == 1);
+    CHECK(!jpt::FindOtherInstances(a.parent_path() / "gone" / "trespasser_recomp.exe").any());
+    CHECK(!jpt::FindOtherInstances(fs::path()).any());
+
+    const fs::path renamed = a.parent_path() / "Renamed.exe";
+    std::error_code ec;
+    fs::copy_file(a, renamed, fs::copy_options::overwrite_existing, ec);
+    Child copy(renamed, "launcher", a.parent_path());
+    CHECK(copy.started());
+    CHECK(jpt::FindOtherInstances(a).launchers == 1);
+    CHECK(jpt::FindOtherInstances(renamed).launchers == 1);
+  }
+
+  // A process that cannot be inspected is reported beside the ones that can, without hiding them.
+  {
+    Child visible(a, "launcher", a.parent_path());
+    Child hidden(a, "hidden", a.parent_path());
+    CHECK(visible.started() && hidden.started());
+    const jpt::OtherInstances found = jpt::FindOtherInstances(a);
+    CHECK(found.launchers == 1 && found.unverified == 1);
   }
 
   // This process marking itself never counts against itself.

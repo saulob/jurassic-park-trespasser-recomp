@@ -1153,6 +1153,7 @@ static void geometry_hotkey(const char* route) {
 /* The game's pump can drop a key before the window sees it, so the chord is also read from the keyboard state. */
 static void poll_geometry_chord(void) {
     static int held;
+    if (!jpt_geometry_allowed()) return;
     const int pressed = s.game && GetForegroundWindow() == s.game && (GetAsyncKeyState(VK_CONTROL) & 0x8000) &&
                         !(GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState(VK_F12) & 0x8000);
     if (pressed && !held) geometry_hotkey("keyboard state");

@@ -95,6 +95,9 @@ Check ($cmake -match 'CMAKE_BUILD_TYPE STREQUAL "Release"\)[\s\S]{0,200}?/d1trim
 Check ($cmake.Contains('/clang:-fmacro-prefix-map=')) 'the clang-cl Release trims the source path with the clang flag'
 Check ($cmake -match 'CMAKE_CXX_COMPILER_ID MATCHES "Clang"\)[\s\S]{0,240}-fno-strict-aliasing') 'the clang build keeps MSVC aliasing behaviour'
 Check ($cmake -match 'CMAKE_CXX_COMPILER_ID MATCHES "Clang"\)[\s\S]{0,260}/FIXED /SAFESEH') 'the clang build keeps the fixed image and the SafeSEH table'
+Check ($cmake.Contains('set_property(SOURCE ${HOST_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-flto=thin>")')) 'the clang-cl Release compiles the host with ThinLTO'
+Check (-not ($cmake -match 'SOURCE \$\{(GEN|PCRECOMP)_SOURCES\}[^\n]*-flto')) 'the lifted C and the pcrecomp runtime stay out of LTO'
+Check ($cmake -match '/opt:lldltojobs=4;' -and $cmake -notmatch '/Brepro[;>"]') 'the LTO link has bounded jobs and keeps the real link time stamp (no /Brepro date)'
 
 # The clang-cl x86 Release build: its own preset and script, the MSVC development pipeline untouched.
 $presetFile = Join-Path $root 'CMakePresets.json'

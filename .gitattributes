@@ -21,6 +21,7 @@ src/host/ddraw/d3d_translate.[ch] whitespace=cr-at-eol
 src/linux/linux_main.c whitespace=cr-at-eol
 tests/compass_tests.c whitespace=cr-at-eol
 tests/ce_tests.c whitespace=cr-at-eol
+tests/platform_tests.c whitespace=cr-at-eol
 tests/test_compile_commands.py whitespace=cr-at-eol
 src/host/cpu_polygons.c whitespace=cr-at-eol
 src/host/engine_limits.c whitespace=cr-at-eol

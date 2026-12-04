@@ -2226,7 +2226,8 @@ static void TestCustomLevelsPageUi() {
     CHECK(page.find("ResolveReadme(user_dir_, package, file)") != std::string::npos && page.find("hooks_.open_file(file)") != std::string::npos);
     for (const char* text : {"BeginPopupModal(kPopup, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize", "level_readme", "readme_text_"})
         CHECK(page.find(text) == std::string::npos && header.find(text) == std::string::npos);
-    CHECK(page.find("const RowActions actions = package.available ? ActionsOf(scene, !package.readme.empty()) : RowActions{};") != std::string::npos);
+    CHECK(page.find("RowActions actions = package.available ? ActionsOf(scene, !package.readme.empty()) : RowActions{};") != std::string::npos &&
+          page.find("if (package.excluded) actions = RowActions{};") != std::string::npos);
     // A linked folder is unlinked, never deleted; one that is gone cannot be played and can be relocated.
     const std::string row = page.substr(At(page, "void CustomLevelsPage::DrawRow("), At(page, "void CustomLevelsPage::DrawOrigin(") - At(page, "void CustomLevelsPage::DrawRow("));
     CHECK(At(row, "if (package.linked) {") < At(row, "Tr(\"Unlink\")") && At(row, "Tr(\"Unlink\")") < At(row, "} else if (ImGui::Button(Tr(\"Delete\")"));

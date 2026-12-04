@@ -20,6 +20,14 @@ int host_unavailable_library(const char* name) {
     return name && !_stricmp(base_name(name), "A3d.dll");
 }
 
+int host_original_library(const char* name) {
+    static const char* const k_names[] = { "SMACKW32.DLL", "MSVCIRT.DLL", "Processor.dll" };
+    if (!name || strchr(name, '\\') || strchr(name, '/') || strchr(name, ':')) return 0;
+    for (size_t i = 0; i < sizeof k_names / sizeof k_names[0]; i++)
+        if (!_stricmp(name, k_names[i])) return 1;
+    return 0;
+}
+
 #define FPS_STALL_WINDOWS 2
 
 enum { MSG_KEYDOWN = 0x100, MSG_KEYUP = 0x101, MSG_SYSKEYDOWN = 0x104, MSG_SYSKEYUP = 0x105 };

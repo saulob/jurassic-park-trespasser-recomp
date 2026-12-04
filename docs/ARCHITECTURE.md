@@ -14,7 +14,7 @@ inputs only), mapped as data and never executed as a program.
 | `.rdata`, `.data`, `.rsrc` | mapped at their original addresses, used in place | original data |
 | `MSVCRT.dll`, `USER32`, `KERNEL32`, `GDI32`, `ADVAPI32`, `LZ32`, `WINMM`, `COMCTL32` | the real 32-bit system DLLs | **Windows** |
 | `DDRAW` (DirectDraw) | a virtual 16 bpp display in the host, presented with D3D11 (`src/host/ddraw/`); the system `ddraw.dll` is loaded but its exports are routed away | **host implementation** |
-| `MSVCIRT.DLL`, `SMACKW32.DLL`, `Processor.dll` | the original DLLs from the disc, loaded by the Windows loader (on Windows; Linux answers the Smacker exports in the host: see Audio) | **original binaries** |
+| `MSVCIRT.DLL`, `SMACKW32.DLL`, `Processor.dll` | the original DLLs from the disc, loaded from the version folder by full path, never through the DLL search path (on Windows; Linux answers the Smacker exports in the host: see Audio) | **original binaries** |
 | `DSound.dll` | DirectSound compatibility objects in the host over a small mixer and SDL3 audio (`src/host/audio/`); the system `DSound.dll` is never loaded, `A3d.dll` is refused (the host answers "not found") | **host implementation** |
 | Registry key `HKLM\Software\DreamWorks Interactive\Trespasser` | a text file, `user_data\saves\recomp-registry.txt`; `Installed Directory` (saves, level swap files) is `user_data\saves\`, `Data Drive` is `game\` | **host implementation** |
 | The original installer | the launcher reads the player's disc image itself (docs/LAUNCHER.md) | **host implementation** |
@@ -521,7 +521,7 @@ window procedure still receives the messages it received before.
 game (F10's key-up included, which would open the window's menu bar); F2 opens and closes the port's controls card in a level, as the gamepad's View does (`CGameWnd::OnKey`'s
 table at `0x0040C220` gives F2, F3 and F4 no action: only Esc, Space, F1, F11, F12, `=` and `-` have one). F4 alone is
 Show Objective in gameplay (`debug_menu_show_objective`, D-pad Down's own); with Alt it stays Exit. F12, which opened the game's `CControlsWnd` (still under Options >
-Controls), is not passed on; Ctrl+F12 is consumed and reaches the geometry diagnostic only where a test allowed it (`jpt_geometry_allow`). Ctrl+F11 reaches the game: `CGameWnd::OnKey`'s F11 case
+Controls), is not passed on; Ctrl+F12 is consumed and reaches the geometry diagnostic only where a test allowed it (`jpt_geometry_allow`), the only case in which its `CMesh::Render` override is installed. Ctrl+F11 reaches the game: `CGameWnd::OnKey`'s F11 case
 (`0x0040C059` in 1.0.116, key table `0x0040C220`, case table `0x0040C200`) tests `GetAsyncKeyState(VK_CONTROL)` and opens or
 closes the game's console window, whose Enter runs the retail cheat parser (`0x0040B6A0`, table `0x00660180`); the host has no
 parser of its own. Ctrl+Shift+Q+W is read by the main menu's `OnKey` (`0x00415550`) on W's key-up through `GetAsyncKeyState` and

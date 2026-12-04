@@ -729,5 +729,8 @@ void nc_vertical_kill(const float before[3], const float after[3], float out[3])
 int host_expected_miss(const char* api, const char* path, uint32_t error);
 /* The legacy Aureal A3D library: never loaded, the game takes its DirectSound path. */
 int host_unavailable_library(const char* name);
+/* A DLL from the game disc, named without a path: loaded from the game folder by its full path, because that folder is
+ * not on the DLL search path. */
+int host_original_library(const char* name);
 
 #endif

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(trespasser_recomp VERSION 0.1.5 LANGUAGES C CXX)
+project(trespasser_recomp VERSION 0.1.6 LANGUAGES C CXX)
 
 # The version of the executable's resources (src/trespasser_recomp.rc).
 if(NOT PROJECT_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
@@ -611,6 +611,17 @@ list(FILTER HOST_C_SOURCES EXCLUDE REGEX "[.]cpp$")
 set_source_files_properties(${HOST_C_SOURCES} PROPERTIES COMPILE_OPTIONS "/W3;${CONFIG_OPT}")
 set_source_files_properties(${HOST_CXX_SOURCES} PROPERTIES COMPILE_OPTIONS "/W3")
 set_source_files_properties(${HOST_SOURCES} PROPERTIES COMPILE_DEFINITIONS "_CRT_SECURE_NO_WARNINGS")
+# Windows Release (clang-cl): ThinLTO across the host and the project libraries it links, the LTO backend at the
+# compile's /O2, as in the other ports' Release programs. The lifted C (/Ob1) and the pcrecomp runtime (bridges that
+# change ebp) keep their own per-file code generation. No /Brepro: its hash time stamp reads as a false build date (2003).
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  foreach(lto_target jpt_common jpt_vulkan jpt_launcher jpt_launcher_core trg_core trg_ui imgui_dx11 imgui_sdl)
+    target_compile_options(${lto_target} PRIVATE "$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:C,CXX>>:-flto=thin>")
+  endforeach()
+  set_property(SOURCE ${HOST_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-flto=thin>")
+  target_link_options(trespasser_recomp PRIVATE
+    "$<$<CONFIG:Release>:/opt:lldlto=2;/opt:lldltojobs=4;/lldltocache:${CMAKE_BINARY_DIR}/lto-cache>")
+endif()
 
 # The profile tables (guest addresses, patch groups, layouts, expected lift metadata) and the choice of the active
 # profile, for the tests that read guest addresses (they call test_profile_activate, tests/test_profile.h).

@@ -72,6 +72,7 @@ class NoOriginalExecutable(unittest.TestCase):
             text = p.read_text(encoding="utf-8", errors="replace")
             self.assertNotIn("host_sha256_file", text, p.name)
             self.assertNotIn("LoadLibraryExA(path", text, p.name)
+            self.assertNotRegex(text, r"LoadLibrary\w*\(\s*(s_guest_exe|guest_env_exe_path\(\))", p.name)
 
     def test_the_build_script_has_no_game_or_analysis_stage(self):
         text = (ROOT / "tools" / "build.ps1").read_text(encoding="utf-8")

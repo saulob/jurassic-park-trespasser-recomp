@@ -398,9 +398,22 @@ static void test_retail_picker(const jpt_game_version_t* version) {
     free(bytes);
 }
 
+static void test_player_build_keeps_lifted_render(const jpt_game_version_t* version) {
+    char error[250];
+    jpt_profile_reset();
+    CHECK(jpt_profile_activate(version, error, sizeof error));
+    if (!jpt_active_profile()) return;
+    s_hook = original_mesh_render;
+    s_entry = (override_entry_t){ GVA(0x005194F0), &s_hook, original_mesh_render, OVERRIDE_OPTIONAL, OVERRIDE_UNUSED };
+    s_registry = (override_registry_t){ .entries = &s_entry, .count = 1, .target_verified = 1 };
+    geometry_guest_install();
+    CHECK(s_entry.state == OVERRIDE_UNUSED && s_hook == original_mesh_render);
+}
+
 int main(void) {
     press(1, 1);
     CHECK(!jpt_geometry_allowed() && !jpt_geometry_enabled());
+    for (unsigned i = 0; i < JPT_GAME_VERSION_COUNT; ++i) test_player_build_keeps_lifted_render(&jpt_game_versions[i]);
     jpt_geometry_allow(1);
     for (unsigned i = 0; i < JPT_GAME_VERSION_COUNT; ++i) {
         const char* lift = jpt_game_versions[i].lift;

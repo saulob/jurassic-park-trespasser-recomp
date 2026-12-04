@@ -87,7 +87,7 @@ static void reject_capture(jpt_geometry_reject_t reason, uint32_t mesh, const ch
 }
 
 static void capture_static_mesh(void) {
-    uint32_t args[4], instance_type, mesh_type;
+    uint32_t args[4], instance_type = 0, mesh_type = 0;
     char why[120];
     const jpt_lift_t lift = jpt_active_lift();
     const uint32_t mesh = g_ecx, world = jpt_session_world_generation();
@@ -195,6 +195,7 @@ void geometry_guest_install(void) {
     const uint32_t entry = GVA(0x005194F0);
     s_invoked = 0;
     s_keys = s_rejections = s_hits = s_progress = s_pass_seen = 0;
+    if (!jpt_geometry_allowed()) return;
     if (guest_override_install(entry, mesh_render, &s_render_lifted))
         host_log("geometry", "geometry profile %s, CMesh::Render %08X", jpt_active_profile()->id, entry);
 }

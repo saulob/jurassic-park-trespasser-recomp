@@ -18,7 +18,7 @@
 
 ## Status
 
-**v0.1.5, the Compatibility and Performance Update** (World Detail and a simpler Graphics page, an optional Performance optimizations switch, texture-based minimaps for custom levels, wider Trespasser CE and ATX compatibility including scripted actions, ending screens and rain, keyboard navigation of the game's menus, and renderer, water, fade and Ambient Occlusion fixes; see the [v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md)). It follows v0.1.4, the Compatibility and Quality of Life update ([v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md)). Windows is the primary platform; the native Linux x86_64 build (AppImage), which also targets the Steam Deck, is experimental. The game installs from your disc image or an existing installation, starts, and runs its menus and levels with the Direct3D 11, Vulkan or software renderer.
+**v0.1.6, the Original Features and Stability Update** (the game's own cheat console and level selection, Trespasser CE mods that start from their own main menu, the original loading screen in high resolution, a minimap fix, a safer start-up when Windows does not enforce DEP, and a more accurate updater; see the [v0.1.6 release notes](docs/RELEASE_NOTES_v0.1.6.md)). It follows v0.1.5, the Compatibility and Performance Update ([v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md)), and v0.1.4, the Compatibility and Quality of Life update ([v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md)). Windows is the primary platform; the native Linux x86_64 build (AppImage), which also targets the Steam Deck, is experimental. The game installs from your disc image or an existing installation, starts, and runs its menus and levels with the Direct3D 11, Vulkan or software renderer.
 
 | Milestone | State |
 |---|---|
@@ -46,7 +46,7 @@
 - **True Ultrawide on Windows**: 21:9 and 32:9 show more of the world at the sides instead of stretching the picture
 - **Minimap, compass and waypoints**: a circular minimap, a compass strip, creature and vehicle markers, 3D objective markers and a distance readout, none of which existed in 1998
 - **Gameplay improvements**: Quick Save and Quick Load, Dual Stow, Active AI, physics and collision fixes, and a reimplemented subset of the official 1.1 patch
-- **Cheats panel** (F10) with movement speed, jump height, invulnerability, infinite ammo, frozen dinosaurs, health, noclip, stealth, teleport, Level Select and a free camera
+- **Cheats panel** (F10) with movement speed, jump height, invulnerability, infinite ammo, frozen dinosaurs, health, noclip, stealth, teleport, Level Select and a free camera, beside the game's own cheat console (Ctrl+F11) and level selection (Ctrl+Shift+Q+W)
 - **Modern controls**: keyboard, mouse and SDL3 gamepads (Xbox, PlayStation, Switch, Steam Deck) with hotplug, glyphs and rebindable buttons
 - **Custom Levels**: community levels and fan missions imported from ZIP, 7z, RAR or a folder, checked level by level before they are installed, with support for many Trespasser CE and ATX features and their own saves
 - **TRG launcher** that imports your disc image or existing installation, selects the installed version, saves its settings, updates the port, and sends privacy-filtered bug reports
@@ -112,7 +112,7 @@ The Linux Vulkan build has its own filtering, MSAA, ambient occlusion, water, sk
 - **True Ultrawide** is this Hor+ rendering at 21:9 and 32:9: a 21:9 screen shows more than 16:9, and 32:9 more than 21:9. It is supported on **Windows**.
 - **Stretch is not ultrawide.** The launcher's Presentation setting has Letterbox (keeps the picture's shape, with bars) and Stretch (fills the window by stretching the finished picture). Stretch does not add any world to the sides; use Letterbox for correct geometry.
 - Menus and dialogs stay 4:3 and are pillarboxed. There is no dedicated ultrawide HUD layout.
-- On **Linux**, the guest stays at its 4:3 mode and is scaled to the window; native 4K and 21:9 / 32:9 gameplay are Windows-only in v0.1.5.
+- On **Linux**, the guest stays at its 4:3 mode and is scaled to the window; native 4K and 21:9 / 32:9 gameplay are Windows-only in v0.1.6.
 
 ## Navigation
 
@@ -155,6 +155,7 @@ The game's own cheat console (**Ctrl+F11** in a level) and original level select
 - **Gamepads** (SDL3): Xbox, PlayStation, Switch and Steam Deck controllers, together with the keyboard and mouse, with hotplug.
 - **Analog movement**, a layout built around Anne's arm, menu navigation, rebindable buttons, stick and trigger deadzones, look sensitivity and Y inversion.
 - **Button glyphs** follow the device used last (Xbox, PlayStation, Steam Deck, Nintendo or generic); the tutorial prompts show the bound key or button.
+- **Ctrl+F11** opens the game's own cheat console in a level, and **Ctrl+Shift+Q, then W** opens its level selection in the main menu ([Cheats](#cheats)).
 - **F2** (or View) shows a controls card in a level. Rumble is not driven by any game event, so there is no vibration.
 
 Details: [CONTROLS](docs/CONTROLS.md).
@@ -381,7 +382,7 @@ The disc is recognised by file sizes and SHA-256, never by its name. The origina
 
 **Import Existing Installation** takes the same files from folders instead of an image: the disc copied to a folder, or an installation, with no ISO needed. Each file must have the retail bytes, wherever and however it is named; nothing in the folder is run or changed. An installation that keeps its levels on the CD, was patched to 1.1 or carries Trespasser CE's files is incomplete on its own: the launcher names the missing files and **Add the Disc's Folder...** completes it with a folder copy of the original disc. The guest image is always made from the retail `tpassp6.exe`; Patch 1.1, CE and other modified executables are never used. See [LAUNCHER](docs/LAUNCHER.md#import-existing-installation). No demo or total conversion is supported as a game version; community levels are played from the [Custom Levels](#custom-levels) page. See [GAME_VERSIONS](docs/GAME_VERSIONS.md).
 
-The Windows and Linux executables in v0.1.5 carry the same three lifted builds: `lift116` serves English (1.0.116) and Russian Fargus (1.0.116), `lift_es117` serves Spanish (1.1.117), and `lift_ptbr117` serves Brazilian Portuguese (1.1.117). The installed version selects the active lift, and Linux also maps the lifted MSVCIRT module shared by all four releases.
+The Windows and Linux executables in v0.1.6 carry the same three lifted builds: `lift116` serves English (1.0.116) and Russian Fargus (1.0.116), `lift_es117` serves Spanish (1.1.117), and `lift_ptbr117` serves Brazilian Portuguese (1.1.117). The installed version selects the active lift, and Linux also maps the lifted MSVCIRT module shared by all four releases.
 
 All four versions pass the headless first-frame boot tests on Linux. Full gameplay, interface, audio and input on real Linux hardware still require manual validation. (The earlier published **v0.1.0** Linux AppImage predated this parity fix and ran English and Russian only.)
 
@@ -389,10 +390,12 @@ All four versions pass the headless first-frame boot tests on Linux. Full gamepl
 
 Windows 10 or 11, 64-bit. The Windows program is a 32-bit (x86) host that runs on 64-bit Windows.
 
-1. Download **JurassicParkTrespasserRecompiled-v0.1.5-windows-x86.zip** from the [latest release](https://github.com/saulob/jurassic-park-trespasser-recomp/releases/latest) and extract it into a writable folder.
+1. Download **JurassicParkTrespasserRecompiled-v0.1.6-windows-x86.zip** from the [latest release](https://github.com/saulob/jurassic-park-trespasser-recomp/releases/latest) and extract it into a writable folder.
 2. Run **trespasser_recomp.exe**, keeping `trg-updater.exe` beside it.
 3. On the **Play** page choose **Import Disc Image...** and select your own Trespasser `.iso` disc image, or **Import Existing Installation...** and select the folder of the game you already have (a copy of the disc, or an installation). Both are only read.
 4. When Play says the game is ready, press **PLAY**.
+
+**Updating.** The launcher offers newer releases and installs them in place. If a v0.1.5 launcher refuses to update with "Close the game before installing the update." while no game is running, close every Trespasser window and end any remaining `trespasser_recomp.exe` or `trg-updater.exe` in Task Manager, or extract the new ZIP and copy its files over the same files of your installation folder: `game`, `user_data` and `logs` are not in the package and are kept ([release notes](docs/RELEASE_NOTES_v0.1.6.md#updating-from-an-earlier-version)).
 
 The Windows executable is not code-signed, so SmartScreen may warn on the first start; choose **More info**, then **Run anyway** if you downloaded it from this repository's releases.
 
@@ -410,7 +413,7 @@ The Windows executable is not code-signed, so SmartScreen may warn on the first 
 
 **Steam Deck** support is experimental and uses the same AppImage: add it with **Games > Add a Non-Steam Game to My Library**. It has **not been validated on Steam Deck hardware**, and it is not Steam Deck Verified. See [docs/LINUX.md](docs/LINUX.md) and [docs/LINUX_PARITY.md](docs/LINUX_PARITY.md).
 
-Verified limits on Linux in v0.1.5:
+Verified limits on Linux in v0.1.6:
 
 - Linux support is still experimental, and the Steam Deck has not been validated on physical hardware.
 - The guest keeps its 4:3 presentation, scaled to the window; there is no native True Ultrawide on Linux.
@@ -426,7 +429,7 @@ Verified limits on Linux in v0.1.5:
 - Windows Vulkan is selectable but D3D11 is recommended; the playable host is 32-bit (the 64-bit host is groundwork only).
 - The Windows executable and updater are unsigned.
 
-See the [v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md#known-limitations), the [v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md#known-limitations), the [v0.1.3 release notes](docs/RELEASE_NOTES_v0.1.3.md#known-limitations), the [v0.1.2 release notes](docs/RELEASE_NOTES_v0.1.2.md#known-limitations), the [v0.1.1 release notes](docs/RELEASE_NOTES_v0.1.1.md#known-limitations) and the [v0.1.0 release notes](docs/RELEASE_NOTES_v0.1.0.md#known-issues-and-limitations) for the full list.
+See the [v0.1.6 release notes](docs/RELEASE_NOTES_v0.1.6.md#known-limitations), the [v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md#known-limitations), the [v0.1.4 release notes](docs/RELEASE_NOTES_v0.1.4.md#known-limitations), the [v0.1.3 release notes](docs/RELEASE_NOTES_v0.1.3.md#known-limitations), the [v0.1.2 release notes](docs/RELEASE_NOTES_v0.1.2.md#known-limitations), the [v0.1.1 release notes](docs/RELEASE_NOTES_v0.1.1.md#known-limitations) and the [v0.1.0 release notes](docs/RELEASE_NOTES_v0.1.0.md#known-issues-and-limitations) for the full list.
 
 ## Bug reports
 
@@ -436,20 +439,20 @@ Use the launcher's **Bug Report** page: describe the problem, choose a log and p
 
 Get the published release files from the [latest release](https://github.com/saulob/jurassic-park-trespasser-recomp/releases/latest) page. The Windows port is x86; the Linux build is x86_64.
 
-v0.1.5 release assets:
+v0.1.6 release assets:
 
 | Platform | File | Checksum |
 |---|---|---|
-| Windows 10 / 11 | `JurassicParkTrespasserRecompiled-v0.1.5-windows-x86.zip` | `JurassicParkTrespasserRecompiled-v0.1.5-windows-x86.zip.sha256` |
-| Linux x86_64 / Steam Deck (experimental) | `JurassicParkTrespasserRecompiled-v0.1.5-x86_64.AppImage` | `JurassicParkTrespasserRecompiled-v0.1.5-x86_64.AppImage.sha256` |
+| Windows 10 / 11 | `JurassicParkTrespasserRecompiled-v0.1.6-windows-x86.zip` | `JurassicParkTrespasserRecompiled-v0.1.6-windows-x86.zip.sha256` |
+| Linux x86_64 / Steam Deck (experimental) | `JurassicParkTrespasserRecompiled-v0.1.6-x86_64.AppImage` | `JurassicParkTrespasserRecompiled-v0.1.6-x86_64.AppImage.sha256` |
 
 No game files are in the downloads.
 
 ## Security
 
-SHA-256 checksums for v0.1.5 are published alongside the release artifacts; the per-file table is in the [v0.1.5 release notes](docs/RELEASE_NOTES_v0.1.5.md#checksums). A clean scan is an additional verification step, not an absolute guarantee of safety: verify the SHA-256 values before running a file, and download only from this repository's Releases page.
+SHA-256 checksums for v0.1.6 are published alongside the release artifacts; the per-file table is in the [v0.1.6 release notes](docs/RELEASE_NOTES_v0.1.6.md#checksums). The four final v0.1.6 files (the Windows ZIP, `trespasser_recomp.exe`, `trg-updater.exe` and the Linux AppImage) were checked on VirusTotal by the maintainer and passed: [ZIP](https://www.virustotal.com/gui/file/7bd0560e35e15d81d35813b4850732953405210cf9eb02d4fc3379a1b5f228d3), [EXE](https://www.virustotal.com/gui/file/defada189a0bf426e828db80eb75acb6f92c48d3c02988ed6dcefdbb3392b00b), [updater](https://www.virustotal.com/gui/file/65c2ad96070e8a7952bf6da4ddb79b7f7c43ccd3a87b6d287e6721c4a5ce2472), [AppImage](https://www.virustotal.com/gui/file/24fd35d726787e0b6630ed553b054a81a9d47a431b8b13ef5ff05a9a0d50d6e0). A clean scan is an additional verification step, not an absolute guarantee of safety: verify the SHA-256 values before running a file, and download only from this repository's Releases page. Earlier builds prepared for v0.1.6 were never published; see [RELEASE_SECURITY](docs/RELEASE_SECURITY.md#v016-antivirus-investigation).
 
-For the published **v0.1.0** release, the four files (the Windows ZIP, `trespasser_recomp.exe`, `trg-updater.exe` and the Linux AppImage) were scanned on VirusTotal with no detections: [ZIP](https://www.virustotal.com/gui/file/4b677fb36519f63221ff25dffd5b5a50a250672db56658b07865810649bc1a36), [EXE](https://www.virustotal.com/gui/file/52b4dc10c9da024b1c10ef152615f1235d21301f9bcacf0d1d6f742f91c0d7fd), [updater](https://www.virustotal.com/gui/file/ba019e55a195d234c8f6b02e6f2bc2dc04aeb0df27ac3aa3570c29cb514c4be6), [AppImage](https://www.virustotal.com/gui/file/eb4e8d6308fa41407b503668e59536c387da654baf0ffa87bc88b2e4447856d9). A clean scan is an additional signal, not a guarantee of safety: verify the SHA-256 and download only from this repository. The full v0.1.0 table is in the [v0.1.0 release notes](docs/RELEASE_NOTES_v0.1.0.md#security-and-virustotal); see also [RELEASE_SECURITY](docs/RELEASE_SECURITY.md).
+For the published **v0.1.0** release, the four files (the Windows ZIP, `trespasser_recomp.exe`, `trg-updater.exe` and the Linux AppImage) were scanned on VirusTotal with no detections: [ZIP](https://www.virustotal.com/gui/file/4b677fb36519f63221ff25dffd5b5a50a250672db56658b07865810649bc1a36), [EXE](https://www.virustotal.com/gui/file/52b4dc10c9da024b1c10ef152615f1235d21301f9bcacf0d1d6f742f91c0d7fd), [updater](https://www.virustotal.com/gui/file/ba019e55a195d234c8f6b02e6f2bc2dc04aeb0df27ac3aa3570c29cb514c4be6), [AppImage](https://www.virustotal.com/gui/file/eb4e8d6308fa41407b503668e59536c387da654baf0ffa87bc88b2e4447856d9). A clean scan is an additional signal, not a guarantee of safety: verify the SHA-256 and download only from this repository. The full v0.1.0 table is in the [v0.1.0 release notes](docs/RELEASE_NOTES_v0.1.0.md#security-and-virustotal); See also [RELEASE_SECURITY](docs/RELEASE_SECURITY.md).
 
 ## How it works and building
 

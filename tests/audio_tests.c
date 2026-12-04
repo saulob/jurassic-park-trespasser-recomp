@@ -587,12 +587,26 @@ static void test_wiring(void) {
     char* io = read_text("src/host/io_trace.c");
     char* main_c = read_text("src/host/main.c");
     char* exit_c = read_text("src/host/exit_policy.c");
+    char* env = read_text("src/host/guest_env.c");
     CHECK(platform && !strstr(platform, "SDL audio is not started") && !strstr(platform, "SDL_INIT_AUDIO"), "platform.c no longer claims the system DSound");
     CHECK(io && strstr(io, "audio_is_dsound_library(name)") && strstr(io, "dsound_host_module()"), "the game's LoadLibraryA gets the host's DSound");
     CHECK(io && strstr(io, "shim_GetProcAddress") && strstr(io, "dsound_get_proc_address"), "the game's GetProcAddress gets the host's DirectSoundCreate");
     CHECK(main_c && strstr(main_c, "jpt_dsound_bridge_install(sdl_audio_backend())") && strstr(main_c, "dsound_patch_imports"),
           "main installs the SDL backend through the Windows bridge and patches SMACKW32's imports");
     CHECK(main_c && strstr(main_c, "{ \"GetProcAddress\", shim_GetProcAddress }") && strstr(main_c, "{ \"FreeLibrary\", shim_FreeLibrary }"), "both shims are bound");
+    CHECK(main_c && strstr(main_c, "SetDllDirectoryA(\"\")") && !strstr(main_c, "SetDllDirectoryA(game_dir)"),
+          "the game folder is not on the DLL search path");
+    if (main_c) {
+        const char* load = strstr(main_c, "guest_env_load_original_imports()");
+        const char* bind = strstr(main_c, "native32_bind(JPT_GUEST_IMAGE_BASE");
+        const char* smack = strstr(main_c, "GetModuleHandleA(\"smackw32.dll\")");
+        CHECK(load && bind && smack && load < bind && bind < smack,
+              "SMACKW32 and MSVCIRT load from the game folder by full path before the imports bind");
+    }
+    CHECK(io && strstr(io, "module = guest_env_load_library(name);") && !strstr(io, "module = LoadLibraryA(name);"),
+          "the game's LoadLibraryA takes Processor.dll from the game folder by full path");
+    CHECK(env && strstr(env, "LoadLibraryExA(dll_path, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)") && strstr(env, "host_original_library(name)"),
+          "a disc DLL loads by full path and takes its own imports from the system folder only");
     CHECK(exit_c && strstr(exit_c, "dsound_compat_shutdown();") != NULL, "exit stops the audio");
     if (exit_c) {
         const char* a = strstr(exit_c, "dsound_compat_shutdown();");
@@ -603,6 +617,7 @@ static void test_wiring(void) {
     free(io);
     free(main_c);
     free(exit_c);
+    free(env);
 }
 
 int main(void) {

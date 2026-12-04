@@ -463,7 +463,7 @@ void shim_LoadLibraryA(void) {
         GUEST_RETURN_STDCALL(1);
         return;
     }
-    module = LoadLibraryA(name);
+    module = guest_env_load_library(name);
     report("LoadLibraryA", name, module != NULL, GetLastError());
     g_eax = (uint32_t)(uintptr_t)module;
     GUEST_RETURN_STDCALL(1);
