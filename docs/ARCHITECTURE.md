@@ -73,6 +73,13 @@ result in `st(0)` is moved onto the lifted x87 stack.
 calls a window procedure, a thread start, a `qsort` comparator, an `atexit` handler or a guest
 vtable slot, the fetch faults and `native32` redirects it to the lifted function.
 
+That relies on DEP, which the host never weakens. At start it probes the process (`[dep]` line of the log: the process and
+system policy, whether enabling DEP was needed and accepted, and whether a fetch from a read-write page ran). A process that
+does not enforce DEP (an exploit-protection override, a compatibility layer) would run the original machine code of the
+callback beside the lift and bypass every override. The host then plants a `ud2` at the lifted entries of `.text` through
+`native32_lift_in_native`, and the trap reaches the same lifted body. If those traps cannot all be planted the game does not
+start. Entries a byte apart cannot both carry the two bytes: a lone `ret` gives way, otherwise the later entry does.
+
 **x87.** Lifted code keeps the x87 stack as eight doubles and its own control word, and rounds
 `fistp` by that word. Arithmetic is done in double precision, not in 80-bit or in the 24-bit
 precision the game may select. This is the main known fidelity gap and the first suspect for

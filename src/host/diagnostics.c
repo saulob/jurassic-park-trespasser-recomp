@@ -1,5 +1,6 @@
 /* Fault, dead-end and watchdog reports. The fault report follows sp00nznet/themovies host.c (MIT). */
 #include "guest_abi.h"
+#include "guest_dep.h"
 #include "guest_va.h"
 #include "active_profile.h"
 #include "crash_dump.h"
@@ -122,6 +123,11 @@ static void report_fault(const EXCEPTION_RECORD* r, uint32_t pc, DWORD thread) {
     }
     report_add("\n=== fault 0x%08lX at 0x%08X (%s), thread %lu ===\n", r->ExceptionCode, pc,
                in_range(pc, s_guest_lo, s_guest_hi) ? "guest image, native code" : "lifted code", thread);
+    if (in_range(pc, lift_text_start, lift_text_end)) {
+        char dep[160];
+        guest_dep_describe(dep, sizeof dep);
+        report_add("  the guest's .text is lifted C and is never run as machine code: this fetch ran the original bytes (%s)\n", dep);
+    }
     if (r->ExceptionCode == EXCEPTION_STACK_OVERFLOW) report_add("  host stack overflow\n");
     if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2) {
         ULONG_PTR op = r->ExceptionInformation[0];

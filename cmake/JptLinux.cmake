@@ -92,7 +92,7 @@ add_library(jpt_common_linux STATIC
   src/common/jpt_reg_store.c src/common/jpt_sync.c src/common/jpt_renderer.c src/common/jpt_present_policy.c
   src/common/jpt_render_queue.c src/common/jpt_worker_pool.c src/common/jpt_blob_cache.c src/common/jpt_frame_pacer.c src/common/jpt_perf_policy.c)
 target_include_directories(jpt_common_linux PUBLIC src/common)
-target_sources(jpt_common_linux PRIVATE src/common/jpt_geometry_bridge.c)
+target_sources(jpt_common_linux PRIVATE src/common/jpt_geometry_bridge.c src/common/jpt_guest_dep.c)
 target_compile_options(jpt_common_linux PRIVATE ${JPT_LINUX_WARNINGS} ${JPT_LINUX_COMPAT})
 target_link_libraries(jpt_common_linux PUBLIC SDL3::SDL3-static m)
 
@@ -236,6 +236,7 @@ jpt_linux_test(level_actions_tests SOURCES tests/level_actions_tests.c src/host/
 jpt_linux_test(sync_tests SOURCES tests/sync_tests.c LIBS jpt_common_linux)
 jpt_linux_test(port_tests SOURCES tests/port_tests.c LIBS jpt_common_linux)
 jpt_linux_test(presentation_tests SOURCES tests/presentation_tests.c LIBS jpt_common_linux)
+jpt_linux_test(guest_dep_tests SOURCES tests/guest_dep_tests.c LIBS jpt_common_linux)
 jpt_linux_test(app_identity_tests SOURCES tests/app_identity_tests.c LIBS jpt_common_linux)
 jpt_linux_test(reg_store_tests SOURCES tests/reg_store_tests.c LIBS jpt_common_linux)
 jpt_linux_test(vulkan_policy_tests SOURCES tests/vulkan_policy_tests.c LIBS jpt_vulkan_linux)

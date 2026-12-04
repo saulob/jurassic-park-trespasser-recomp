@@ -38,6 +38,7 @@
 #include "minimap_terrain.h"
 #include "jpt_level_session.h"
 #include "l10n.h"
+#include "guest_dep.h"
 #include "launch_handoff.h"
 #include "level_session.h"
 #include "loading_hd.h"
@@ -584,6 +585,7 @@ static int host_main(int argc, char** argv) {
     int monitor_w = 0, monitor_h = 0, filter, held;
     unsigned anisotropy;
     uint32_t span;
+    guest_dep_state_t dep;
 
     if (!parse_options(argc, argv, &opt)) {
         usage();
@@ -759,6 +761,7 @@ static int host_main(int argc, char** argv) {
     present_set_vsync(cfg.vsync);
     present_set_graphics_card(cfg.graphics_card);
     native32_init();
+    guest_dep_probe(&dep);
     /* Lifted .text always resolves to the same function (an override switches inside its stable entry), so call sites
      * keep it. */
     g_recomp_site_lo = lift_text_start;
@@ -784,6 +787,10 @@ static int host_main(int argc, char** argv) {
     host_log("loader", ".text 0x%08X-0x%08X is data to the CPU: it runs as lifted C",
              lift_text_start, lift_text_end);
     if (!selfmod_init()) return HOST_EXIT_SETUP;
+    if (!guest_dep_arm(&dep)) {
+        host_log("host", "the guest's code would run natively beside the lift: refusing to start");
+        return HOST_EXIT_SETUP;
+    }
 
     guest_registry_init(game_dir, store_dir, user.saves_dir);
     io_trace_user_dir(user.saves_dir);

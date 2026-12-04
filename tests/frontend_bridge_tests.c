@@ -211,6 +211,7 @@ int guest_override_install(uint32_t va, recomp_func_t replacement, recomp_func_t
 static int g_hardware = 1;
 int d3dr_hardware(void) { return g_hardware; }
 int guest_display_built(void) { return 1; }
+uint32_t guest_persist(uint32_t size) { return (uint32_t)(uintptr_t)calloc(1, size ? size : 1); }
 int guest_ui_probe(guest_ui_view_t* out) { return (void)out, 0; }
 int guest_host_path(const char* guest_path, char* out, size_t cap) { return snprintf(out, cap, "%s", guest_path) > 0; }
 jpt_level_source_t level_session_source(const char* scene) { return (void)scene, JPT_SOURCE_RETAIL; }

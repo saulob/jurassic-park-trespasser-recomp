@@ -237,6 +237,7 @@ Add-Python $s @(
     , @('test_stable_entries.py', 'stable-entry renaming and check')
     , @('test_guest_module_lift.py', 'lifted guest DLL (MSVCIRT): config and manifest facts, sorted prefixed table, every jump target a lifted entry, no symbol collision, every code export and every code address held in its data lifted, no TLS, no forwarders')
     , @('test_selfmod_lift.py', 'lifted SelfMod: range, 46 entries equal to the executable, dispatch coverage of every lifted caller, cross-range calls, 44 patch sites as guest loads, nothing unlifted')
+    , @('test_guest_dep_entries.py', 'ud2 entry traps over the dispatch tables of all three lifts: every entry in .text, the entries left untrapped pinned and shown reachable only from lifted code in each guest image')
     , @('test_linux_artifact.py', 'the Linux artifact: deterministic source fingerprint, self-check against sources and contract, atomic staging that keeps the last validated binary, one canonical path')
     , @('test_linux_native_rules.py', 'Linux host source rules: no native x86 execution or executable mapping, no guest address used as a host pointer')
     , @('test_override_installs.py', 'every literal override install is a listed stable entry')
@@ -250,6 +251,8 @@ Add-Suite $s 'script' 'tests\link_recovery_tests.ps1' 'tools\_link_recovery.ps1 
 $s = 'Platform'
 Add-Exes $s @(
     , @('presentation_tests', 'window presentation: pending screen committed with the first frame of its generation, Auto window follows the game shape only then, fixed size never, mouse mapping, DPI, degenerate sizes', 100)
+    , @('native32_dep_tests', 'the real native32 interception on a fake guest module: DEP-trapped callbacks, the ud2 entry trap on executable pages, arguments, return values, registers, stack, repeated calls, native SelfMod-style callers, arming that cannot be established', 30)
+    , @('guest_dep_tests', 'ud2 entry traps for a process without DEP: entries planned inside .text without overlap, the DEP probe against the process state', 20)
     , @('platform_tests', 'SDL 3.4.20 contract, single init and quit, window adoption, relative mouse policy, focus, recapture, DirectSound and A3D policy', 500)
     , @('app_identity_tests', 'SDL application metadata identifier and embedded 256x256 window icon on SDL dummy video driver', 10)
     , @('hotkey_tests', 'the port hotkey table both hosts read: F2 to F12, Ctrl+F11 reaching the game, Ctrl+F12 geometry, Alt+F4, repeats, modifiers and the Quick keys winning over the table', 40)

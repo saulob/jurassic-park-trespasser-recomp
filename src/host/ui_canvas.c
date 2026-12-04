@@ -103,12 +103,21 @@ static int scaling_wanted(uint32_t* screen_w, uint32_t* screen_h) {
 }
 
 int ui_canvas_present_held(void) {
+    static jpt_present_hold_t hold;
+    static unsigned s_hold_logs;
     uint32_t screen_w = 0, screen_h = 0;
     guest_ui_view_t view;
-    int menu;
-    if (s_in_frame) return 0;
+    int menu, held;
+    if (s_in_frame) {
+        jpt_present_hold_step(&hold, 0, 1, 0);
+        return 0;
+    }
     menu = scaling_wanted_for(&screen_w, &screen_h, &view);
-    return ui_present_held(s_in_frame, menu, view.kind);
+    held = jpt_present_hold_step(&hold, ui_present_held(0, menu, view.kind), 0, GetTickCount64());
+    if (hold.released_now && s_hold_logs++ < 3)
+        host_log("ui", "menu frames are presented outside the UI frame (window in front kind %d): the hold on them is "
+                 "released so the menu keeps updating", (int)view.kind);
+    return held;
 }
 
 static void clear_canvas(void) {

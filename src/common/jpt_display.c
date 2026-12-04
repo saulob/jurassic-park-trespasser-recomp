@@ -358,6 +358,25 @@ void jpt_present_succeeded(jpt_present_failure_t* f) {
     if (f) memset(f, 0, sizeof *f);
 }
 
+int jpt_present_hold_step(jpt_present_hold_t* h, int rule_holds, int in_ui_frame, unsigned long long now_ms) {
+    if (!h) return 0;
+    h->released_now = 0;
+    if (in_ui_frame || !rule_holds) {
+        h->held = 0;
+        h->released = 0;
+        return 0;
+    }
+    if (h->released) return 0;
+    if (!h->held) h->since_ms = now_ms;
+    if (h->held >= JPT_PRESENT_HOLD_MAX_PRESENTS && now_ms - h->since_ms >= JPT_PRESENT_HOLD_MAX_MS) {
+        h->released = 1;
+        h->released_now = 1;
+        return 0;
+    }
+    h->held++;
+    return 1;
+}
+
 jpt_size_t jpt_fit_window(jpt_size_t client, int frame_w, int frame_h, int work_w, int work_h) {
     long long fit_w = (long long)work_w - frame_w, fit_h = (long long)work_h - frame_h;
     if (client.width <= 0 || client.height <= 0 || fit_w <= 0 || fit_h <= 0) return client;

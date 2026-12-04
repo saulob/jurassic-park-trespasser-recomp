@@ -177,6 +177,23 @@ void jpt_present_failed(jpt_present_failure_t* f, unsigned long long window, int
                         unsigned long long now_ms);
 void jpt_present_succeeded(jpt_present_failure_t* f);
 
+/* A present held back because it would show a blank frame between two menu frames is only right while the UI frame keeps
+ * running between the held presents. After this many held presents and this long with no UI frame in between, the menu
+ * is being drawn outside the UI frame, and holding would freeze its picture: the presents are shown until a UI frame, or
+ * a present the rule does not hold, starts over. */
+#define JPT_PRESENT_HOLD_MAX_PRESENTS 16u
+#define JPT_PRESENT_HOLD_MAX_MS 500u
+
+typedef struct {
+    unsigned held;
+    unsigned long long since_ms;
+    int released;     /* the hold was given up and stays off until it starts over */
+    int released_now; /* set by the step that gave it up */
+} jpt_present_hold_t;
+
+/* 1 when this present stays held. */
+int jpt_present_hold_step(jpt_present_hold_t* h, int rule_holds, int in_ui_frame, unsigned long long now_ms);
+
 typedef struct {
     const char* key;
     int width, height; /* 0x0 for auto */

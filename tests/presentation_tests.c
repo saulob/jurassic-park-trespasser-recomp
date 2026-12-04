@@ -878,6 +878,122 @@ static void test_present_retry_backoff(void) {
     CHECK(f.window == 0 && f.attempts == 0 && jpt_present_retry_due(&f, 1, 1920, 1080, 1, 2500));
 }
 
+/* The menu held outside the UI frame, as when the game draws and flips from its window procedure: the picture froze. */
+static void test_menu_hold_gives_up_outside_the_ui_frame(void) {
+    jpt_present_hold_t h;
+    unsigned long long now = 1000;
+    unsigned held = 0;
+    memset(&h, 0, sizeof h);
+    for (int i = 0; i < 300; i++, now += 16)
+        if (jpt_present_hold_step(&h, 1, 0, now)) held++;
+    CHECK(held == 32); /* 500 ms of 16 ms presents */
+    CHECK(h.released);
+    CHECK(!jpt_present_hold_step(&h, 1, 0, now));
+    CHECK(!h.released_now);
+}
+
+static void test_menu_hold_survives_the_blank_flips_of_a_modal(void) {
+    jpt_present_hold_t h;
+    memset(&h, 0, sizeof h);
+    for (unsigned i = 0; i < 3; i++) CHECK(jpt_present_hold_step(&h, 1, 0, 1000 + i));
+    CHECK(!h.released);
+    CHECK(!jpt_present_hold_step(&h, 1, 1, 1100)); /* the UI frame presents */
+    for (unsigned i = 0; i < 3; i++) CHECK(jpt_present_hold_step(&h, 1, 0, 1200 + i));
+}
+
+static void test_menu_hold_needs_both_the_count_and_the_time(void) {
+    jpt_present_hold_t h;
+    memset(&h, 0, sizeof h);
+    for (unsigned i = 0; i < JPT_PRESENT_HOLD_MAX_PRESENTS + 8u; i++) CHECK(jpt_present_hold_step(&h, 1, 0, 5000 + i));
+    CHECK(!h.released);
+    memset(&h, 0, sizeof h);
+    CHECK(jpt_present_hold_step(&h, 1, 0, 5000));
+    CHECK(jpt_present_hold_step(&h, 1, 0, 5000 + 10 * JPT_PRESENT_HOLD_MAX_MS));
+    CHECK(!h.released);
+}
+
+static void test_menu_hold_starts_over_after_a_ui_frame_or_another_present(void) {
+    jpt_present_hold_t h;
+    unsigned long long now = 0;
+    memset(&h, 0, sizeof h);
+    for (int i = 0; i < 200; i++, now += 16) jpt_present_hold_step(&h, 1, 0, now);
+    CHECK(h.released);
+    CHECK(!jpt_present_hold_step(&h, 1, 1, now)); /* a UI frame */
+    CHECK(!h.released);
+    CHECK(jpt_present_hold_step(&h, 1, 0, now + 16));
+    for (int i = 0; i < 200; i++, now += 16) jpt_present_hold_step(&h, 1, 0, now);
+    CHECK(h.released);
+    CHECK(!jpt_present_hold_step(&h, 0, 0, now)); /* a video or loading present the rule never holds */
+    CHECK(!h.released);
+    CHECK(!jpt_present_hold_step(NULL, 1, 0, now));
+}
+
+/* What the window shows while the hold runs and after it gives up: the last frame, then a new one, never black. */
+static void test_menu_hold_shows_the_last_frame_then_a_new_one_never_black(void) {
+    jpt_surface_t s;
+    jpt_present_hold_t h;
+    unsigned long long now = 0;
+    int released_at = -1;
+    memset(&h, 0, sizeof h);
+    jpt_surface_window_created(&s);
+    jpt_surface_target_created(&s);
+    jpt_surface_frame_presented(&s);
+    for (int i = 0; i < 100; i++, now += 16) {
+        int held = jpt_present_hold_step(&h, 1, 0, now);
+        jpt_surface_source_t shown = jpt_surface_shown(&s, 1, held);
+        CHECK(shown != JPT_SURFACE_BLACK && jpt_surface_source_allowed(shown));
+        CHECK(held ? shown == JPT_SURFACE_LAST_FRAME : shown == JPT_SURFACE_NEW_FRAME);
+        if (!held && released_at < 0) released_at = i;
+        if (!held) jpt_surface_frame_presented(&s);
+        CHECK(!jpt_surface_paints_black(&s));
+    }
+    CHECK(released_at == 32);
+}
+
+/* A device recreation drops the target: nothing stale is shown for it, and the new device is not held. */
+static void test_menu_hold_does_not_carry_a_stale_frame_over_a_device_recreation(void) {
+    jpt_surface_t s;
+    jpt_present_hold_t h;
+    memset(&h, 0, sizeof h);
+    jpt_surface_window_created(&s);
+    jpt_surface_target_created(&s);
+    jpt_surface_frame_presented(&s);
+    for (int i = 0; i < 5; i++) CHECK(jpt_present_hold_step(&h, 1, 0, 100 + i));
+    jpt_surface_target_lost(&s);
+    CHECK(jpt_surface_shown(&s, 1, 1) == JPT_SURFACE_BLACK);
+    jpt_surface_target_created(&s);
+    CHECK(!jpt_present_hold_step(&h, 1, 1, 200)); /* the first UI frame on the new device */
+    CHECK(jpt_surface_shown(&s, 1, 0) == JPT_SURFACE_NEW_FRAME);
+}
+
+/* Menu, video, loading screen, menu: the video and the loading window are never held, and each menu starts the count over. */
+static void test_menu_hold_restarts_across_video_and_loading(void) {
+    jpt_present_hold_t h;
+    unsigned long long now = 0;
+    memset(&h, 0, sizeof h);
+    for (int i = 0; i < 40; i++, now += 16) jpt_present_hold_step(&h, 1, 0, now);
+    CHECK(h.released);
+    for (int i = 0; i < 60; i++, now += 16) CHECK(!jpt_present_hold_step(&h, 0, 0, now)); /* the video */
+    CHECK(!h.released);
+    for (int i = 0; i < 60; i++, now += 16) CHECK(!jpt_present_hold_step(&h, 0, 0, now)); /* the loading window */
+    for (int i = 0; i < 3; i++, now += 16) CHECK(jpt_present_hold_step(&h, 1, 0, now));   /* the next DoModal flips */
+    CHECK(!jpt_present_hold_step(&h, 1, 1, now));
+}
+
+/* The hold looks at presents, never at sizes: 4K at 300% DPI with a window of another shape holds and releases alike. */
+static void test_menu_hold_is_independent_of_the_sizes(void) {
+    jpt_presentation_t p;
+    jpt_present_hold_t h;
+    unsigned long long now = 0;
+    unsigned held = 0;
+    memset(&h, 0, sizeof h);
+    jpt_presentation_init(&p, 0);
+    jpt_presentation_set_host(&p, 1920, 1440);
+    jpt_presentation_request_guest(&p, 3840, 2160, 1);
+    for (int i = 0; i < 80; i++, now += 16) held += (unsigned)jpt_present_hold_step(&h, 1, 0, now);
+    CHECK(held == 32 && h.released);
+}
+
 int main(void) {
     test_four_by_three_in_widescreen_hosts();
     test_other_shapes();
@@ -926,6 +1042,14 @@ int main(void) {
     test_guest_raster_bounds();
     test_menu_press_on_the_canvas();
     test_present_retry_backoff();
+    test_menu_hold_gives_up_outside_the_ui_frame();
+    test_menu_hold_survives_the_blank_flips_of_a_modal();
+    test_menu_hold_needs_both_the_count_and_the_time();
+    test_menu_hold_starts_over_after_a_ui_frame_or_another_present();
+    test_menu_hold_shows_the_last_frame_then_a_new_one_never_black();
+    test_menu_hold_does_not_carry_a_stale_frame_over_a_device_recreation();
+    test_menu_hold_restarts_across_video_and_loading();
+    test_menu_hold_is_independent_of_the_sizes();
     printf("presentation_tests: %d checks, %d failures\n", s_checks, s_failures);
     return s_failures ? 1 : 0;
 }

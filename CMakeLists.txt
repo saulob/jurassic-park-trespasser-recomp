@@ -179,6 +179,9 @@ set(HOST_SOURCES
   src/host/scene_options.c
   src/host/terrain_shadows.c
   src/host/skip_intro.c
+  src/host/guest_dep.c
+  src/host/dep_arm.c
+  src/host/dep_probe.c
   src/host/host_input.c
   src/host/debug_menu_policy.c
   src/host/debug_menu_layout.c
@@ -277,7 +280,7 @@ add_library(jpt_common STATIC src/common/jpt_hash.c src/common/jpt_game_version.
   src/common/jpt_render_queue.c src/common/jpt_worker_pool.c src/common/jpt_blob_cache.c src/common/jpt_frame_pacer.c src/common/jpt_perf_policy.c src/common/jpt_prompt_text.c src/common/jpt_monitors.c src/common/jpt_user_data.c src/common/jpt_port.c src/common/jpt_l10n.c src/common/jpt_tr.c src/common/jpt_fs_win.c
   src/common/jpt_custom_level.c src/common/jpt_endgame.c src/common/jpt_sky.c src/common/jpt_picture.c src/common/jpt_lit.c src/common/jpt_texhw.c src/common/jpt_szdd.c src/common/jpt_scene.c src/common/jpt_level_features.c src/common/jpt_level_compat.c src/common/jpt_content_exclusion.c src/common/jpt_alloc.c src/common/jpt_groff.c src/common/jpt_level_world.c src/common/jpt_save.c src/common/jpt_level_gate.c src/common/jpt_video_subtitles.c src/common/jpt_level_session.c src/common/jpt_launch_handoff.c)
 target_include_directories(jpt_common PUBLIC src/common)
-target_sources(jpt_common PRIVATE src/common/jpt_geometry_bridge.c)
+target_sources(jpt_common PRIVATE src/common/jpt_geometry_bridge.c src/common/jpt_guest_dep.c)
 target_link_libraries(jpt_common PUBLIC d3d11 dxgi dxguid)
 target_compile_options(jpt_common PRIVATE /W4)
 target_compile_definitions(jpt_common PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -763,6 +766,21 @@ add_executable(presentation_tests EXCLUDE_FROM_ALL tests/presentation_tests.c sr
 target_include_directories(presentation_tests PRIVATE src/common)
 target_compile_options(presentation_tests PRIVATE /W3)
 target_compile_definitions(presentation_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+# The ud2 entry traps of a process without DEP and the probe that decides them (headless):
+#   ninja -C <build dir> guest_dep_tests && guest_dep_tests.exe
+add_executable(guest_dep_tests EXCLUDE_FROM_ALL tests/guest_dep_tests.c src/common/jpt_guest_dep.c src/host/dep_probe.c)
+target_include_directories(guest_dep_tests PRIVATE src/common src/host)
+target_compile_options(guest_dep_tests PRIVATE /W3)
+target_compile_definitions(guest_dep_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+# The ud2 entry traps over the real pcrecomp native32 interception, on a fake guest module (headless):
+#   ninja -C <build dir> native32_dep_tests && native32_dep_tests.exe
+add_executable(native32_dep_tests EXCLUDE_FROM_ALL tests/native32_dep_tests.c src/host/dep_arm.c src/host/dep_probe.c
+  src/common/jpt_guest_dep.c ${PCRECOMP_SOURCES})
+target_include_directories(native32_dep_tests PRIVATE src/common src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
+target_compile_options(native32_dep_tests PRIVATE /W3)
+target_compile_definitions(native32_dep_tests PRIVATE _CRT_SECURE_NO_WARNINGS RECOMP_FLAT_MEMORY RECOMP_LOCAL_REGS
+  RECOMP_ICALL_SITE_RANGE ${TRESPASSER_X87_MODEL})
+target_link_libraries(native32_dep_tests PRIVATE kernel32 user32)
 # The SDL3 platform layer's decisions (mouse motion after recaptures, message routing past SDL, SDL's lifetime, hotkeys,
 # controller hotplug) and where the host starts, pumps and stops SDL (headless, no SDL):
 #   ninja -C <build dir> platform_tests && platform_tests.exe
