@@ -26,17 +26,7 @@ int debug_menu_blocks_gameplay(void);
 /* The game's modal UI loop, after the gamepad: requested actions run here. */
 void debug_menu_ui_loop(void);
 
-/* DEBUG_SAULO: the keys of the two original shortcuts (Ctrl+F11, Ctrl+Shift+Q+W) as the host decided them. held is the
- * keyboard as the game's own GetKeyState and GetAsyncKeyState read it. */
-#define DM_HELD_CTRL 0x01u
-#define DM_HELD_SHIFT 0x02u
-#define DM_HELD_Q 0x04u
-#define DM_HELD_ALT 0x08u
-#define DM_HELD_ASYNC_CTRL 0x10u
-#define DM_HELD_ASYNC_SHIFT 0x20u
-#define DM_HELD_ASYNC_Q 0x40u
 void debug_menu_console_backing(uint32_t source);
-void debug_menu_key_note(unsigned vk, int down, int repeat, unsigned held, const char* decision);
 
 /* 1 when the game must not see this key; vk is a Windows virtual-key code. */
 int debug_menu_key_event(unsigned vk, int down, int repeat, int shift, int control);

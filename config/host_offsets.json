@@ -1818,6 +1818,62 @@
    }
   },
   {
+   "file": "src/host/console_cheats.c",
+   "name": "GAMEWND_KEY_SLOT",
+   "value": "0x34",
+   "struct": "CGameWnd",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CGameWnd vtable: slot 13 holds a function matched by its code in both builds"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CGameWnd vtable: slot 13 holds a function matched by its code in both builds"
+   }
+  },
+  {
+   "file": "src/host/console_cheats.c",
+   "name": "GAMEWND_CONSOLE",
+   "value": "0x38",
+   "struct": "CGameWnd",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CGameWnd+CUIWnd+CUICtrlCallback: 99 functions, 0 without a counterpart; +0x38 used by 7 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CGameWnd+CUIWnd+CUICtrlCallback: 99 functions, 0 without a counterpart; +0x38 used by 7 identical functions"
+   }
+  },
+  {
+   "file": "src/host/console_cheats.c",
+   "name": "EDIT_GET_TEXT",
+   "value": "0x6C",
+   "struct": "CUIEditbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox vtable: slot 27 holds a function matched by its code in both builds"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox vtable: slot 27 holds a function matched by its code in both builds"
+   }
+  },
+  {
+   "file": "src/host/console_cheats.c",
+   "name": "SORT_METHOD",
+   "value": "0x48",
+   "struct": "RenderSettings",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "RenderSettings: 2 functions, 0 without a counterpart; +0x48 used by 1 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "RenderSettings: 2 functions, 0 without a counterpart; +0x48 used by 1 identical functions"
+   }
+  },
+  {
    "file": "src/host/cpu_polygons.c",
    "name": "RASTER_SURFACE",
    "value": "0x4C",
@@ -2022,6 +2078,174 @@
    "ptbr-117": {
     "status": "not_guest",
     "evidence": "HOST_CONSTANT: a key code, a Win32 message, a control-word mask, a host render-state bit or a host buffer size: not a guest structure offset"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "GAMEWND_CONSOLE",
+   "value": "0x38",
+   "struct": "CGameWnd",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CGameWnd+CUIWnd+CUICtrlCallback: 99 functions, 0 without a counterpart; +0x38 used by 7 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CGameWnd+CUIWnd+CUICtrlCallback: 99 functions, 0 without a counterpart; +0x38 used by 7 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "EDIT_RECT",
+   "value": "0x10",
+   "struct": "CUIEditbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox+CUICtrl: 60 functions, 0 without a counterpart; +0x10 used by 14 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox+CUICtrl: 60 functions, 0 without a counterpart; +0x10 used by 14 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "EDIT_RASTER",
+   "value": "0x30",
+   "struct": "CUIEditbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox+CUICtrl: 60 functions, 0 without a counterpart; +0x30 used by 3 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox+CUICtrl: 60 functions, 0 without a counterpart; +0x30 used by 3 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "EDIT_FONT_HEIGHT",
+   "value": "0x48",
+   "struct": "CUIEditbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox+CUICtrl: 60 functions, 0 without a counterpart; +0x48 used by 1 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox+CUICtrl: 60 functions, 0 without a counterpart; +0x48 used by 1 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "EDIT_FONT",
+   "value": "0x50",
+   "struct": "CUIEditbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox+CUICtrl: 60 functions, 0 without a counterpart; +0x50 used by 2 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUIEditbox+CUICtrl: 60 functions, 0 without a counterpart; +0x50 used by 2 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "SCREEN_DISPLAY_WIDTH",
+   "value": "0x7C",
+   "struct": "CRasterWin",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CRasterWin+CRasterVid+CRaster: 147 functions, 1 without a counterpart; +0x7c used by 5 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CRasterWin+CRasterVid+CRaster: 147 functions, 0 without a counterpart; +0x7c used by 5 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "SCREEN_DISPLAY_HEIGHT",
+   "value": "0x80",
+   "struct": "CRasterWin",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CRasterWin+CRasterVid+CRaster: 147 functions, 1 without a counterpart; +0x80 used by 5 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CRasterWin+CRasterVid+CRaster: 147 functions, 0 without a counterpart; +0x80 used by 5 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "RASTER_WIDTH",
+   "value": "0x8",
+   "struct": "CRaster",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 1 without a counterpart; +0x8 used by 45 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 0 without a counterpart; +0x8 used by 46 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "RASTER_HEIGHT",
+   "value": "0xC",
+   "struct": "CRaster",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 1 without a counterpart; +0xc used by 26 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 0 without a counterpart; +0xc used by 27 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "RASTER_BPP",
+   "value": "0x10",
+   "struct": "CRaster",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 1 without a counterpart; +0x10 used by 25 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 0 without a counterpart; +0x10 used by 26 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "RASTER_PITCH",
+   "value": "0x14",
+   "struct": "CRaster",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 1 without a counterpart; +0x14 used by 20 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 0 without a counterpart; +0x14 used by 21 identical functions"
+   }
+  },
+  {
+   "file": "src/host/debug_menu.c",
+   "name": "RASTER_BITS",
+   "value": "0x18",
+   "struct": "CRaster",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 1 without a counterpart; +0x18 used by 23 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CRaster+CRasterBase+CRefObj: 93 functions, 0 without a counterpart; +0x18 used by 24 identical functions"
    }
   },
   {
@@ -4142,6 +4366,20 @@
   },
   {
    "file": "src/host/level_actions.c",
+   "name": "INSTANCE_NAME_ID",
+   "value": "0x2C",
+   "struct": "CInstance",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CInstance+CPartition+CFetchable: 141 functions, 0 without a counterpart; +0x2c used by 4 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CInstance+CPartition+CFetchable: 141 functions, 0 without a counterpart; +0x2c used by 4 identical functions"
+   }
+  },
+  {
+   "file": "src/host/level_actions.c",
    "name": "INFO_FLAGS",
    "value": "0x4",
    "struct": "CInfo",
@@ -4781,6 +5019,118 @@
    "ptbr-117": {
     "status": "unmoved",
     "evidence": "CUIProgressBar+CUICtrl: 45 functions, 0 without a counterpart; +0x30 used by 4 identical functions"
+   }
+  },
+  {
+   "file": "src/host/loading_hd.c",
+   "name": "TEXT_SHADOW_COLOR",
+   "value": "0x34",
+   "struct": "CUITextbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x34 used by 2 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x34 used by 2 identical functions"
+   }
+  },
+  {
+   "file": "src/host/loading_hd.c",
+   "name": "TEXT_SHADOW_OFFSET",
+   "value": "0x38",
+   "struct": "CUITextbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x38 used by 3 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x38 used by 3 identical functions"
+   }
+  },
+  {
+   "file": "src/host/loading_hd.c",
+   "name": "TEXT_DT",
+   "value": "0x3C",
+   "struct": "CUITextbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x3c used by 3 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x3c used by 3 identical functions"
+   }
+  },
+  {
+   "file": "src/host/loading_hd.c",
+   "name": "TEXT_SHADOW",
+   "value": "0x40",
+   "struct": "CUITextbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x40 used by 3 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x40 used by 3 identical functions"
+   }
+  },
+  {
+   "file": "src/host/loading_hd.c",
+   "name": "TEXT_POINTS",
+   "value": "0x4E",
+   "struct": "CUITextbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x4e used by 1 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x4e used by 1 identical functions"
+   }
+  },
+  {
+   "file": "src/host/loading_hd.c",
+   "name": "TEXT_WEIGHT",
+   "value": "0x50",
+   "struct": "CUITextbox",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x50 used by 1 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUITextbox+CUICtrl: 65 functions, 0 without a counterpart; +0x50 used by 1 identical functions"
+   }
+  },
+  {
+   "file": "src/host/loading_hd.c",
+   "name": "STATIC_TRANSPARENT",
+   "value": "0x20",
+   "struct": "CUIStatic",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUIStatic+CUICtrl: 45 functions, 0 without a counterpart; +0x20 used by 3 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUIStatic+CUICtrl: 45 functions, 0 without a counterpart; +0x20 used by 3 identical functions"
+   }
+  },
+  {
+   "file": "src/host/loading_hd.c",
+   "name": "STATIC_IMAGE",
+   "value": "0x24",
+   "struct": "CUIStatic",
+   "es-117": {
+    "status": "unmoved",
+    "evidence": "CUIStatic+CUICtrl: 45 functions, 0 without a counterpart; +0x24 used by 4 identical functions"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "evidence": "CUIStatic+CUICtrl: 45 functions, 0 without a counterpart; +0x24 used by 4 identical functions"
    }
   },
   {
@@ -8496,9 +8846,9 @@
    "value": "0x4",
    "literal": true,
    "lines": [
-    373,
-    478,
-    479
+    400,
+    505,
+    506
    ],
    "struct": "SInput",
    "es-117": {
@@ -8516,7 +8866,7 @@
    "value": "0x8",
    "literal": true,
    "lines": [
-    374
+    401
    ],
    "struct": "SInput",
    "es-117": {
@@ -8534,7 +8884,7 @@
    "value": "0xC",
    "literal": true,
    "lines": [
-    375
+    402
    ],
    "struct": "SInput",
    "es-117": {
@@ -8552,7 +8902,7 @@
    "value": "0x10",
    "literal": true,
    "lines": [
-    376
+    403
    ],
    "struct": "SInput",
    "es-117": {
@@ -8791,7 +9141,7 @@
    "value": "0x4",
    "literal": true,
    "lines": [
-    120
+    123
    ],
    "es-117": {
     "status": "unmoved",
@@ -8852,7 +9202,8 @@
    "value": "0x4",
    "literal": true,
    "lines": [
-    1128
+    1180,
+    1275
    ],
    "es-117": {
     "status": "unmoved",
@@ -8862,6 +9213,25 @@
    "ptbr-117": {
     "status": "unmoved",
     "value": "0x4",
+    "evidence": "port: the 6 guest functions level_actions.c overrides are byte-identical, so is what they read"
+   }
+  },
+  {
+   "file": "src/host/level_actions.c",
+   "name": "@0x8",
+   "value": "0x8",
+   "literal": true,
+   "lines": [
+    1276
+   ],
+   "es-117": {
+    "status": "unmoved",
+    "value": "0x8",
+    "evidence": "port: the 6 guest functions level_actions.c overrides are byte-identical, so is what they read"
+   },
+   "ptbr-117": {
+    "status": "unmoved",
+    "value": "0x8",
     "evidence": "port: the 6 guest functions level_actions.c overrides are byte-identical, so is what they read"
    }
   },
@@ -9714,7 +10084,7 @@
    "value": "0x4",
    "literal": true,
    "lines": [
-    193
+    201
    ],
    "es-117": {
     "status": "unmoved",
@@ -9733,7 +10103,7 @@
    "value": "0x8",
    "literal": true,
    "lines": [
-    194
+    202
    ],
    "es-117": {
     "status": "unmoved",
@@ -9752,7 +10122,7 @@
    "value": "0xC",
    "literal": true,
    "lines": [
-    194
+    202
    ],
    "es-117": {
     "status": "unmoved",
@@ -9771,7 +10141,7 @@
    "value": "0x10",
    "literal": true,
    "lines": [
-    214
+    222
    ],
    "es-117": {
     "status": "unmoved",

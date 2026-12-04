@@ -220,12 +220,19 @@ static struct {
     jpt_geometry_packet_t packet;
     jpt_geometry_stats_t stats;
     float hit;
-    int enabled, pending, accepted, submitted, chord_seen;
+    int allowed, enabled, pending, accepted, submitted, chord_seen;
     unsigned uploads, draw_notices, generation, age;
     uint32_t selected, chord_ms;
 } s_geometry;
 
 int jpt_geometry_enabled(void) { return s_geometry.enabled; }
+
+void jpt_geometry_allow(int allowed) {
+    s_geometry.allowed = allowed != 0;
+    if (!s_geometry.allowed && s_geometry.enabled) jpt_geometry_toggle();
+}
+
+int jpt_geometry_allowed(void) { return s_geometry.allowed; }
 
 int jpt_geometry_toggle(void) {
     s_geometry.enabled = !s_geometry.enabled;

@@ -142,9 +142,8 @@ port's F10 Cheats menu, which is unchanged.
   (in a level, use F10's Level Select). It is the original level selection,
   not F10's numbered Level Select. A scene of a package the project does not support is never listed.
 
-Ctrl+F12 is a diagnostic of the port (geometry, hardware renderers only). Both shortcuts are restored from the game's own code
-and have not been validated in a running game yet; temporary log lines marked `DEBUG_SAULO` follow their keys, the console, Direct
-Load and the scene listing.
+Both shortcuts are restored from the game's own code. Ctrl+F12 does nothing in a player build: the port takes the key and passes
+it to neither the game nor its own geometry diagnostic, which only the automated tests enable.
 
 #### Console commands
 

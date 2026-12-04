@@ -9,7 +9,7 @@ Statuses: **PASS** is proved by suites that exist and passed in the run. **WINDO
 (justified)** name a platform-specific implementation and say why. **MISSING (blocked)** is a gap with a reason; no global
 feature may have one.
 
-209 features. 157 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
+210 features. 158 PASS / PASS; 30 PASS / WINDOWS ONLY (justified); 22 LINUX ONLY (justified) / PASS.
 
 | Feature | Scope | Windows | Linux | Windows evidence | Linux evidence | Justification |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -21,6 +21,7 @@ feature may have one.
 | `x64-groundwork` | global | PASS | PASS | `x64_tests` | `x64_tests` | - |
 | `guest-modules` | global | PASS | PASS | `test_guest_module_lift.py` | `test_guest_module_lift.py`, `linux_module_tests` | - |
 | `lifted-selfmod` | global | PASS | PASS | `test_selfmod_lift.py` | `test_selfmod_lift.py` | - |
+| `guest-entry-traps` | global | PASS | PASS | `guest_dep_tests`, `test_guest_dep_entries.py`, `native32_dep_tests` | `guest_dep_tests`, `test_guest_dep_entries.py` | - |
 | `no-native-x86` | global | PASS | PASS | `test_linux_native_rules.py` | `test_linux_native_rules.py` | - |
 | `x87-runtime` | windows | PASS | WINDOWS ONLY (justified) | `x87_tests` | - | the x87 ring is validated against pcrecomp's flat 32-bit model; the Linux host runs the lifted code through the 64-bit runtime of its own call spine |
 | `filesystem` | global | PASS | PASS | `host_tests`, `patch117_tests` | `linux_hle_tests`, `linux_paths_tests` | - |
@@ -196,7 +197,7 @@ feature may have one.
 | `original-console-level-select` | global | PASS | PASS | `original_cheats_tests`, `menu_nav_tests`, `debug_menu_tests` | `original_cheats_tests`, `linux_overrides_tests`, `linux_features_tests` | - |
 | `level-select-numbers` | global | PASS | PASS | `debug_menu_tests` | `linux_panel_tests` | - |
 | `bug-report` | global | PASS | PASS | `bug_report_tests`, `test_player_polish.py`, `worker_script_tests.ps1`, `bug report worker` | `bug_report_tests`, `test_player_polish.py` | - |
-| `auto-update` | global | PASS | PASS | `update_tests`, `update_network_tests`, `update_helper_tests`, `test_player_polish.py` | `update_tests`, `update_network_tests`, `test_player_polish.py` | - |
+| `auto-update` | global | PASS | PASS | `update_tests`, `process_probe_tests`, `update_network_tests`, `update_helper_tests`, `test_player_polish.py` | `update_tests`, `process_probe_tests`, `update_network_tests`, `test_player_polish.py` | - |
 | `windows-release-package` | windows | PASS | WINDOWS ONLY (justified) | `tools/test-release-check.ps1`, `test_player_polish.py`, `update_tests`, `build_script_tests.ps1` | - | the Linux release is the AppImage, packaged by its own branch |
 | `steam-deck-appimage` | linux | LINUX ONLY (justified) | PASS | - | `test_linux_parity.py`, `test_linux_packaging.py` | Steam Deck runs the native Linux x86_64 AppImage build |
 | `steam-deck-controller` | linux | LINUX ONLY (justified) | PASS | - | `linux_launcher_tests`, `linux_gamepad_tests`, `test_linux_parity.py` | Steam Deck gamepad-only launcher flow targets the Linux build; Windows keeps its native file dialog |
@@ -205,7 +206,7 @@ feature may have one.
 | `steam-deck-paths` | linux | LINUX ONLY (justified) | PASS | - | `linux_paths_tests`, `port_tests`, `test_linux_packaging.py` | AppImage and SteamOS SD card paths are Linux-specific |
 | `steam-deck-updater` | linux | LINUX ONLY (justified) | PASS | - | `update_tests`, `test_linux_parity.py`, `test_linux_packaging.py` | AppImage self-update applies to Linux; Windows uses trg-updater.exe |
 | `launcher-recovery` | global | PASS | PASS | `launcher_startup_tests`, `vulkan_policy_tests` | `launcher_startup_tests`, `vulkan_policy_tests` | - |
-| `custom-levels` | global | PASS | PASS | `custom_level_session_tests`, `custom_level_tests`, `texhw_tests`, `sky_tests`, `bug_report_tests`, `level_actions_tests`, `debug_menu_tests`, `engine_heaps_tests`, `test_community_levels.py` | `custom_level_session_tests`, `custom_level_tests`, `texhw_tests`, `sky_tests`, `bug_report_tests`, `level_actions_tests`, `linux_level_abort_tests` | - |
+| `custom-levels` | global | PASS | PASS | `custom_level_session_tests`, `custom_level_tests`, `texhw_tests`, `sky_tests`, `bug_report_tests`, `level_actions_tests`, `engine_heaps_tests`, `test_community_levels.py` | `custom_level_session_tests`, `custom_level_tests`, `texhw_tests`, `sky_tests`, `bug_report_tests`, `level_actions_tests`, `linux_level_abort_tests` | - |
 | `custom-level-links` | global | PASS | PASS | `custom_level_tests` | `custom_level_tests` | - |
 | `custom-level-compatibility` | global | PASS | PASS | `custom_level_tests`, `launcher_tests`, `test_community_levels.py` | `custom_level_tests` | - |
 | `level-session-log` | global | PASS | PASS | `level_session_tests` | `level_session_tests` | - |

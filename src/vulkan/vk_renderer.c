@@ -5437,7 +5437,7 @@ static void draw_geometry(jpt_vk_renderer_t* r, VkFramebuffer fb) {
         vk->vkCmdDrawIndexed(r->cmd, 6u * r->geometry_mesh.triangle_count, 1, 0, 0, 0);
     }
     if (jpt_geometry_submitted())
-        jpt_vk_log(&r->ctx, "DEBUG_SAULO geometry selected object %08X, Vulkan vkCmdDrawIndexed recorded for mesh %08X, world %u",
+        jpt_vk_log(&r->ctx, "geometry selected object %08X, Vulkan vkCmdDrawIndexed recorded for mesh %08X, world %u",
                    r->geometry_mesh.name, r->geometry_mesh.mesh, r->geometry_mesh.world);
     vk->vkCmdEndRenderPass(r->cmd);
     b->last_use = r->frame_seq + 1u;

@@ -166,7 +166,7 @@ static void test_paint(void) {
     G32(DeleteObject, 1, brush);
 }
 
-enum { CW = 200, CH = 80, DT_C = 1, DT_R = 2, DT_VC = 4, DT_WB = 0x10, DT_SL = 0x20, DT_NOCLIP_ = 0x100, DT_CALC = 0x400, WHITE16 = 0xFFFF, RED16 = 0xF800 };
+enum { CW = 200, CH = 80, DT_C = 1, DT_R = 2, DT_VC = 4, DT_WB = 0x10, DT_SL = 0x20, DT_NOCLIP_ = 0x100, DT_CALC = 0x400, WHITE16 = 0xFFFF, RED16 = 0xF800, GREY16 = 0x8410, GREEN16 = 0x07E0 };
 
 typedef struct {
     uint32_t dc, bmp, bits;
@@ -401,6 +401,39 @@ static void test_lines(void) {
     free_canvas(c);
 }
 
+static int s_loc_active;
+static int loc_active(void) { return s_loc_active; }
+
+/* LOC's TextOutA (CGameWnd::DrawBackground) draws white over a black shadow whatever the DC holds, then leaves the DC as it was. */
+static void test_loc_text(void) {
+    canvas_t c = make_canvas(g_scratch + 0x18000);
+    uint16_t* bits = (uint16_t*)gm_ptr_checked(c.bits, CW * CH * 2, 1);
+    int white = 0, shadow = 0, backing = 0;
+    for (int i = 0; i < CW * CH; i++) bits[i] = GREY16;
+    G32(SetBkMode, 2, c.dc, 2u);
+    G32(SetBkColor, 2, c.dc, 0x00FF00u);
+    G32(SetTextColor, 2, c.dc, 0u);
+    lx_gdi_set_text_boost(loc_active);
+    s_loc_active = 1;
+    CHECK(G32(TextOutA, 5, c.dc, 4u, 4u, put_string(g_scratch + 0x1E200, "Location 12 34"), 14u) == 1, "LOC's TextOutA");
+    s_loc_active = 0;
+    for (int y = 0; y < CH; y++)
+        for (int x = 0; x < CW; x++) {
+            white += px(c, x, y) == WHITE16;
+            shadow += px(c, x, y) == 0;
+            backing += px(c, x, y) == GREEN16;
+        }
+    CHECK(white >= 20 && shadow >= 10 && backing == 0,
+          "LOC is white text over a black shadow on a transparent background (%d white, %d shadow, %d opaque pixels)", white, shadow, backing);
+    G32(TextOutA, 5, c.dc, 4u, 40u, put_string(g_scratch + 0x1E200, "Hi"), 2u);
+    backing = 0;
+    for (int y = 36; y < CH; y++)
+        for (int x = 0; x < CW; x++) backing += px(c, x, y) == GREEN16;
+    CHECK(backing > 0, "the DC keeps its own opaque mode after LOC (%d background pixels)", backing);
+    lx_gdi_set_text_boost(NULL);
+    free_canvas(c);
+}
+
 int main(void) {
     if (!harness_start()) return 2;
     make_window();
@@ -410,6 +443,7 @@ int main(void) {
     test_paint();
     test_text();
     test_text_codepages();
+    test_loc_text();
     test_lines();
     harness_stop();
     printf("linux_gdi_tests: %d checks, %d failures\n", g_checks, g_failures);

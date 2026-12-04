@@ -391,7 +391,7 @@ void shim_FindFirstFileA(void) {
             hidden++;
             more = FindNextFileA(h, found);
         }
-        if (logs < 8 && ++logs) host_log("DEBUG_SAULO", "scene listing %s: first %s, %u excluded scene(s) left out", pattern, more ? found->cFileName : "none", hidden);
+        if (logs < 8 && ++logs) host_log("scene", "scene listing %s: first %s, %u excluded scene(s) left out", pattern, more ? found->cFileName : "none", hidden);
         s_scene_list = h;
         if (!more) {
             FindClose(h);

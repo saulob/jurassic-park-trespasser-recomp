@@ -1743,6 +1743,95 @@
     "gamepad_menu.c"
    ],
    "class": "CControlsWnd"
+  },
+  {
+   "names": [
+    "GAMEWND_CONSOLE"
+   ],
+   "files": [
+    "console_cheats.c",
+    "debug_menu.c"
+   ],
+   "class": "CGameWnd"
+  },
+  {
+   "names": [
+    "GAMEWND_KEY_SLOT"
+   ],
+   "files": [
+    "console_cheats.c"
+   ],
+   "class": "CGameWnd",
+   "kind": "slot"
+  },
+  {
+   "names": [
+    "EDIT_GET_TEXT"
+   ],
+   "files": [
+    "console_cheats.c"
+   ],
+   "class": "CUIEditbox",
+   "kind": "slot"
+  },
+  {
+   "names": [
+    "EDIT_*"
+   ],
+   "files": [
+    "debug_menu.c"
+   ],
+   "class": "CUIEditbox"
+  },
+  {
+   "names": [
+    "RASTER_WIDTH",
+    "RASTER_HEIGHT",
+    "RASTER_BPP",
+    "RASTER_PITCH",
+    "RASTER_BITS"
+   ],
+   "files": [
+    "debug_menu.c"
+   ],
+   "class": "CRaster"
+  },
+  {
+   "names": [
+    "SCREEN_DISPLAY_WIDTH",
+    "SCREEN_DISPLAY_HEIGHT"
+   ],
+   "files": [
+    "debug_menu.c"
+   ],
+   "class": "CRasterWin"
+  },
+  {
+   "names": [
+    "SORT_METHOD"
+   ],
+   "files": [
+    "console_cheats.c"
+   ],
+   "set": "RenderSettings"
+  },
+  {
+   "names": [
+    "STATIC_*"
+   ],
+   "files": [
+    "loading_hd.c"
+   ],
+   "class": "CUIStatic"
+  },
+  {
+   "names": [
+    "INSTANCE_NAME_ID"
+   ],
+   "files": [
+    "level_actions.c"
+   ],
+   "class": "CInstance"
   }
  ],
  "sets": {

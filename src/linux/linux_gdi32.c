@@ -737,6 +737,7 @@ static void loc_text_run(dc_t* dc, text_ctx_t* t, int x, int y, const char* s, i
     const float scale = px ? lx_text_scale(-px) : dc_font(dc)->scale;
     int ox, oy;
     loc_text_origin(x, y, screen_h, &ox, &oy);
+    text_clip(&t->s, NULL, t->clip);
     dc->bk_mode = 1;
     t->fg = 0x000000;
     draw_run(dc, t, ox + shadow - dc->org_x, oy + shadow - dc->org_y, s, n, scale);

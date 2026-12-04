@@ -31,7 +31,7 @@ static override_registry_t s_registry;
 static unsigned s_calls, s_hook_logs;
 static uint32_t s_stack, s_mesh, s_renderer;
 void host_log(const char* tag, const char* format, ...) {
-    if (!strcmp(tag, "DEBUG_SAULO") && strstr(format, "CMesh::Render invoked")) ++s_hook_logs;
+    if (!strcmp(tag, "geometry") && strstr(format, "CMesh::Render invoked")) ++s_hook_logs;
 }
 
 static uint32_t s_now;
@@ -399,6 +399,9 @@ static void test_retail_picker(const jpt_game_version_t* version) {
 }
 
 int main(void) {
+    press(1, 1);
+    CHECK(!jpt_geometry_allowed() && !jpt_geometry_enabled());
+    jpt_geometry_allow(1);
     for (unsigned i = 0; i < JPT_GAME_VERSION_COUNT; ++i) {
         const char* lift = jpt_game_versions[i].lift;
         unsigned profile = !strcmp(lift, "lift116") ? 0u : !strcmp(lift, "lift_es117") ? 1u : 2u;

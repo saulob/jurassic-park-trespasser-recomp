@@ -62,6 +62,10 @@ class Child {
  public:
   Child(const fs::path& exe, const char* role, const fs::path& folder) : stop_(folder / (std::string(role) + ".stop")) {
     const fs::path ready = folder / (std::string(role) + ".ready");
+    // An earlier child of the same role left both signals: a stale stop would end this one before it is counted.
+    std::error_code ec;
+    fs::remove(ready, ec);
+    fs::remove(stop_, ec);
     std::wstring command = L"\"" + exe.wstring() + L"\" --child " + std::wstring(role, role + std::strlen(role)) + L" \"" +
                            ready.wstring() + L"\" \"" + stop_.wstring() + L"\"";
     STARTUPINFOW startup{};

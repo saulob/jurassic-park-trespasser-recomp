@@ -482,7 +482,9 @@ set(JPT_UPDATER_CORE launcher/updater/github_release.cpp launcher/updater/instal
   launcher/updater/update_zip.cpp launcher/updater/version.cpp)
 add_executable(update_restart_marker EXCLUDE_FROM_ALL WIN32 tests/update_restart_marker.cpp)
 target_link_libraries(update_restart_marker PRIVATE shell32)
-add_executable(update_helper_tests EXCLUDE_FROM_ALL tests/update_helper_tests.cpp)
+add_executable(update_helper_tests EXCLUDE_FROM_ALL tests/update_helper_tests.cpp launcher/updater/update_platform.cpp
+  launcher/updater/update_paths.cpp launcher/updater/sha256.cpp)
+target_link_libraries(update_helper_tests PRIVATE shell32)
 target_compile_definitions(update_helper_tests PRIVATE JPT_UPDATER_EXE="$<TARGET_FILE:trg-updater>"
   JPT_MARKER_EXE="$<TARGET_FILE:update_restart_marker>")
 add_dependencies(update_helper_tests trg-updater update_restart_marker)
@@ -777,12 +779,12 @@ target_compile_definitions(guest_dep_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 # The ud2 entry traps over the real pcrecomp native32 interception, on a fake guest module (headless):
 #   ninja -C <build dir> native32_dep_tests && native32_dep_tests.exe
 add_executable(native32_dep_tests EXCLUDE_FROM_ALL tests/native32_dep_tests.c src/host/dep_arm.c src/host/dep_probe.c
-  src/common/jpt_guest_dep.c ${PCRECOMP_SOURCES})
+  ${PCRECOMP_SOURCES})
 target_include_directories(native32_dep_tests PRIVATE src/common src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
-target_compile_options(native32_dep_tests PRIVATE /W3)
-target_compile_definitions(native32_dep_tests PRIVATE _CRT_SECURE_NO_WARNINGS RECOMP_FLAT_MEMORY RECOMP_LOCAL_REGS
+set_source_files_properties(tests/native32_dep_tests.c PROPERTIES COMPILE_OPTIONS "/W3" COMPILE_DEFINITIONS _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(native32_dep_tests PRIVATE RECOMP_FLAT_MEMORY RECOMP_LOCAL_REGS
   RECOMP_ICALL_SITE_RANGE ${TRESPASSER_X87_MODEL})
-target_link_libraries(native32_dep_tests PRIVATE kernel32 user32)
+target_link_libraries(native32_dep_tests PRIVATE jpt_common kernel32 user32)
 # The SDL3 platform layer's decisions (mouse motion after recaptures, message routing past SDL, SDL's lifetime, hotkeys,
 # controller hotplug) and where the host starts, pumps and stops SDL (headless, no SDL):
 #   ninja -C <build dir> platform_tests && platform_tests.exe
@@ -935,7 +937,7 @@ add_executable(geometry_bridge_tests EXCLUDE_FROM_ALL tests/geometry_bridge_test
 target_sources(geometry_bridge_tests PRIVATE src/host/geometry_guest.c src/host/host_policy.c src/host/override_registry.c)
 target_include_directories(geometry_bridge_tests PRIVATE src/host ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32)
 target_compile_definitions(geometry_bridge_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
-target_compile_options(geometry_bridge_tests PRIVATE /W4)
+set_source_files_properties(tests/geometry_bridge_tests.c PROPERTIES COMPILE_OPTIONS "/W4")
 target_link_libraries(geometry_bridge_tests PRIVATE jpt_profile jpt_common)
 target_link_libraries(level_session_tests PRIVATE jpt_common)
 target_compile_options(level_session_tests PRIVATE /W3)
@@ -1037,7 +1039,6 @@ add_executable(original_cheats_tests EXCLUDE_FROM_ALL tests/original_cheats_test
   src/host/console_cheats_policy.c)
 target_include_directories(original_cheats_tests PRIVATE src/host)
 target_link_libraries(original_cheats_tests PRIVATE jpt_common jpt_profile gdi32 user32)
-target_compile_options(original_cheats_tests PRIVATE /W3)
 set_source_files_properties(tests/original_cheats_tests.c PROPERTIES COMPILE_OPTIONS "/W4")
 target_compile_definitions(original_cheats_tests PRIVATE _CRT_SECURE_NO_WARNINGS "JPT_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
 # Active AI: limits, loop orders, the physics box guard, the save block and the retail lint (headless):

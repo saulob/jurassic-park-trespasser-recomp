@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
+#include <cwctype>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -219,6 +220,44 @@ bool ApplyAppImageUpdate(const std::filesystem::path&, const std::filesystem::pa
                          const std::vector<std::string>&, std::string& error) {
   error = "Automatic updates are only available in the Linux AppImage build.";
   return false;
+}
+
+std::wstring InstallLockName(const std::filesystem::path& install_dir) {
+  std::error_code ec;
+  std::filesystem::path folder = std::filesystem::weakly_canonical(install_dir, ec);
+  if (ec) {
+    folder = install_dir.lexically_normal();
+  }
+  std::wstring text = folder.wstring();
+  while (text.size() > 3 && (text.back() == L'\\' || text.back() == L'/')) {
+    text.pop_back();
+  }
+  unsigned long long hash = 1469598103934665603ull;
+  for (const wchar_t c : text) {
+    hash = (hash ^ static_cast<unsigned long long>(std::towlower(c == L'/' ? L'\\' : c))) * 1099511628211ull;
+  }
+  wchar_t digits[17];
+  std::swprintf(digits, 17, L"%016llx", hash);
+  return std::wstring(L"Local\\TRG.Update.") + digits;
+}
+
+InstallLock::InstallLock(const std::filesystem::path& install_dir, int timeout_ms) {
+  HANDLE mutex = CreateMutexW(nullptr, FALSE, InstallLockName(install_dir).c_str());
+  if (!mutex) {
+    return;
+  }
+  mutex_ = mutex;
+  const DWORD result = WaitForSingleObject(mutex, DWORD(timeout_ms));
+  held_ = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
+}
+
+InstallLock::~InstallLock() {
+  if (held_) {
+    ReleaseMutex(static_cast<HANDLE>(mutex_));
+  }
+  if (mutex_) {
+    CloseHandle(static_cast<HANDLE>(mutex_));
+  }
 }
 
 #else

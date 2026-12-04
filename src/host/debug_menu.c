@@ -69,11 +69,6 @@ static struct {
 } D = { .world = { .ai = -1 } };
 
 #define GAMEWND_CONSOLE 0x38u
-#define CONTROL_FLAGS 0x08u
-#define EDIT_TEXT_BEGIN 0x24u
-#define EDIT_TEXT_END 0x28u
-#define EDIT_TEXT_LIMIT 96u
-#define CONTROL_SHOWN 0x04u
 #define EDIT_RECT 0x10u
 #define EDIT_RASTER 0x30u
 #define EDIT_FONT_HEIGHT 0x48u
@@ -86,22 +81,6 @@ static struct {
 #define RASTER_BPP 0x10u
 #define RASTER_PITCH 0x14u
 #define RASTER_BITS 0x18u
-#define VT_DIRECT_LOAD GVA(0x00646888)
-#define TRACE_WAIT_UI_LOOPS 90
-#define CONSOLE_LOG_LIMIT 60u
-#define KEY_LOG_LIMIT 80u
-#define DIRECT_LOAD_LOG_LIMIT 24u
-
-/* DEBUG_SAULO: the game's cheat console (an edit box of CGameWnd) and Direct Load, followed from the original shortcuts. */
-static struct {
-    int visible;
-    char text[EDIT_TEXT_LIMIT];
-    unsigned console_logs, key_logs, direct_load_logs;
-    int console_wait, chord_wait, direct_load_open;
-} K;
-
-#define TRACE_CONSOLE(...) do { if (K.console_logs < CONSOLE_LOG_LIMIT && ++K.console_logs) host_log("DEBUG_SAULO", __VA_ARGS__); } while (0)
-#define TRACE_DIRECT_LOAD(...) do { if (K.direct_load_logs < DIRECT_LOAD_LOG_LIMIT && ++K.direct_load_logs) host_log("DEBUG_SAULO", __VA_ARGS__); } while (0)
 
 void debug_menu_set_hooks(void (*input_changed)(void), const dml_hits_t* (*hits)(void)) {
     D.changed = input_changed;
@@ -150,32 +129,6 @@ static int read_eye(dm_placement_t* out) {
     for (int i = 0; i < 4; i++)
         if (!isfinite(out->rot[i])) return 0;
     return 1;
-}
-
-static void sample_console(const guest_ui_view_t* v, dm_place_t place) {
-    uint32_t control = 0, flags = 0, begin = 0, end = 0;
-    char text[EDIT_TEXT_LIMIT];
-    int shown = 0;
-    text[0] = 0;
-    if (place == DM_PLACE_LEVEL && guest_read32(v->top + GAMEWND_CONSOLE, &control) && control &&
-        guest_read32(control + CONTROL_FLAGS, &flags)) {
-        shown = (flags & CONTROL_SHOWN) != 0;
-        if (shown && guest_read32(control + EDIT_TEXT_BEGIN, &begin) && guest_read32(control + EDIT_TEXT_END, &end) && begin &&
-            end >= begin && end - begin < EDIT_TEXT_LIMIT && guest_readable(begin, end - begin + 1u)) {
-            memcpy(text, (const void*)ADDR(begin), end - begin);
-            text[end - begin] = 0;
-        }
-    }
-    if (shown != K.visible)
-        TRACE_CONSOLE("console %s: CGameWnd %08X, edit box %08X, flags %08X, text %08X..%08X", shown ? "shown" : "hidden", v->top,
-                      control, flags, begin, end);
-    if (shown && strcmp(text, K.text)) TRACE_CONSOLE("console line \"%s\"", text);
-    if (shown) K.console_wait = 0;
-    if (K.console_wait > 0 && --K.console_wait == 0 && !shown)
-        TRACE_CONSOLE("no console %d UI loops after Ctrl+F11: place %d, front %s, edit box %08X, flags %08X", TRACE_WAIT_UI_LOOPS,
-                      (int)place, guest_ui_class_name(v->top_vtable), control, flags);
-    K.visible = shown;
-    memcpy(K.text, text, sizeof K.text);
 }
 
 static uint32_t s_console_control;
@@ -235,38 +188,6 @@ static void fit_console(const guest_ui_view_t* v, dm_place_t place) {
         host_delete_gdi_object(font_word);
         guest_write32(control + EDIT_FONT, 0);
     }
-    TRACE_CONSOLE("console box %d,%d-%d,%d font %d px on a %u line screen (the game laid out %dx%d at %d px)", bar.left, bar.top, bar.right,
-                  bar.bottom, bar.font, height, base.width, base.height, base.font);
-}
-
-static void trace_direct_load(const guest_ui_view_t* v) {
-    const int open = v->top_vtable == VT_DIRECT_LOAD;
-    if (open != K.direct_load_open) {
-        TRACE_DIRECT_LOAD("Direct Load window %s: window %08X, stack depth %u, ui %d", open ? "opened" : "closed", v->top, v->depth,
-                          (int)v->ui);
-        if (open) K.chord_wait = 0;
-    }
-    K.direct_load_open = open;
-    if (K.chord_wait > 0 && --K.chord_wait == 0)
-        TRACE_DIRECT_LOAD("no Direct Load window %d UI loops after Ctrl+Shift+Q+W: front %s, stack depth %u, ui %d",
-                          TRACE_WAIT_UI_LOOPS, guest_ui_class_name(v->top_vtable), v->depth, (int)v->ui);
-}
-
-void debug_menu_key_note(unsigned vk, int down, int repeat, unsigned held, const char* decision) {
-    guest_ui_view_t v;
-    uint32_t ended = 0;
-    if ((vk != 0x7Au && vk != 0x51 && vk != 0x57 && vk != 0x10 && vk != 0x11) || (down && repeat) || K.key_logs >= KEY_LOG_LIMIT) return;
-    K.key_logs++;
-    guest_ui_probe(&v);
-    if (v.top) guest_read32(v.top + 8u, &ended);
-    host_log("DEBUG_SAULO", "key 0x%02X %s -> %s: ctrl %u shift %u Q %u alt %u (GetKeyState), ctrl %u shift %u Q %u (GetAsyncKeyState); "
-             "front %s (ended flag %u), stack depth %u", vk, down ? "down" : "up", decision, held & DM_HELD_CTRL, (held & DM_HELD_SHIFT) != 0,
-             (held & DM_HELD_Q) != 0, (held & DM_HELD_ALT) != 0, (held & DM_HELD_ASYNC_CTRL) != 0,
-             (held & DM_HELD_ASYNC_SHIFT) != 0, (held & DM_HELD_ASYNC_Q) != 0, guest_ui_class_name(v.top_vtable), ended & 0xFFu, v.depth);
-    if (vk == 0x7Au && down && !K.visible && (held & (DM_HELD_CTRL | DM_HELD_ASYNC_CTRL))) K.console_wait = TRACE_WAIT_UI_LOOPS;
-    if (vk == 0x57 && !down && (held & (DM_HELD_CTRL | DM_HELD_ASYNC_CTRL)) && (held & (DM_HELD_SHIFT | DM_HELD_ASYNC_SHIFT)) &&
-        (held & (DM_HELD_Q | DM_HELD_ASYNC_Q)))
-        K.chord_wait = TRACE_WAIT_UI_LOOPS;
 }
 
 static int load_pending(void) {
@@ -508,8 +429,6 @@ void debug_menu_ui_loop(void) {
     scratch = g_esp;
     sample(&v, scratch);
     fit_console(&v, D.world.place);
-    sample_console(&v, D.world.place);
-    trace_direct_load(&v);
     dm_world_seen(&D.state, &D.world);
     if (dm_take(&D.state, &action)) run(&action, &v, scratch, now);
     {

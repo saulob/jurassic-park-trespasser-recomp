@@ -5066,7 +5066,7 @@ static int draw_geometry(ID3D11RenderTargetView* target, UINT width, UINT height
         ID3D11DeviceContext_DrawIndexed(RCTX, packet->triangle_count * 6u, 0, 0);
     }
     if (jpt_geometry_submitted())
-        host_log("DEBUG_SAULO", "geometry selected object %08X, D3D11 DrawIndexed submitted for mesh %08X, world %u",
+        host_log("geometry", "selected object %08X, D3D11 DrawIndexed submitted for mesh %08X, world %u",
                  packet->name, packet->mesh, packet->world);
     R.bound.valid = 0;
     return state;
@@ -5111,14 +5111,14 @@ static int present_view_frame(HWND window, ID3D11ShaderResourceView* srv, UINT w
     if (jpt_geometry_enabled() && R.hardware && gameplay_now()) {
         const jpt_geometry_packet_t* geometry = jpt_geometry_consume(jpt_session_world_generation(), R.generation);
         if (draw_geometry(rtv, width, height, geometry) == 2 && jpt_geometry_uploaded()) {
-            host_log("DEBUG_SAULO", "geometry D3D11 uploaded mesh %08X, world %u (cached across frames)", geometry->mesh, geometry->world);
+            host_log("geometry", "D3D11 uploaded mesh %08X, world %u (cached across frames)", geometry->mesh, geometry->world);
         }
     }
     if (R.geometry_vb && (!jpt_geometry_enabled() || R.geometry_mesh.world != jpt_session_world_generation() ||
                           R.geometry_mesh.revision != jpt_geometry_revision())) {
         SAFE_RELEASE(R.geometry_vb);
         SAFE_RELEASE(R.geometry_ib);
-        host_log("DEBUG_SAULO", "geometry D3D11 cache invalidated");
+        host_log("geometry", "D3D11 cache invalidated");
     }
     if (plan.draw_frontend_hd) {
         if (!draw_frontend(width, height) && pin.has_ui_layer) draw_ui_layer(width, height);

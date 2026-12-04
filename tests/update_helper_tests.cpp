@@ -1,4 +1,4 @@
-// Real trg-updater flow: parent wait, install, restart quoting and child environment cleanup.
+// Real trg-updater flow: parent wait, install lock, install, restart quoting and child environment cleanup.
 // Run: update_helper_tests
 
 #include <chrono>
@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -18,6 +19,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#include "updater/update_platform.h"
 
 namespace {
 
@@ -312,6 +315,78 @@ int main() {
     WaitForSingleObject(instance.hProcess, 5000);
     CloseHandle(instance.hThread);
     CloseHandle(instance.hProcess);
+  }
+
+  {
+    // A second update of the same installation waits until the first one ends: it never backs up, replaces or rolls
+    // back files another helper is changing.
+    const std::filesystem::path one = R"(C:\Games\Trespasser Recompiled)";
+    CHECK(trg::update::InstallLockName(one) == trg::update::InstallLockName(R"(c:/games/trespasser recompiled/)"));
+    CHECK(trg::update::InstallLockName(one) != trg::update::InstallLockName(R"(C:\Games\Trespasser Recompiled 2)"));
+    CHECK(trg::update::InstallLockName(one).rfind(L"Local\\TRG.Update.", 0) == 0);
+
+    TempDir busy;
+    const std::filesystem::path busy_install = busy.path / "install";
+    const std::filesystem::path busy_staging = busy.path / "staging";
+    const std::filesystem::path busy_job = busy.path / "job.txt";
+    const std::filesystem::path busy_log = busy.path / "trg-updater.log";
+    const std::filesystem::path busy_output = busy.path / "restart output.txt";
+    std::filesystem::create_directories(busy_install);
+    std::filesystem::create_directories(busy_staging);
+    WriteFile(busy_install / "app.exe", "OLD_PROGRAM");
+    std::error_code busy_ec;
+    std::filesystem::copy_file(marker, busy_staging / "app.exe", std::filesystem::copy_options::overwrite_existing, busy_ec);
+    CHECK(!busy_ec);
+    WriteFile(busy.path / "manifest.txt", "app.exe\n");
+
+    PROCESS_INFORMATION busy_parent{};
+    STARTUPINFOW busy_parent_startup{};
+    busy_parent_startup.cb = sizeof(busy_parent_startup);
+    std::wstring busy_parent_command = Quote(marker.wstring()) + L" --hold 50 " + Quote((busy.path / "parent.txt").wstring());
+    CHECK(CreateProcessW(marker.c_str(), busy_parent_command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                         busy.path.c_str(), &busy_parent_startup, &busy_parent));
+
+    std::string busy_job_text = "format=1\n";
+    busy_job_text += "parent_pid=" + std::to_string(busy_parent.dwProcessId) + "\n";
+    busy_job_text += "install_dir=" + busy_install.string() + "\n";
+    busy_job_text += "staging_dir=" + busy_staging.string() + "\n";
+    busy_job_text += "backup_dir=" + (busy.path / "backup").string() + "\n";
+    busy_job_text += "manifest=" + (busy.path / "manifest.txt").string() + "\n";
+    busy_job_text += "restart=" + (busy_install / "app.exe").string() + "\n";
+    busy_job_text += "log=" + busy_log.string() + "\n";
+    busy_job_text += "arg=" + busy_output.string() + "\n";
+    WriteFile(busy_job, busy_job_text);
+
+    auto first = std::make_unique<trg::update::InstallLock>(busy_install, 0);
+    CHECK(first->held());
+
+    PROCESS_INFORMATION busy_helper{};
+    STARTUPINFOW busy_helper_startup{};
+    busy_helper_startup.cb = sizeof(busy_helper_startup);
+    const std::filesystem::path helper = JPT_UPDATER_EXE;
+    std::wstring busy_helper_command = Quote(helper.wstring()) + L" --job " + Quote(busy_job.wstring());
+    CHECK(CreateProcessW(helper.c_str(), busy_helper_command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                         busy.path.c_str(), &busy_helper_startup, &busy_helper));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    CHECK(WaitForSingleObject(busy_helper.hProcess, 0) == WAIT_TIMEOUT);
+    CHECK(ReadFile(busy_install / "app.exe") == "OLD_PROGRAM");
+    CHECK(ReadFile(busy_log).find("backup start") == std::string::npos);
+
+    first.reset();
+    CHECK(WaitForSingleObject(busy_helper.hProcess, 30000) == WAIT_OBJECT_0);
+    DWORD busy_exit = 1;
+    GetExitCodeProcess(busy_helper.hProcess, &busy_exit);
+    CHECK(busy_exit == 0);
+    CHECK(WaitForMarker(busy_output));
+    CHECK(SameFile(busy_install / "app.exe", marker));
+    const std::string busy_log_text = ReadFile(busy_log);
+    CHECK(busy_log_text.find("install lock held") != std::string::npos &&
+          busy_log_text.find("install lock held") < busy_log_text.find("backup start"));
+    CloseHandle(busy_helper.hThread);
+    CloseHandle(busy_helper.hProcess);
+    WaitForSingleObject(busy_parent.hProcess, 5000);
+    CloseHandle(busy_parent.hThread);
+    CloseHandle(busy_parent.hProcess);
   }
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

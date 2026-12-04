@@ -1606,7 +1606,7 @@ static int present_vk(void) {
     const int geometry = jpt_geometry_enabled();
     const jpt_geometry_packet_t* packet = geometry ? jpt_geometry_consume(world, s_geometry_device) : NULL;
     if (jpt_vk_renderer_geometry(V.vk, packet && vkp_gameplay_now() ? packet : NULL, world, geometry) == 2 && jpt_geometry_uploaded()) {
-        host_log("DEBUG_SAULO", "geometry Vulkan uploaded mesh %08X, world %u (cached across frames)", packet->mesh, world);
+        host_log("geometry", "Vulkan uploaded mesh %08X, world %u (cached across frames)", packet->mesh, world);
     }
     ok = jpt_vk_renderer_end_and_present(V.vk);
     if (ok && !queued) fm_note_present(acc_now() - start);

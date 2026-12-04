@@ -298,7 +298,7 @@ Add-Exes $s @(
     , @('video_tests', 'HD video presentation and GPU passes on a WARP device', 300)
     , @('video_focus_tests', 'video focus and pause policy', 20)
     , @('water_tests', 'host water, occlusion, polygon and bump kernels against the lifted functions, byte for byte', 0, @{ QuickArguments = @('--quick') })
-    , @('frontend_tests', 'HD front end, original-art menus, loading screens, save pictures, DDF text, retail level previews', 25000)
+    , @('frontend_tests', 'HD front end, original-art menus, loading screens, save pictures, DDF text, retail level previews', 21000)
     , @('frame_metrics_tests', 'frame pacing and renderer work: percentiles, 1% and 0.1% lows, CPU, present wait and late GPU samples, windows, gameplay warm-up and stalls, the last frame''s gameplay state for slow-frame accounting, Vulkan swap-chain waits kept out of CPU time, counters, log and overlay text, F6 modes', 40)
     , @('render_queue_tests', 'render thread queue: order, immutable packets, frame limit and backpressure, wraparound, stress, shutdown, worker failure, synchronous fallback, barriers by reason; frame rate limit, frame pacing and render thread metrics', 60)
     , @('resource_tests', 'resource workers: pool lifetime, deduplication, bounds, cancellation, inline runs, start and stop; shader and pipeline cache file validation; resources line (no texture jobs, recorded data unavailable without command lists); threaded metrics and queue high water', 35)
@@ -404,7 +404,7 @@ Add-Exes $s @(
     , @('update_tests', 'auto update: versions, release JSON, SHA-256, ZIP safety and staging, jobs, install and rollback, address policy, protected paths and the release asset contract', 250)
     , @('update_network_tests', 'auto update failures against a scripted loopback HTTP server: 504, dropped connections, stalls, redirects, retries', 20)
     , @('process_probe_tests', 'which other processes block an update: never the current launcher, a live game session or another launcher of the same installation do, other installations and exited processes do not', 60)
-    , @('update_helper_tests', 'the update helper as a real process: waits for its parent, replaces files, rolls back, restarts the program', 10)
+    , @('update_helper_tests', 'the update helper as a real process: waits for its parent, takes the installation''s update lock, replaces files, rolls back, restarts the program', 50)
 )
 Add-Suite $s 'script' 'tests\worker_script_tests.ps1' 'tools\worker.ps1 on synthetic trees: the locked local Wrangler only (never npx or a global one), arguments, dry run, exit codes, spaces and Unicode, missing Node.js, npm, dependencies, lockfile, folder or configuration, Node.js too old, version mismatch; nothing is deployed' @{}
 Add-Suite $s 'check' 'bug report worker' 'server\trespasser-bug-reports: its own node test suite (API, limits, reports, admin, dashboard); DATA UNAVAILABLE without Node.js' @{ Run = 'Test-BugReportWorker' }
@@ -472,6 +472,7 @@ $helperTestFiles = @{
     'tests\script_api_fixture.h' = 'shared script session over the model world, without scripts of its own: script_draw_tests, script_input_tests and script_player_tests'
     'tests\script_world.h' = 'shared model world of the script API suites (the engine side of jpt_script_engine.h): script_bindings_tests and script_instance_tests'
     'tests\texhw_fixture.h' = 'shared generator of synthetic texhw pictures: texhw_tests'
+    'tests\console_presentation_checks.h' = 'console box, LOC text metrics and console backing checks shared by debug_menu_tests and linux_panel_tests'
     'tests\overlay_fixture.h' = 'shared synthetic sea, foam and fade pictures and an inward-facing cube: ao_fog_tests and vulkan_render_tests'
 }
 $toolRole = @{
@@ -642,7 +643,7 @@ $hygieneNamedBy = 'tools/test.ps1', 'tests/gate_tests.ps1', 'tools/verify-releas
     'tools/package-linux.sh', 'tests/test_linux_packaging.py', 'tools/build-updater.ps1', 'tools/build-clang-cl.ps1',
     'docs/user-data.md', 'tests/feature_contract.json', 'tests/build_script_tests.ps1', 'tests/stream_tests.c',
     'tests/test_no_original_executable.py', 'tests/launcher_tests.cpp', 'tests/patch117_tests.c', 'tests/video_subtitle_tests.c',
-    'tests/bug_report_tests.cpp'
+    'tests/bug_report_tests.cpp', 'docs/RELEASE_NOTES_v0.1.5.md'
 
 function Test-Hygiene {
     $problems = New-Object System.Collections.Generic.List[string]

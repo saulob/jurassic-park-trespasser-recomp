@@ -293,7 +293,7 @@ two together.
   the last validated binary alone. `tools/package-linux.sh --skip-build` verifies the artifact against its manifest and the current
   sources (`linux_artifact.py verify`), requires the Release configuration and packages it; it never builds. Without `--skip-build`,
   the script runs the Release gate first.
-* **Boot log.** After the features are installed: `Linux features: 35/82 overrides installed (N required), 31/31 lift hooks active`
+* **Boot log.** After the features are installed: `Linux features: 36/82 overrides installed (N required), 31/31 lift hooks active`
   (with the host features off it says so). 34 is what Linux can install with every option on; the number installed follows the
   settings (29 with the defaults).
 * **Audio log.** One line after the device opens (`SDL3 pacer active (policy 1): source 22050 Hz ..., device N Hz, ..., queue target N
@@ -596,7 +596,7 @@ Measured headless (virtual window, SDL dummy audio and video drivers, nothing sh
   has no force feedback, so nothing drives rumble; `lx_gamepad_rumble` exists and reaches the device. Menu navigation by pad, the
   shortcuts and the glyphs are the shared ones (see JPT-PAR9F below).
 * **Host keys.** Ctrl+F11 (the game's own console) and Ctrl+Shift+Q+W (the main menu's Direct Load) reach the game, which reads Ctrl, Shift and Q through
-  `GetAsyncKeyState` (`s_keys`); a key-up the port keeps from the game never leaves its key held there. Ctrl+F12 is the geometry diagnostic.
+  `GetAsyncKeyState` (`s_keys`); a key-up the port keeps from the game never leaves its key held there. Ctrl+F12 is consumed (the geometry diagnostic, test builds only).
   F11 (fullscreen) and Alt+F4 work in the SDL backend (`linux_sdl_window_tests`). F3 (Objectives), F4 (Show Objective), F5
   (minimap), F6 (frame counter), F7/F8 (Quick Save/Load), F9 (physics snapshot) and F10 (Cheats) are the Windows host's, from the same table
   (`key_policy`) and the same menu model; F2 opens the controls card (JPT-PAR9F).

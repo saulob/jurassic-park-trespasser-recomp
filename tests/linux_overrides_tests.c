@@ -152,7 +152,7 @@ static void test_tables(void) {
 static const uint32_t k_shared[] = {
     0x0040DA00, 0x00410540, 0x00411EA0, 0x00413040, 0x004142C0, 0x00414480, 0x00415AD0, 0x004610D0, 0x00419330, 0x004195A0, 0x00419800, 0x004199D0, 0x00419C60, 0x00419CE0, 0x00419DB0, 0x00419E30,
     0x0041A200, 0x0041ADF0, 0x0041AE50, 0x0041AF00, 0x004213F0, 0x004218C0, 0x00418AE0, 0x00475F60, 0x0049E530, 0x004EDFA0, 0x004F0960, 0x004F3FB0,
-    0x005194F0, 0x0051FD90, 0x0060FC10, 0x005F80B0, 0x005F8A20, 0x005F8B10, 0x00614F50,
+    0x005194F0, 0x0051FD90, 0x0060FC10, 0x005F80B0, 0x005F8A20, 0x005F8B10, 0x00614F50, 0x004128A0,
 };
 
 static int gpu_yes(void) { return 1; }
@@ -190,12 +190,16 @@ static void test_f2_card(void) {
     CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7A, 0, 0, 1, 1) == 1, "Ctrl+Alt+F11 is neither the console nor the geometry chord");
     static const lx_gpu_ops_t gpu = { .name = "test", .available = gpu_yes, .generation = gpu_generation };
     lx_d3d_set_gpu(&gpu);
+    CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7B, 0, 0, 1, 0) && !jpt_geometry_enabled(),
+          "a player build only consumes Ctrl+F12: the geometry diagnostic stays off");
+    jpt_geometry_allow(1);
     CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7B, 0, 0, 1, 0) && jpt_geometry_enabled(), "gameplay Ctrl+F12 enables geometry");
     char status[400];
     CHECK(jpt_geometry_status(status, sizeof status, "Vulkan") && strstr(status, "Aim the center"), "overlay is ready before the mesh hook");
     CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7B, 1, 0, 1, 0) && jpt_geometry_enabled(), "auto-repeat does not toggle geometry");
     jpt_sleep_ms(300);
     CHECK(lx_hostkeys_filter(WM_KEYDOWN, 0x7B, 0, 0, 1, 0) && !jpt_geometry_enabled(), "a second Ctrl+F12 disables geometry");
+    jpt_geometry_allow(0);
     lx_d3d_set_gpu(NULL);
     gm_release(region);
 }

@@ -1168,7 +1168,7 @@ static uint32_t find_open(const char* pattern) {
     if (!jpt_fs_list(host, find_visit, &c)) return set_error(ERROR_PATH_NOT_FOUND), INVALID_HANDLE;
     if (c.package_scenes) find_package_scenes(&c);
     if (!strcasecmp(last, "SAVEGAME.*")) keep_readable_saves(host, &c);
-    if (jpt_content_scene_pattern(last)) lx_log("DEBUG_SAULO", "scene listing %s: %d scene(s), %d excluded scene(s) left out", pattern, c.count, c.hidden);
+    if (jpt_content_scene_pattern(last)) lx_log("scene", "scene listing %s: %d scene(s), %d excluded scene(s) left out", pattern, c.count, c.hidden);
     if (!c.count) {
         free(c.names);
         return set_error(ERROR_FILE_NOT_FOUND), INVALID_HANDLE;

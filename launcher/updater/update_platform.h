@@ -20,4 +20,23 @@ bool ApplyAppImageUpdate(const std::filesystem::path& downloaded, const std::fil
                          const std::vector<std::string>& arguments, std::string& error);
 bool WaitForProcess(unsigned long pid, int timeout_ms, std::string& error);
 
+#if defined(_WIN32)
+// One update transaction per installation at a time, across processes: a session mutex named from the installation folder.
+// The system releases it when its holder dies, so a crashed helper never blocks the next update.
+std::wstring InstallLockName(const std::filesystem::path& install_dir);
+
+class InstallLock {
+ public:
+  InstallLock(const std::filesystem::path& install_dir, int timeout_ms);
+  ~InstallLock();
+  InstallLock(const InstallLock&) = delete;
+  InstallLock& operator=(const InstallLock&) = delete;
+  bool held() const { return held_; }
+
+ private:
+  void* mutex_ = nullptr;
+  bool held_ = false;
+};
+#endif
+
 }  // namespace trg::update

@@ -225,7 +225,7 @@ static int console_white_pixels(const char* path) {
         count = -1;
     free(rgb);
     fclose(f);
-    lx_log("DEBUG_SAULO", "console pixels: %d bright in the edit box's rectangle of %s", count, path);
+    lx_log("test", "console pixels: %d bright in the edit box's rectangle of %s", count, path);
     return count;
 }
 
@@ -613,6 +613,8 @@ typedef struct {
     unsigned frames;
     int again; /* New Game is chosen a second time after the first load ended */
     int menu_front, loaded_before_click;
+    uint32_t front_before_dismiss, front_before_again; /* vtable of the window in front, 0 when none was probed */
+    size_t log_from; /* this run's first log byte: earlier runs of the suite loaded levels of their own */
     uint32_t world, player;
 } startup_state_t;
 
@@ -624,7 +626,8 @@ static int write_text(const char* path, const char* text) {
 }
 
 /* A package of one scene made here, under the test's own user folder. The scene's bytes are not a level: the game refuses it when
- * New Game asks for it. newgame is the runtime map's "newgame" line (an fm.ini's StartLevel and NewGameMovie), or NULL for a
+ * New Game asks for it. The map records the READY verdict the launcher writes after its analysis. newgame is the runtime
+ * map's "newgame" line (an fm.ini's StartLevel and NewGameMovie), or NULL for a
  * package without an fm.ini. */
 static int make_synthetic_package(const char* package, const char* newgame) {
     char dir[256], file[300], map[256];
@@ -634,7 +637,7 @@ static int make_synthetic_package(const char* package, const char* newgame) {
     mkdir(dir, 0777);
     snprintf(file, sizeof file, "%s/" SYNTH_SCENE, dir);
     if (!write_text(file, "synthetic scene")) return 0;
-    snprintf(map, sizeof map, "trespasser-runtime 1\nscene " SYNTH_SCENE "\nfile data/" SYNTH_SCENE "|" SYNTH_SCENE "\n");
+    snprintf(map, sizeof map, "trespasser-runtime 1\nscene " SYNTH_SCENE "\ncompat " SYNTH_SCENE "|ready\nfile data/" SYNTH_SCENE "|" SYNTH_SCENE "\n");
     if (newgame) snprintf(map + strlen(map), sizeof map - strlen(map), "newgame %s\n", newgame);
     snprintf(file, sizeof file, "%s/runtime.map", dir);
     return write_text(file, map);
@@ -651,12 +654,16 @@ static void startup_hook(unsigned frame, void* user) {
     guest_ui_view_t v;
     if (frame == MENU_FRAMES - 10) {
         char* log = read_log();
+        const char* run = log && strlen(log) >= s->log_from ? log + s->log_from : NULL;
         s->menu_front = lx_guest_ui_probe(&v) && v.kind == GUEST_WND_MAIN_MENU;
-        s->loaded_before_click = log && (strstr(log, "New Game of") || strstr(log, "begin reason="));
+        s->loaded_before_click = run && (strstr(run, "New Game of") || strstr(run, "begin reason="));
         free(log);
     }
+    if (frame == MENU_FRAMES + STARTUP_AGAIN_DISMISS - 1) s->front_before_dismiss = lx_guest_ui_probe(&v) ? v.top_vtable : 0;
+    if (frame == MENU_FRAMES + STARTUP_AGAIN_CLICK - 1) s->front_before_again = lx_guest_ui_probe(&v) ? v.top_vtable : 0;
     click_new_game(frame, MENU_FRAMES);
-    if (s->again && frame == MENU_FRAMES + STARTUP_AGAIN_DISMISS) queue_key(0x0D);
+    /* The refused scene leaves the game's OK message: the first Enter focuses its button, the second presses it. */
+    if (s->again && (frame == MENU_FRAMES + STARTUP_AGAIN_DISMISS || frame == MENU_FRAMES + STARTUP_AGAIN_DISMISS + 20)) queue_key(0x0D);
     if (s->again) click_new_game(frame, MENU_FRAMES + STARTUP_AGAIN_CLICK);
     if (frame == s->frames) {
         s->world = read32(WORLD_VA);
@@ -706,6 +713,7 @@ int main(int argc, char** argv) {
     o.user_root = "build/linux_features_tests_user";
     o.settings_file = SETTINGS_FILE;
     o.use_features = 1;
+    jpt_geometry_allow(1);
     o.frame_hook = hook;
     o.hook_user = &s;
     s.frames = MENU_FRAMES + LEVEL_FRAMES;
@@ -878,7 +886,7 @@ int main(int argc, char** argv) {
             st.again = 1;
             o.frame_limit = st.frames = MENU_FRAMES + STARTUP_AGAIN_END;
             write_settings(skip ? "skip_intro = on\n" : "");
-            log_end = log_size();
+            log_end = st.log_from = log_size();
             lx_boot_headless(&o, &r);
             CHECK(r.status == LX_BOOT_FRAME_PRESENTED, "the guest starts a custom level (Skip Intro %s): %s (%s)", skip ? "on" : "off",
                   lx_boot_status_name(r.status), r.detail);
@@ -886,7 +894,8 @@ int main(int argc, char** argv) {
                   st.menu_front, st.loaded_before_click);
             log = read_log();
             CHECK(log && strlen(log) >= log_end && occurrences(log + log_end, "New Game of synth: loading " SYNTH_SCENE) >= 2,
-                  "New Game loaded the package's scene, and again after the load ended (Skip Intro %s)", skip ? "on" : "off");
+                  "New Game loaded the package's scene, and again after the load ended (Skip Intro %s; in front before Enter %08X, before the second New Game %08X)",
+                  skip ? "on" : "off", st.front_before_dismiss, st.front_before_again);
             CHECK(log && strstr(log + log_end, "scene=BE.SCN") == NULL && strstr(log + log_end, "BE.SCN was not loaded") == NULL,
                   "the retail Beach was not started for the package (Skip Intro %s)", skip ? "on" : "off");
             free(log);

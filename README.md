@@ -147,7 +147,7 @@ Press **F10** in a level or from the main menu.
 
 Free Camera and Noclip return to normal in another level or the main menu, and a save never keeps a cheat.
 
-The game's own cheat console (**Ctrl+F11** in a level) and original level selection (**Ctrl+Shift+Q+W** in the main menu) are separate from F10 and run the retail code ([Controls](docs/CONTROLS.md)); they are restored but not yet validated in a running game.
+The game's own cheat console (**Ctrl+F11** in a level) and original level selection (**Ctrl+Shift+Q+W** in the main menu) are separate from F10 and run the retail code ([Controls](docs/CONTROLS.md)); they are restored from the game's own code. Ctrl+F12 does nothing in a player build.
 
 ## Controls
 

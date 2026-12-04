@@ -56,6 +56,9 @@ int jpt_geometry_same_mesh(const jpt_geometry_packet_t* a, const jpt_geometry_pa
 float jpt_geometry_hit(const jpt_geometry_packet_t* packet);
 int jpt_geometry_aim(const jpt_geometry_packet_t* packet, float* gap, float* depth);
 int jpt_geometry_enabled(void);
+/* The geometry view is a development diagnostic: no player build allows it; only tests do. */
+void jpt_geometry_allow(int allowed);
+int jpt_geometry_allowed(void);
 int jpt_geometry_toggle(void);
 int jpt_geometry_debounce(uint32_t now_ms);
 const jpt_geometry_stats_t* jpt_geometry_stats(void);

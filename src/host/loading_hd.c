@@ -93,6 +93,7 @@ static struct {
     char scene[SCENE_CAP], slot[LD_SLOT_BYTES], refusal[96];
     unsigned updates, held;
     int shown, painted_logged, loads_logged, held_logged, omitted;
+    uint32_t new_game_name; /* guest memory: on Linux it belongs to one boot's guest heap */
 } L;
 
 static int read32(uint32_t va, uint32_t* out) { return guest_read32(va, out); }
@@ -596,7 +597,6 @@ static int refused(void) {
 /* New Game is the one load the game names by its own static scene string. In a custom session the package's start scene replaces
  * it. The path is the handler's own local buffer; the name is read through a pointer, so it is kept in guest memory for the run. */
 static int new_game_target(void) {
-    static uint32_t name_slot;
     char path[MAX_PATH], scene[JPT_CUSTOM_LEVEL_SCENE_CAP];
     const uint32_t at = MEM32(g_esp + 4);
     size_t head = 0;
@@ -604,16 +604,16 @@ static int new_game_target(void) {
     if (!at || !guest_read_string(at, path, sizeof path)) path[0] = 0;
     for (size_t i = 0; path[i]; i++)
         if (path[i] == '\\' || path[i] == '/') head = i + 1;
-    if (!name_slot) name_slot = guest_persist(sizeof scene);
-    if (!path[0] || !name_slot || head + strlen(scene) >= sizeof path) {
+    if (!L.new_game_name) L.new_game_name = guest_persist(sizeof scene);
+    if (!path[0] || !L.new_game_name || head + strlen(scene) >= sizeof path) {
         host_log("custom-level", "New Game: the start scene %s cannot be loaded from %s", scene, path);
         g_eax = (uint32_t)-1;
         GUEST_RETURN_STDCALL(2);
         return 0;
     }
     memcpy((char*)ADDR(at) + head, scene, strlen(scene) + 1);
-    memcpy((void*)ADDR(name_slot), scene, strlen(scene) + 1);
-    MEM32(g_esp + 8) = name_slot;
+    memcpy((void*)ADDR(L.new_game_name), scene, strlen(scene) + 1);
+    MEM32(g_esp + 8) = L.new_game_name;
     host_log("custom-level", "New Game of %s: loading %s", jpt_custom_level_package(), scene);
     return 1;
 }
@@ -703,5 +703,6 @@ void loading_hd_install(void) {
         { LEVEL_LOAD_VA, level_load, &L.level_lifted },
         { LOADER_DRAW_VA, loader_draw, &L.draw_lifted },
     };
+    L.new_game_name = 0;
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) guest_override_install(k[i].va, k[i].replacement, k[i].lifted);
 }

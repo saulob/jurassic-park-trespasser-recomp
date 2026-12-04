@@ -335,6 +335,60 @@
       "literal": "0x00737410",
       "category": "LIFT116_ONLY",
       "reason": "the bump-mapped perspective span, its walker and inputs, used only with the 1.0.116 lift (GPU bump polygons)"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x0064C540",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x0064B22C",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x00519B20",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x0064D7A8",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x0064C490",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x004FFAB0",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x0064F7A8",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x0064E490",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
+    },
+    {
+      "file": "src/host/geometry_guest.c",
+      "literal": "0x00500FA0",
+      "category": "PER_LIFT_TABLE",
+      "reason": "column of a per-lift table indexed by jpt_active_lift(): each build's own address, never converted by GVA()"
     }
   ]
 }

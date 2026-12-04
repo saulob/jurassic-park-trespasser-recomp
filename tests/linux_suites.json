@@ -30,6 +30,7 @@
     "vulkan_render_tests",
     "bug_report_tests",
     "update_tests",
+    "process_probe_tests",
     "update_network_tests",
     "custom_level_tests",
     "custom_level_session_tests",

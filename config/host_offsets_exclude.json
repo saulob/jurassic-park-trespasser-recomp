@@ -169,6 +169,36 @@
       "file": "src/host/gamepad_menu.c",
       "name": "VK_DOWN_",
       "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/console_cheats.c",
+      "name": "KEY_RETURN",
+      "reason": "virtual key code"
+    },
+    {
+      "file": "src/host/console_cheats.c",
+      "name": "SCRATCH",
+      "reason": "bytes of guest stack the host reserves for its own call"
+    },
+    {
+      "file": "src/host/console_cheats_policy.h",
+      "name": "CC_HANDLER_BYTES",
+      "reason": "length of the code window read before the handler's pattern is matched"
+    },
+    {
+      "file": "src/host/console_cheats_policy.h",
+      "name": "CC_PARSER_BYTES",
+      "reason": "length of the code window read before the parser's pattern is matched"
+    },
+    {
+      "file": "src/host/console_cheats_policy.c",
+      "name": "HANDLER_CALL",
+      "reason": "offset inside a code pattern matched against each build's bytes before use"
+    },
+    {
+      "file": "src/host/console_cheats_policy.c",
+      "name": "GORE_STORE_2",
+      "reason": "offset inside a code pattern matched against each build's bytes before use"
     }
   ]
 }

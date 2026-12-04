@@ -346,7 +346,7 @@ static void close_frame(int scene) {
     const int geometry = jpt_geometry_enabled();
     const jpt_geometry_packet_t* packet = geometry ? jpt_geometry_consume(world, g_vk.generation) : NULL;
     if (jpt_vk_renderer_geometry(g_vk.renderer, scene ? packet : NULL, world, geometry) == 2 && jpt_geometry_uploaded()) {
-        lx_log("DEBUG_SAULO", "geometry Vulkan uploaded mesh %08X, world %u (cached across frames)", packet->mesh, world);
+        lx_log("geometry", "Vulkan uploaded mesh %08X, world %u (cached across frames)", packet->mesh, world);
     }
     ok = jpt_vk_renderer_end_and_present(g_vk.renderer);
     if (ok && !queued) fm_note_present((double)(perf_section_begin() - start) / 1e6);

@@ -32,6 +32,7 @@ enum ExitCode {
   kRestartFailedRolledBack = 7,
   kInstallFailedRollbackFailed = 8,
   kRestartFailedRollbackFailed = 9,
+  kInstallBusy = 10,
 };
 
 ExitCode CodeFor(trg::update::InstallStatus status) {
@@ -118,6 +119,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     return kParentWaitFailed;
   }
   write("parent exited");
+
+  const trg::update::InstallLock lock(job->install_dir, 120000);
+  if (!lock.held()) {
+    write("another update of this installation did not finish in time");
+    write("exit code: " + std::to_string(kInstallBusy));
+    return kInstallBusy;
+  }
+  write("install lock held");
 
   trg::update::InstallOptions options;
   options.log = write;

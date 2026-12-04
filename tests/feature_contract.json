@@ -314,6 +314,50 @@
    }
   },
   {
+   "id": "guest-entry-traps",
+   "name": "Guest code never runs natively on a process without DEP: ud2 entry traps planned over the lifted .text of all three lifts, the DEP probe and the native32 interception (Windows)",
+   "owner": "platform",
+   "scope": "global",
+   "requirement": "none",
+   "shared": [
+    {
+     "suite": "guest_dep_tests",
+     "file": "tests/guest_dep_tests.c",
+     "pattern": "test_every_entry_of_the_text_takes_a_trap"
+    },
+    {
+     "suite": "tests\\test_guest_dep_entries.py",
+     "file": "tests/test_guest_dep_entries.py",
+     "pattern": "test_the_untrapped_entries_are_the_pinned_ones"
+    }
+   ],
+   "windows": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "native32_dep_tests",
+      "file": "tests/native32_dep_tests.c",
+      "pattern": "test_a_process_without_dep_runs_the_original_bytes_until_armed"
+     },
+     {
+      "suite": "guest_dep_tests",
+      "file": "tests/guest_dep_tests.c",
+      "pattern": "test_the_probe_agrees_with_the_process_dep_state"
+     }
+    ]
+   },
+   "linux": {
+    "status": "PASS",
+    "evidence": [
+     {
+      "suite": "guest_dep_tests",
+      "file": "tests/guest_dep_tests.c",
+      "pattern": "test_a_trap_never_overlaps_another_and_the_later_entry_wins"
+     }
+    ]
+   }
+  },
+  {
    "id": "no-native-x86",
    "name": "No native x86 execution and no guest address used as a host pointer in the Linux host",
    "owner": "platform",
@@ -2292,7 +2336,7 @@
      {
       "suite": "vulkan_render_tests",
       "file": "tests/vulkan_render_tests.c",
-      "pattern": "cf_cube"
+      "pattern": "ov_cube"
      }
     ]
    },
@@ -6505,8 +6549,8 @@
      },
      {
       "suite": "debug_menu_tests",
-      "file": "tests/debug_menu_tests.c",
-      "pattern": "is 50 % larger than the game's own text scale"
+      "file": "tests/console_presentation_checks.h",
+      "pattern": "at 480 lines the console box is the game's own"
      }
     ]
    },
@@ -6627,6 +6671,11 @@
      "suite": "update_tests",
      "file": "tests/update_tests.cpp",
      "pattern": "TestPortContract"
+    },
+    {
+     "suite": "process_probe_tests",
+     "file": "tests/process_probe_tests.cpp",
+     "pattern": "FindOtherInstances"
     },
     {
      "suite": "update_network_tests",
@@ -7215,9 +7264,9 @@
       "pattern": "TestWindowsHost"
      },
      {
-      "suite": "debug_menu_tests",
-      "file": "tests/debug_menu_tests.c",
-      "pattern": "test_start_level"
+      "suite": "custom_level_session_tests",
+      "file": "tests/custom_level_session_tests.cpp",
+      "pattern": "TestModStartup"
      },
      {
       "suite": "engine_heaps_tests",

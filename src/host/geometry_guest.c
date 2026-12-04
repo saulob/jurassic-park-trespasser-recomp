@@ -80,7 +80,7 @@ static int read_camera(jpt_geometry_packet_t* packet, uint32_t context, uint32_t
 static void reject_capture(jpt_geometry_reject_t reason, uint32_t mesh, const char* text) {
     if (!(s_rejections & (1u << reason))) {
         s_rejections |= 1u << reason;
-        host_log("DEBUG_SAULO", "geometry rejected mesh %08X: %s", mesh, text);
+        host_log("geometry", "geometry rejected mesh %08X: %s", mesh, text);
     }
     jpt_geometry_count_reject(reason);
     jpt_geometry_publish(-1);
@@ -104,7 +104,7 @@ static void capture_static_mesh(void) {
     if (failed) {
         if (!(s_pass_seen & failed)) {
             s_pass_seen |= failed;
-            host_log("DEBUG_SAULO", "geometry skipped mesh %08X (render pass check %u): %s", mesh, failed, why);
+            host_log("geometry", "geometry skipped mesh %08X (render pass check %u): %s", mesh, failed, why);
         }
         jpt_geometry_count_reject(JPT_GEOMETRY_REJECT_PASS);
         jpt_geometry_publish(-1);
@@ -143,7 +143,7 @@ static void capture_static_mesh(void) {
     }
     if (jpt_geometry_offer(packet) && !target && s_hits < 8u) {
         ++s_hits;
-        host_log("DEBUG_SAULO", "geometry aimed object %08X, instance %08X, mesh %08X, world %u, %u vertices, %u triangles",
+        host_log("geometry", "geometry aimed object %08X, instance %08X, mesh %08X, world %u, %u vertices, %u triangles",
                  packet->name, packet->instance, packet->mesh, world, packet->point_count, packet->triangle_count);
     }
 }
@@ -157,7 +157,7 @@ static void log_hook_progress(void) {
     const jpt_geometry_stats_t* t = jpt_geometry_stats();
     if ((t->hooks == 1u || t->hooks == 1000u || t->hooks == 4000u) && s_progress < 3u) {
         ++s_progress;
-        host_log("DEBUG_SAULO", "geometry hook calls %u (scene %u), candidates %u, aimed %u, skipped %u/%u/%u/%u/%u", t->hooks,
+        host_log("geometry", "geometry hook calls %u (scene %u), candidates %u, aimed %u, skipped %u/%u/%u/%u/%u", t->hooks,
                  t->scene_hooks, t->candidates, t->offered, t->rejected[0], t->rejected[1], t->rejected[2], t->rejected[3],
                  t->rejected[4]);
     }
@@ -166,7 +166,7 @@ static void log_hook_progress(void) {
 static void mesh_render(void) {
     if (!s_invoked) {
         s_invoked = 1;
-        host_log("DEBUG_SAULO", "geometry CMesh::Render invoked from %08X, mesh %08X", g_cur_func, g_ecx);
+        host_log("geometry", "geometry CMesh::Render invoked from %08X, mesh %08X", g_cur_func, g_ecx);
     }
     if (jpt_geometry_enabled()) {
         jpt_geometry_count_hook(scene_caller());
@@ -177,6 +177,7 @@ static void mesh_render(void) {
 }
 
 void geometry_guest_hotkey(const char* source, int gameplay, int hardware, uint32_t now_ms) {
+    if (!jpt_geometry_allowed()) return;
     const int allowed = gameplay && hardware;
     if (allowed && jpt_geometry_debounce(now_ms)) return;
     if (allowed) {
@@ -185,7 +186,7 @@ void geometry_guest_hotkey(const char* source, int gameplay, int hardware, uint3
     }
     if (s_keys < 24u) {
         ++s_keys;
-        host_log("DEBUG_SAULO", "geometry %s %s", source, !gameplay ? "ignored outside gameplay" :
+        host_log("geometry", "geometry %s %s", source, !gameplay ? "ignored outside gameplay" :
                  !hardware ? "requires a hardware renderer" : jpt_geometry_enabled() ? "enabled" : "disabled");
     }
 }
@@ -195,5 +196,5 @@ void geometry_guest_install(void) {
     s_invoked = 0;
     s_keys = s_rejections = s_hits = s_progress = s_pass_seen = 0;
     if (guest_override_install(entry, mesh_render, &s_render_lifted))
-        host_log("DEBUG_SAULO", "geometry profile %s, CMesh::Render %08X", jpt_active_profile()->id, entry);
+        host_log("geometry", "geometry profile %s, CMesh::Render %08X", jpt_active_profile()->id, entry);
 }
