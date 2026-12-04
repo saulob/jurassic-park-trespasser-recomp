@@ -403,6 +403,7 @@ Add-Exes $s @(
     , @('crash_dump_tests', 'Windows crash minidump naming, non-overwrite numbering and MDMP signature write', 15)
     , @('update_tests', 'auto update: versions, release JSON, SHA-256, ZIP safety and staging, jobs, install and rollback, address policy, protected paths and the release asset contract', 250)
     , @('update_network_tests', 'auto update failures against a scripted loopback HTTP server: 504, dropped connections, stalls, redirects, retries', 20)
+    , @('process_probe_tests', 'which other processes block an update: never the current launcher, a live game session or another launcher of the same installation do, other installations and exited processes do not', 60)
     , @('update_helper_tests', 'the update helper as a real process: waits for its parent, replaces files, rolls back, restarts the program', 10)
 )
 Add-Suite $s 'script' 'tests\worker_script_tests.ps1' 'tools\worker.ps1 on synthetic trees: the locked local Wrangler only (never npx or a global one), arguments, dry run, exit codes, spaces and Unicode, missing Node.js, npm, dependencies, lockfile, folder or configuration, Node.js too old, version mismatch; nothing is deployed' @{}

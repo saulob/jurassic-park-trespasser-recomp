@@ -64,6 +64,8 @@ typedef struct {
 jpt_launcher_result_t jpt_launcher_run(const jpt_launcher_config_t* config);
 /* The launcher's own translation of an English text, in its language; the text itself when it has none. It outlives the call. */
 const char* jpt_launcher_text(const char* english);
+/* Marks this process as a gameplay session until it exits, so an update in another launcher can tell it from a launcher. */
+void jpt_game_session_begin(void);
 
 /* Prints what the Custom Levels import makes of an archive or a folder, as text or as the manifest it would write. Nothing is
  * installed or opened. 0 when it could be installed. data_dir: the installed game's data folder, or NULL. The paths are in the program's own

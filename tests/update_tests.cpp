@@ -820,11 +820,56 @@ void TestAppImageUpdate() {
   CHECK(!ApplyAppImageUpdate(temp.path / "download" / "broken.AppImage", installed, {"--launcher"}, error));
   CHECK(ReadAll(installed) == old_image && !Leftovers(installed.parent_path()));
 
+  std::ifstream running(installed, std::ios::binary);
   CHECK(ApplyAppImageUpdate(downloaded, installed, {"--launcher"}, error) && error.empty());
   CHECK(ReadAll(installed) == AppImageLike("NEW") && !Leftovers(installed.parent_path()));
+  CHECK(std::string(std::istreambuf_iterator<char>(running), std::istreambuf_iterator<char>()) == old_image);
   CHECK((std::filesystem::status(installed).permissions() & std::filesystem::perms::all) == std::filesystem::perms(0751));
 }
 #endif
+
+void SetEnvironment(const char* name, const char* value) {
+#if defined(_WIN32)
+  _putenv_s(name, value ? value : "");
+#else
+  if (value) {
+    setenv(name, value, 1);
+  } else {
+    unsetenv(name);
+  }
+#endif
+}
+
+// The test overrides do nothing unless JPT_UPDATE_TEST is exactly 1, and never open the package address policy.
+void TestUpdateTestMode() {
+  std::printf("update test mode\n");
+  TempDir temp;
+  const char* const names[] = {"JPT_UPDATE_TEST", "JPT_UPDATE_TEST_CURRENT_VERSION", "JPT_UPDATE_TEST_RELEASE_JSON",
+                               "JPT_UPDATE_TEST_ASSET_SHA256"};
+  for (const char* name : names) SetEnvironment(name, nullptr);
+  const std::string hash(64, 'a');
+  const std::string release_json = (temp.path / "release.json").string();
+  SetEnvironment("JPT_UPDATE_TEST_CURRENT_VERSION", "0.1.0");
+  SetEnvironment("JPT_UPDATE_TEST_RELEASE_JSON", release_json.c_str());
+  SetEnvironment("JPT_UPDATE_TEST_ASSET_SHA256", hash.c_str());
+
+  for (const char* mode : {static_cast<const char*>(nullptr), "0", "true"}) {
+    SetEnvironment("JPT_UPDATE_TEST", mode);
+    const UpdateConfig off = jpt::MakeUpdateConfig(temp.path);
+    CHECK(off.current_version == JPT_PORT_VERSION);
+    CHECK(!off.release_json_override && !off.sha256_override);
+  }
+
+  SetEnvironment("JPT_UPDATE_TEST", "1");
+  const UpdateConfig on = jpt::MakeUpdateConfig(temp.path);
+  CHECK(on.current_version == "0.1.0");
+  CHECK(on.release_json_override && *on.release_json_override == std::filesystem::path(release_json));
+  CHECK(on.sha256_override && *on.sha256_override == hash);
+  CHECK(!on.url_filter);
+  CHECK(on.allowed_hosts == GitHubReleaseHosts());
+
+  for (const char* name : names) SetEnvironment(name, nullptr);
+}
 
 }  // namespace
 
@@ -843,6 +888,7 @@ int main() {
   TestUrlPolicy();
   TestPaths();
   TestPortContract();
+  TestUpdateTestMode();
 #if !defined(_WIN32)
   TestAppImageUpdate();
 #endif

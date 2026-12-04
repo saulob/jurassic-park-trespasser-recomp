@@ -706,6 +706,7 @@ static int host_main(int argc, char** argv) {
             return 0;
         }
         launch_handoff_launcher_closed();
+        jpt_game_session_begin();
     }
 
     jpt_config_load(settings_file, &cfg);

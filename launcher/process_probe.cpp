@@ -28,28 +28,83 @@ std::filesystem::path CurrentExecutablePath() {
     return std::filesystem::path(path);
 }
 
-bool OtherProcessRunning(const std::filesystem::path& executable) {
+namespace {
+
+std::wstring SessionMarkerName(DWORD pid, ULONGLONG created) {
+    return L"Local\\JPT.GameSession." + std::to_wstring(pid) + L"." + std::to_wstring(created);
+}
+
+bool ProcessTimes(HANDLE process, ULONGLONG& created, bool& exited) {
+    FILETIME creation{}, exit{}, kernel{}, user{};
+    if (!GetProcessTimes(process, &creation, &exit, &kernel, &user)) return false;
+    created = (static_cast<ULONGLONG>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
+    exited = exit.dwLowDateTime != 0 || exit.dwHighDateTime != 0;
+    return true;
+}
+
+} // namespace
+
+void MarkGameSession() {
+    static HANDLE marker = nullptr;
+    ULONGLONG created = 0;
+    bool exited = false;
+    if (marker || !ProcessTimes(GetCurrentProcess(), created, exited)) return;
+    marker = CreateMutexW(nullptr, FALSE, SessionMarkerName(GetCurrentProcessId(), created).c_str());
+}
+
+OtherInstances FindOtherInstances(const std::filesystem::path& executable) {
+    OtherInstances result;
     const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        result.enumeration_failed = true;
+        return result;
+    }
     const std::wstring name = executable.filename().wstring();
     const DWORD self = GetCurrentProcessId();
-    bool found = false;
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
-    for (BOOL more = Process32FirstW(snapshot, &entry); more && !found; more = Process32NextW(snapshot, &entry)) {
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
         if (entry.th32ProcessID == self || _wcsicmp(entry.szExeFile, name.c_str()) != 0) continue;
-        const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
-        if (!process) continue;
+        // SYNCHRONIZE can be denied where reading the image is allowed: the exit time then decides liveness.
+        bool waitable = true;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, entry.th32ProcessID);
+        if (!process) {
+            waitable = false;
+            process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        }
+        if (!process) {
+            ++result.unverified;
+            continue;
+        }
+        ULONGLONG created = 0;
+        bool exited = false;
+        const bool timed = ProcessTimes(process, created, exited);
+        // A process that exited stays in the snapshot while anything holds a handle to it.
+        const bool gone = timed && (exited || (waitable && WaitForSingleObject(process, 0) != WAIT_TIMEOUT));
         wchar_t image[32768];
         DWORD length = static_cast<DWORD>(std::size(image));
-        if (QueryFullProcessImageNameW(process, 0, image, &length)) {
+        if (gone) {
+            CloseHandle(process);
+            continue;
+        }
+        if (!timed || !QueryFullProcessImageNameW(process, 0, image, &length)) {
+            ++result.unverified;
+        } else {
             std::error_code ec;
-            found = std::filesystem::equivalent(std::filesystem::path(std::wstring(image, length)), executable, ec);
+            if (std::filesystem::equivalent(std::filesystem::path(std::wstring(image, length)), executable, ec)) {
+                const HANDLE marker = OpenMutexW(SYNCHRONIZE, FALSE, SessionMarkerName(entry.th32ProcessID, created).c_str());
+                if (marker) {
+                    CloseHandle(marker);
+                    ++result.games;
+                } else {
+                    ++result.launchers;
+                }
+            }
         }
         CloseHandle(process);
     }
     CloseHandle(snapshot);
-    return found;
+    return result;
 }
 #else
 std::filesystem::path CurrentExecutablePath() {
@@ -58,7 +113,9 @@ std::filesystem::path CurrentExecutablePath() {
     return ec ? std::filesystem::path() : path;
 }
 
-bool OtherProcessRunning(const std::filesystem::path&) { return false; }
+OtherInstances FindOtherInstances(const std::filesystem::path&) { return {}; }
+
+void MarkGameSession() {}
 #endif
 
 } // namespace jpt

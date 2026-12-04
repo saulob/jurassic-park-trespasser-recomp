@@ -240,6 +240,80 @@ int main() {
   CHECK(helper_log.find("restart complete") != std::string::npos);
   CHECK(helper_log.find("exit code: 0") != std::string::npos);
 
+  {
+    // Another instance of the installed program is alive: its image cannot be replaced, so the helper rolls back,
+    // restarts the previous launcher and leaves every other file alone.
+    TempDir other;
+    const std::filesystem::path root = other.path;
+    const std::filesystem::path held_install = root / "install";
+    const std::filesystem::path held_staging = root / "staging";
+    const std::filesystem::path held_job = root / "job.txt";
+    const std::filesystem::path held_log = root / "trg-updater.log";
+    const std::filesystem::path restart_output = root / "restart output.txt";
+    std::filesystem::create_directories(held_install);
+    std::filesystem::create_directories(held_staging);
+    std::error_code copy_ec;
+    std::filesystem::copy_file(marker, held_install / "app.exe", std::filesystem::copy_options::overwrite_existing, copy_ec);
+    CHECK(!copy_ec);
+    WriteFile(held_install / "lib.dll", "old library");
+    WriteFile(held_install / "user" / "trespasser.ini", "player settings");
+    WriteFile(held_install / "saves" / "SAVEGAME.000", "save data");
+    WriteFile(held_staging / "app.exe", "NEW_PROGRAM");
+    WriteFile(held_staging / "lib.dll", "new library");
+    WriteFile(root / "manifest.txt", "lib.dll\napp.exe\n");
+
+    PROCESS_INFORMATION instance{};
+    STARTUPINFOW instance_startup{};
+    instance_startup.cb = sizeof(instance_startup);
+    std::wstring instance_command = Quote((held_install / "app.exe").wstring()) + L" --hold 20000 " +
+                                    Quote((root / "instance output.txt").wstring());
+    CHECK(CreateProcessW((held_install / "app.exe").c_str(), instance_command.data(), nullptr, nullptr, FALSE,
+                         CREATE_NO_WINDOW, nullptr, root.c_str(), &instance_startup, &instance));
+
+    PROCESS_INFORMATION launcher{};
+    STARTUPINFOW launcher_startup{};
+    launcher_startup.cb = sizeof(launcher_startup);
+    std::wstring launcher_command =
+        Quote(marker.wstring()) + L" --hold 300 " + Quote((root / "launcher output.txt").wstring());
+    CHECK(CreateProcessW(marker.c_str(), launcher_command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                         root.c_str(), &launcher_startup, &launcher));
+
+    std::string held_job_text = "format=1\n";
+    held_job_text += "parent_pid=" + std::to_string(launcher.dwProcessId) + "\n";
+    held_job_text += "install_dir=" + held_install.string() + "\n";
+    held_job_text += "staging_dir=" + held_staging.string() + "\n";
+    held_job_text += "backup_dir=" + (root / "backup").string() + "\n";
+    held_job_text += "manifest=" + (root / "manifest.txt").string() + "\n";
+    held_job_text += "restart=" + (held_install / "app.exe").string() + "\n";
+    held_job_text += "log=" + held_log.string() + "\n";
+    held_job_text += "arg=" + restart_output.string() + "\n";
+    WriteFile(held_job, held_job_text);
+
+    DWORD held_exit = 0;
+    std::string held_error;
+    CHECK(RunHelper(JPT_UPDATER_EXE, held_job, root, held_exit, held_error));
+    CHECK(held_exit != 0);
+    CHECK(WaitForMarker(restart_output));
+
+    CHECK(SameFile(held_install / "app.exe", marker));
+    CHECK(ReadFile(held_install / "lib.dll") == "old library");
+    CHECK(ReadFile(held_install / "user" / "trespasser.ini") == "player settings");
+    CHECK(ReadFile(held_install / "saves" / "SAVEGAME.000") == "save data");
+    const std::string held_log_text = ReadFile(held_log);
+    CHECK(held_log_text.find("install failed: Cannot replace") != std::string::npos);
+    CHECK(held_log_text.find("rollback complete") != std::string::npos);
+    CHECK(held_log_text.find("previous launcher restarted") != std::string::npos);
+    CHECK(held_log_text.find("replacement complete") == std::string::npos);
+
+    WaitForSingleObject(launcher.hProcess, 5000);
+    CloseHandle(launcher.hThread);
+    CloseHandle(launcher.hProcess);
+    TerminateProcess(instance.hProcess, 0);
+    WaitForSingleObject(instance.hProcess, 5000);
+    CloseHandle(instance.hThread);
+    CloseHandle(instance.hProcess);
+  }
+
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

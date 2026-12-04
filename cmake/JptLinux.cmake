@@ -447,10 +447,11 @@ if(JPT_LINUX_LAUNCHER AND JPT_LINUX_SDL_VIDEO)
   set_source_files_properties(launcher/updater/third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-w")
   jpt_linux_test(bug_report_tests SOURCES tests/bug_report_tests.cpp LIBS jpt_launcher_core_linux INCLUDES launcher
                  DEFINES JPT_PORT_VERSION="${PROJECT_VERSION}")
+  jpt_linux_test(process_probe_tests SOURCES tests/process_probe_tests.cpp LIBS jpt_launcher_core_linux INCLUDES launcher)
   jpt_linux_test(update_tests SOURCES tests/update_tests.cpp LIBS jpt_updater_core_linux INCLUDES launcher
                  DEFINES JPT_UPDATER_SRC_DIR="${CMAKE_SOURCE_DIR}/launcher" JPT_PORT_VERSION="${PROJECT_VERSION}")
   jpt_linux_test(update_network_tests SOURCES tests/update_network_tests.cpp LIBS jpt_updater_core_linux INCLUDES launcher)
-  set_target_properties(bug_report_tests update_tests update_network_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+  set_target_properties(bug_report_tests process_probe_tests update_tests update_network_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
   # The images the launcher reads next to the executable (launcher/launcher.cpp: assets/launcher).
   set(JPT_LAUNCHER_ASSET_COPIES)

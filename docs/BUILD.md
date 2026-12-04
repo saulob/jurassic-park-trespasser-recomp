@@ -189,7 +189,7 @@ py -3 -m unittest discover -s tests -p "test_stable_entries.py"  # the lift's st
 py -3 -m unittest discover -s tests -p "test_lift_hooks.py"     # lift hooks: the list, their place in front of an instruction, the check
 py -3 -m unittest discover -s tests -p "test_lift_staging.py"    # staging, publishing changed files only, cleanup retries when a scanner holds a file (TRESPASSER_TEST_LIFT=1 also lifts a small closure twice)
 py -3 -m unittest discover -s tests -p "test_renderer_fixed.py"  # no runtime renderer switch: the renderer is set once at start, F5 is only the minimap toggle
-ninja -C build\cmake\msvc-x86 bug_report_tests update_tests update_network_tests update_helper_tests
+ninja -C build\cmake\msvc-x86 bug_report_tests process_probe_tests update_tests update_network_tests update_helper_tests
 .\build\cmake\msvc-x86\bug_report_tests.exe   # Bug Report page: JSON, privacy filter, report and preview, client on a stand-in transport, nothing sent by itself; writes bug-report-request.json
 .\build\cmake\msvc-x86\update_tests.exe        # auto update: versions, release JSON, SHA-256, ZIP safety, staging, install and rollback, protected paths, release asset names
 .\build\cmake\msvc-x86\update_network_tests.exe # update failures against a scripted loopback HTTP server

@@ -1628,11 +1628,16 @@ private:
             launcher_->SetStatus("Wait for the current install to finish.", 5.0);
             return true;
         }
-        if (OtherProcessRunning(CurrentExecutablePath())) {
-            launcher_->SetStatus("Close the game before installing the update.", 6.0);
-            return true;
-        }
-        return false;
+        const OtherInstances others = FindOtherInstances(CurrentExecutablePath());
+        if (others.enumeration_failed || others.unverified > 0)
+            Log("update check: process list %s, %d same-name process(es) not verifiable",
+                others.enumeration_failed ? "unavailable" : "read", others.unverified);
+        if (!others.any()) return false;
+        Log("update blocked: game_sessions=%d other_launchers=%d", others.games, others.launchers);
+        launcher_->SetStatus(others.games > 0 ? "Close the game before installing the update."
+                                              : "Close the other launcher window before installing the update.",
+                             6.0);
+        return true;
     }
 
     bool HandleUpdateAction(trg::update::UpdateUiAction action) {
@@ -1815,6 +1820,8 @@ jpt_launcher_result_t ReportLauncherFailure(const jpt_launcher_config_t& config,
 } // namespace jpt
 
 extern "C" const char* jpt_launcher_text(const char* english) { return jpt::Tr(english); }
+
+extern "C" void jpt_game_session_begin(void) { jpt::MarkGameSession(); }
 
 extern "C" jpt_launcher_result_t jpt_launcher_run(const jpt_launcher_config_t* config) {
     using namespace jpt;

@@ -250,7 +250,7 @@ class UpdaterTests(unittest.TestCase):
     def test_the_launcher_checks_downloads_and_restarts(self):
         launcher = text("launcher/launcher.cpp")
         for call in ("MakeUpdateConfig(InstallDir())", "updater_->StartCheck()", "updater_->StartDownload()", "updater_->BeginInstall()",
-                     "DrawUpdateBanner(", "PollUpdate()", "OtherProcessRunning("):
+                     "DrawUpdateBanner(", "PollUpdate()", "FindOtherInstances("):
             self.assertIn(call, launcher, call)
         self.assertIn("skip_finish_save_", launcher, "the helper restarts the program: the launcher saves once, not twice")
 

@@ -572,6 +572,7 @@ const UiTextRow kPtBrUiText[] = {
     {"Not installed", "Não instalado"},
     {"Wait for the current install to finish.", "Espere a instalação atual terminar."},
     {"Close the game before installing the update.", "Feche o jogo antes de instalar a atualização."},
+    {"Close the other launcher window before installing the update.", "Feche a outra janela do launcher antes de instalar a atualização."},
     {"Linux x86_64", "Linux x86_64"},
     {"Custom Levels", "Níveis Personalizados"},
     {"Import levels made by the community and play them.", "Importe níveis feitos pela comunidade e jogue."},
