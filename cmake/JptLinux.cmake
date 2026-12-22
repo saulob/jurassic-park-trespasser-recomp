@@ -84,8 +84,15 @@ else()
   set(JPT_CXX_NO_RTTI -fno-exceptions -fno-rtti)
   set(JPT_CXX_WARNINGS -Wall -Wextra -Werror)
   set(JPT_CXX_LAX_WARNINGS -Wall -Wextra)
-  set(JPT_STATIC_CXX_RUNTIME -static-libstdc++ -static-libgcc)
+  if(APPLE)
+    # macOS has no static libstdc++/libgcc: the program links the system's libc++.
+    set(JPT_STATIC_CXX_RUNTIME "")
+  else()
+    set(JPT_STATIC_CXX_RUNTIME -static-libstdc++ -static-libgcc)
+  endif()
   set(JPT_PREFIX_MAP -ffile-prefix-map=)
+  # No fused multiply-add contraction (arm64 Clang would fuse by default): the suites compare results bit for bit.
+  add_compile_options(-ffp-contract=off)
 endif()
 if(JPT_LINUX_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
@@ -114,7 +121,9 @@ if(NOT WIN32)
   set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
   set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
   set(SDL_TRAY OFF CACHE BOOL "" FORCE)
-  set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)
+  if(NOT APPLE)
+    set(SDL_UNIX_CONSOLE_BUILD ON CACHE BOOL "" FORCE)
+  endif()
 endif()
 if(JPT_LINUX_SDL_VIDEO)
   set(SDL_VIDEO ON CACHE BOOL "" FORCE)
@@ -175,6 +184,13 @@ target_include_directories(jpt_vulkan_linux PRIVATE src/host)
 target_compile_options(jpt_vulkan_linux PRIVATE ${JPT_LINUX_WARNINGS} ${JPT_LINUX_COMPAT})
 target_link_libraries(jpt_vulkan_linux PUBLIC jpt_common_linux SDL3::SDL3-static ${JPT_LIBM})
 
+# The fixed host address of the fake guest window in the headless tests. macOS arm64 reserves the low 4 GB (__PAGEZERO)
+# and refuses a smaller one, so the window goes above it there.
+if(APPLE)
+  set(JPT_TEST_MEM_BASE 0x200000000ull)
+else()
+  set(JPT_TEST_MEM_BASE 0x10000000u)
+endif()
 set(JPT_RECOMP_DEFINES RECOMP_LOCAL_REGS RECOMP_X87_RING RECOMP_X87_RING_DEPTH RECOMP_ICALL_SITE_RANGE)
 # Lifted code only: the x87 values a function pushes stay in its locals until a call, hook or return hands them to the
 # ring, whose stores any guest store may alias (water_tests: byte-exact, 3-5x on the float kernels). The host kernels
@@ -394,14 +410,14 @@ set_target_properties(script_vm_tests script_plan_tests script_session_tests scr
                       script_input_tests script_draw_tests script_player_tests script_console_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 jpt_linux_test(endgame_tests SOURCES tests/endgame_tests.c src/common/jpt_endgame.c LIBS jpt_common_linux)
 jpt_linux_test(ai_activities_tests SOURCES tests/ai_activities_tests.c src/host/ai_activities.c src/host/guest_regs.c src/host/host_code.c LIBS jpt_profile_linux
-               INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
+               INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=${JPT_TEST_MEM_BASE} RECOMP_LOCAL_REGS)
 jpt_linux_test(ai_extended_activities_tests SOURCES tests/ai_extended_activities_tests.c src/host/ai_activities.c src/host/guest_regs.c src/host/host_code.c LIBS jpt_profile_linux
-               INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
+               INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=${JPT_TEST_MEM_BASE} RECOMP_LOCAL_REGS)
 jpt_linux_test(ce_particles_tests SOURCES tests/ce_particles_tests.c src/host/ce_particles.c src/host/guest_regs.c LIBS jpt_profile_linux
-               INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
+               INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=${JPT_TEST_MEM_BASE} RECOMP_LOCAL_REGS)
 jpt_linux_test(level_actions_tests SOURCES tests/level_actions_tests.c src/host/level_actions.c src/host/level_actions_policy.c src/host/scene_scripts.c src/host/minimap.c src/host/level_session.c
                src/host/host_code.c LIBS jpt_profile_linux jpt_common_linux INCLUDES src/host tests ${PCRECOMP}/runtime/native32 ${PCRECOMP}/runtime/recomp32
-               DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
+               DEFINES RECOMP_MEM_BASE=${JPT_TEST_MEM_BASE} RECOMP_LOCAL_REGS)
 jpt_linux_test(sync_tests SOURCES tests/sync_tests.c LIBS jpt_common_linux)
 jpt_linux_test(port_tests SOURCES tests/port_tests.c LIBS jpt_common_linux)
 jpt_linux_test(presentation_tests SOURCES tests/presentation_tests.c LIBS jpt_common_linux)
@@ -431,7 +447,7 @@ jpt_linux_test(gamepad_tests SOURCES tests/gamepad_tests.c src/host/gamepad_poli
   LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(menu_nav_tests SOURCES tests/menu_nav_tests.c src/host/gamepad_menu.c src/host/gamepad_policy.c
   src/host/frontend_layout.c LIBS jpt_profile_linux INCLUDES src/host tests ${PCRECOMP}/runtime/native32
-  ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=0x10000000u RECOMP_LOCAL_REGS)
+  ${PCRECOMP}/runtime/recomp32 DEFINES RECOMP_MEM_BASE=${JPT_TEST_MEM_BASE} RECOMP_LOCAL_REGS)
 jpt_linux_test(ce_tests SOURCES tests/ce_tests.c src/host/ce_policy.c src/host/ce_effects.c src/host/host_policy.c
   LIBS jpt_profile_linux INCLUDES src/host tests)
 jpt_linux_test(input_context_tests SOURCES tests/input_context_tests.c src/host/guest_ui_model.c src/host/host_policy.c LIBS jpt_profile_linux INCLUDES src/host tests)
@@ -591,7 +607,7 @@ if(JPT_LINUX_LIFTED)
                  src/host/polygon_submit.c src/host/vertex_shade.c src/host/bump_spans.c src/host/span_kernels.c src/host/render_bounds.c src/host/polygon_partition.c src/host/polygon_sort.c
                  src/host/lift_regions.c src/host/geometry_kernels.c src/host/scene_walk.c tests/plain_memory_fixture.c ${JPT_WATER_COPIES} ${JPT_REGION_COPIES}
                  LIBS jpt_profile_linux INCLUDES src/host tests ${PCRECOMP}/runtime/recomp32
-                 DEFINES RECOMP_MEM_BASE=0x10000000u WATER_QUICK_DEFAULT=1 ${JPT_RECOMP_DEFINES} "WATER_ALT_OPT=\"O0\"" "WATER_GEN_OPT=\"gen\""
+                 DEFINES RECOMP_MEM_BASE=${JPT_TEST_MEM_BASE} WATER_QUICK_DEFAULT=1 ${JPT_RECOMP_DEFINES} "WATER_ALT_OPT=\"O0\"" "WATER_GEN_OPT=\"gen\""
                          "WATER_GAME_EXE=\"${CMAKE_SOURCE_DIR}/game/trespass.exe\"" WATER_SPAN_KERNELS
                          "WATER_GUEST_IMG=\"${CMAKE_SOURCE_DIR}/game/versions/en-116/guest.img\"")
   list(GET JPT_WATER_COPIES 0 _water_lifted)
@@ -682,6 +698,14 @@ if(JPT_LINUX_LAUNCHER AND JPT_LINUX_SDL_VIDEO)
   # the executable then declares transport "none", the capability bug_report_https fails and the Linux gate refuses the
   # artifact. A Release build, or JPT_LINUX_REQUIRE_BUG_REPORT=ON, refuses to configure without it.
   option(JPT_LINUX_REQUIRE_BUG_REPORT "fail the configure when OpenSSL is missing (always for Release)" OFF)
+  if(APPLE AND NOT DEFINED OPENSSL_ROOT_DIR)
+    foreach(_jpt_ssl_dir /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3)
+      if(EXISTS "${_jpt_ssl_dir}/include/openssl/ssl.h")
+        set(OPENSSL_ROOT_DIR "${_jpt_ssl_dir}")
+        break()
+      endif()
+    endforeach()
+  endif()
   set(OPENSSL_USE_STATIC_LIBS ON)
   if(NOT WIN32)
     find_package(OpenSSL COMPONENTS SSL Crypto)
@@ -782,6 +806,8 @@ endif()
 find_program(JPT_PYTHON NAMES python3 python REQUIRED)
 if(WIN32)
   set(JPT_BUILD_TARGET "windows-amd64")
+elseif(APPLE)
+  set(JPT_BUILD_TARGET "macos-${CMAKE_SYSTEM_PROCESSOR}")
 else()
   set(JPT_BUILD_TARGET "linux-${CMAKE_SYSTEM_PROCESSOR}")
 endif()
@@ -818,8 +844,10 @@ if(JPT_LINUX_LAUNCHER AND JPT_LINUX_SDL_VIDEO)
   target_link_libraries(trespasser_recomp PRIVATE jpt_launcher_linux)
   add_dependencies(trespasser_recomp jpt_launcher_assets)
 endif()
-set_target_properties(trespasser_recomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-                      BUILD_RPATH "" INSTALL_RPATH "" SKIP_BUILD_RPATH ON)
+set_target_properties(trespasser_recomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+if(NOT APPLE)
+  set_target_properties(trespasser_recomp PROPERTIES BUILD_RPATH "" INSTALL_RPATH "" SKIP_BUILD_RPATH ON)
+endif()
 
 if(WIN32)
   target_include_directories(trespasser_recomp PRIVATE ${CMAKE_BINARY_DIR}/generated)
